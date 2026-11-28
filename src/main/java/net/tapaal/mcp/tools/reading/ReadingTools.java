@@ -1,0 +1,157 @@
+package net.tapaal.mcp.tools.reading;
+
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedInputArc;
+import dk.aau.cs.model.tapn.TimedOutputArc;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import net.tapaal.mcp.model.ElementResolver;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.model.NetSummary;
+import net.tapaal.mcp.model.ProblemCollector;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The phase-1 reading tools. The logic takes a {@link NetDocument} (or an {@link Workspace.EditorContext}) so it
+ * runs headless; the handlers only fetch the selected tab from the {@link Workspace}. Every answer starts with
+ * "Net: name", naming the tab it read.
+ */
+public final class ReadingTools {
+    public static final String GROUP = "reading";
+    public static final String NO_NET = "No net is open in TAPAAL. Ask the user to open or create one.";
+
+    private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"xml\"], \"default\": \"summary\","
+        + " \"description\": \"summary (default): compact text with element ids. xml: the .tapn file text, only when you need layout or exact file content.\"}";
+
+    private ReadingTools() {}
+
+    public static List<Tool> all(Workspace ws) {
+        return List.of(
+            new Tool("getContext", GROUP,
+                "Tells what the user is looking at in TAPAAL: the open tabs and which one is selected, the selected net's type, "
+                    + "whether it is in editor or simulation mode, the component shown on the canvas, and the elements selected on "
+                    + "the canvas (ids and names). Call it first, and again whenever the user says \"this\", \"here\" or "
+                    + "\"the selected ...\". All tools act on the selected tab.",
+                "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> {
+                    Workspace.EditorContext ctx = ws.context();
+                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document())));
+                }),
+            new Tool("getModel", GROUP,
+                "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "
+                    + "shared places and transitions, constants, color types and variables, and queries, each with its id "
+                    + "(like p12, t3, q1); for nets up to " + NetSummary.DETAIL_LIMIT + " places, transitions and arcs it also lists every "
+                    + "component's places, transitions and arcs, otherwise call getComponent for them. format=xml answers with "
+                    + "the whole .tapn file as TAPAAL saves it (large; includes layout).",
+                "{\"type\": \"object\", \"properties\": {" + FORMAT_SCHEMA + "}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> {
+                    NetDocument doc = ws.selected();
+                    return ToolResult.ok(getModel(doc, ws.ids(doc), format(args)));
+                }),
+            new Tool("getComponent", GROUP,
+                "Reads one component of the selected net. format=summary (default) lists its places (marking, invariant, "
+                    + "color type), transitions (urgency, guard, ...) and arcs (kind, source -> target, interval, weight, "
+                    + "expression), each with its id. format=xml answers with the component's <net> element from the .tapn "
+                    + "file; shared place and transition declarations are in getModel's xml.",
+                "{\"type\": \"object\", \"properties\": {\"component\": {\"type\": \"string\", "
+                    + "\"description\": \"Component id (like c1) or name.\"}, " + FORMAT_SCHEMA + "}, "
+                    + "\"required\": [\"component\"], \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> {
+                    NetDocument doc = ws.selected();
+                    return ToolResult.ok(getComponent(doc, ws.ids(doc), (String) args.get("component"), format(args)));
+                }),
+            new Tool("checkSyntax", GROUP,
+                "Checks the selected net the way TAPAAL does: names, constant references, urgent-transition and shared-element "
+                    + "rules, colored guards and arc expressions, and every query (parses, uses existing places, transitions "
+                    + "and colors, is supported by an engine). Answers \"No problems.\" or one line per problem with its "
+                    + "severity and the element's id. Use it after changing the net and before verifying.",
+                "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> {
+                    NetDocument doc = ws.selected();
+                    return ToolResult.ok(checkSyntax(doc, ws.ids(doc)));
+                })
+        );
+    }
+
+    private static String format(Map<String, Object> args) {
+        Object format = args == null ? null : args.get("format");
+        return format == null ? "summary" : format.toString();
+    }
+
+    public static String header(NetDocument doc) {
+        return "Net: " + doc.name() + "\n";
+    }
+
+    public static String getContext(Workspace.EditorContext ctx, IdSource ids) {
+        NetDocument doc = ctx.document();
+        StringBuilder out = new StringBuilder(header(doc));
+        List<String> tabs = new ArrayList<>();
+        for (int i = 0; i < ctx.tabNames().size(); i++) {
+            tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
+        }
+        out.append("Open tabs: ").append(String.join(", ", tabs)).append('\n');
+        out.append("Type: ").append(NetSummary.netType(doc.lens())).append('\n');
+        out.append("Mode: ").append(doc.inSimulation() ? "simulation" : "editor").append('\n');
+        if (ctx.shownComponent() != null) {
+            out.append("Shown component: ").append(ids.of(ctx.shownComponent())).append(' ').append(ctx.shownComponent().name()).append('\n');
+        }
+        List<String> selection = new ArrayList<>();
+        for (Object element : ctx.selection()) selection.add(describe(element, ids));
+        out.append("Selection: ").append(selection.isEmpty() ? "none" : NetSummary.joinCapped(selection, ElementResolver.MAX_CHOICES)).append('\n');
+        return out.toString();
+    }
+
+    /** "p3 Start", "t5 T0", "a8 (Start -> T0)". */
+    static String describe(Object element, IdSource ids) {
+        String uid = ids.of(element);
+        if (element instanceof TimedPlace p) return uid + " " + p.name();
+        if (element instanceof TimedTransition t) return uid + " " + t.name();
+        if (element instanceof SharedTransition t) return uid + " " + t.name();
+        if (element instanceof TimedArcPetriNet c) return uid + " " + c.name();
+        if (element instanceof TransportArc a) return uid + " (" + a.source().name() + " -> " + a.transition().name() + " -> " + a.destination().name() + ")";
+        if (element instanceof TimedInputArc a) return uid + " (" + a.source().name() + " -> " + a.destination().name() + ")";
+        if (element instanceof TimedOutputArc a) return uid + " (" + a.source().name() + " -> " + a.destination().name() + ")";
+        return uid;
+    }
+
+    public static String getModel(NetDocument doc, IdSource ids, String format) throws ToolException {
+        if ("xml".equals(format)) {
+            try {
+                return header(doc) + doc.toXml();
+            } catch (Exception e) {
+                throw new ToolException("TAPAAL could not write the net as XML: " + e.getMessage());
+            }
+        }
+        return header(doc) + NetSummary.model(doc, ids);
+    }
+
+    public static String getComponent(NetDocument doc, IdSource ids, String component, String format) throws ToolException {
+        TimedArcPetriNet c = new ElementResolver(doc, ids).resolveComponent(component);
+        if ("xml".equals(format)) {
+            try {
+                return header(doc) + doc.componentXml(c) + "\n";
+            } catch (Exception e) {
+                throw new ToolException("TAPAAL could not write the component as XML: " + e.getMessage());
+            }
+        }
+        return header(doc) + NetSummary.component(doc, ids, c);
+    }
+
+    public static String checkSyntax(NetDocument doc, IdSource ids) {
+        return header(doc) + ProblemCollector.render(ProblemCollector.collect(doc, ids), doc.components().size() > 1);
+    }
+}

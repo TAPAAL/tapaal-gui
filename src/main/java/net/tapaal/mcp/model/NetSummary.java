@@ -1,0 +1,438 @@
+package net.tapaal.mcp.model;
+
+import dk.aau.cs.model.CPN.Color;
+import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.CPN.ColoredTimeInterval;
+import dk.aau.cs.model.CPN.ColoredTimeInvariant;
+import dk.aau.cs.model.CPN.ProductType;
+import dk.aau.cs.model.CPN.Variable;
+import dk.aau.cs.model.CPN.Expressions.ArcExpression;
+import dk.aau.cs.model.tapn.Bound;
+import dk.aau.cs.model.tapn.Constant;
+import dk.aau.cs.model.tapn.DoubleProbability;
+import dk.aau.cs.model.tapn.IntWeight;
+import dk.aau.cs.model.tapn.Probability;
+import dk.aau.cs.model.tapn.RealConstant;
+import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimeInterval;
+import dk.aau.cs.model.tapn.TimeInvariant;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedInhibitorArc;
+import dk.aau.cs.model.tapn.TimedInputArc;
+import dk.aau.cs.model.tapn.TimedOutputArc;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedToken;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import dk.aau.cs.model.tapn.Weight;
+import dk.aau.cs.model.tapn.simulation.RandomFiringMode;
+import net.tapaal.gui.petrinet.TAPNLens;
+import net.tapaal.gui.petrinet.verification.EngineSupportOptions;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Compact text views of a {@link NetDocument} for an LLM reader. Rules: ids first, one element per line,
+ * default or empty attributes are left out, values use the syntax the TAPAAL editor shows ([2,4], <= 5, 2'red).
+ */
+public final class NetSummary {
+    /** {@link #model} lists places, transitions and arcs of all components only up to this many elements in total. */
+    public static final int DETAIL_LIMIT = 150;
+    private static final int MAX_LISTED_COLORS = 30;
+    private static final int MAX_NAME_PAD = 20;
+
+    private final NetDocument doc;
+    private final IdSource ids;
+
+    private NetSummary(NetDocument doc, IdSource ids) {
+        this.doc = doc;
+        this.ids = ids;
+    }
+
+    /** The document summary followed by every component when the net is small; otherwise a pointer to getComponent. */
+    public static String model(NetDocument doc, IdSource ids) {
+        var s = new NetSummary(doc, ids);
+        StringBuilder out = new StringBuilder(s.document());
+        if (elementCount(doc) <= DETAIL_LIMIT) {
+            for (TimedArcPetriNet c : doc.components()) {
+                out.append('\n').append(s.component(c));
+            }
+        } else {
+            out.append("\nThe net has ").append(elementCount(doc))
+                .append(" places, transitions and arcs; call getComponent for the elements of a component.\n");
+        }
+        return out.toString();
+    }
+
+    /** Net type, components, shared places and transitions, declarations and queries. */
+    public static String document(NetDocument doc, IdSource ids) {
+        return new NetSummary(doc, ids).document();
+    }
+
+    /** Places, transitions and arcs of one component. */
+    public static String component(NetDocument doc, IdSource ids, TimedArcPetriNet component) {
+        return new NetSummary(doc, ids).component(component);
+    }
+
+    /** E.g. "timed-arc Petri net", "colored Petri net", "stochastic timed-arc Petri net", "timed-arc Petri net game". */
+    public static String netType(TAPNLens lens) {
+        StringBuilder type = new StringBuilder();
+        if (lens.isStochastic()) type.append("stochastic ");
+        if (lens.isColored()) type.append("colored ");
+        type.append(lens.isTimed() ? "timed-arc Petri net" : "Petri net");
+        if (lens.isGame()) type.append(" game");
+        return type.toString();
+    }
+
+    public static int elementCount(NetDocument doc) {
+        int count = 0;
+        for (TimedArcPetriNet c : doc.components()) {
+            count += c.places().size() + c.transitions().size() + arcCount(c);
+        }
+        return count;
+    }
+
+    // ---------------------------------------------------------------- document
+
+    private String document() {
+        TAPNLens lens = doc.lens();
+        StringBuilder out = new StringBuilder();
+        out.append("Type: ").append(netType(lens)).append('\n');
+        if (doc.inSimulation()) {
+            out.append("Simulation mode: markings are the current simulation state.\n");
+        }
+
+        List<TimedArcPetriNet> components = doc.components();
+        out.append("Components (").append(components.size()).append("):\n");
+        Table table = new Table();
+        for (TimedArcPetriNet c : components) {
+            List<String> fields = new ArrayList<>();
+            if (!c.isActive()) fields.add("inactive");
+            fields.add(plural(c.places().size(), "place") + ", " + plural(c.transitions().size(), "transition") + ", " + plural(arcCount(c), "arc"));
+            table.add(ids.of(c), c.name(), fields);
+        }
+        table.appendTo(out);
+
+        if (!doc.network().sharedPlaces().isEmpty()) {
+            out.append("Shared places (").append(doc.network().sharedPlaces().size()).append("):\n");
+            Table shared = new Table();
+            for (SharedPlace p : doc.network().sharedPlaces()) {
+                List<String> fields = placeFields(p);
+                List<String> users = new ArrayList<>();
+                for (TimedArcPetriNet c : components) {
+                    if (c.places().contains(p)) users.add(c.name());
+                }
+                fields.add(users.isEmpty() ? "unused" : "used in " + String.join(", ", users));
+                shared.add(ids.of(p), p.name(), fields);
+            }
+            shared.appendTo(out);
+        }
+
+        if (!doc.network().sharedTransitions().isEmpty()) {
+            out.append("Shared transitions (").append(doc.network().sharedTransitions().size()).append("):\n");
+            Table shared = new Table();
+            for (SharedTransition t : doc.network().sharedTransitions()) {
+                List<String> fields = transitionFields(t.isUrgent(), t.isUncontrollable(), t.getGuard() == null ? null : t.getGuard().toString(),
+                    t.hasCustomDistribution() ? t.getDistribution().summary() : null, t.getWeight(), t.getFiringMode().toString());
+                List<String> users = new ArrayList<>();
+                for (TimedTransition used : t.transitions()) {
+                    users.add(used.model().name() + " (" + ids.of(used) + ")");
+                }
+                fields.add(users.isEmpty() ? "unused" : "used in " + String.join(", ", users));
+                shared.add(ids.of(t), t.name(), fields);
+            }
+            shared.appendTo(out);
+        }
+
+        List<String> constants = new ArrayList<>();
+        for (Constant c : doc.network().constants()) constants.add(c.toString());
+        for (RealConstant c : doc.network().realConstants()) constants.add(c.toString());
+        if (!constants.isEmpty()) {
+            out.append("Constants: ").append(String.join(", ", constants)).append('\n');
+        }
+
+        if (lens.isColored()) {
+            List<ColorType> colorTypes = new ArrayList<>();
+            for (ColorType ct : doc.network().colorTypes()) {
+                if (!isDot(ct)) colorTypes.add(ct);
+            }
+            if (!colorTypes.isEmpty()) {
+                out.append("Color types (").append(colorTypes.size()).append("):\n");
+                for (ColorType ct : colorTypes) {
+                    out.append("  ").append(ct.getName()).append(" = ").append(colorTypeText(ct)).append('\n');
+                }
+            }
+            List<String> variables = new ArrayList<>();
+            for (Variable v : doc.network().variables()) {
+                variables.add(v.getName() + " in " + v.getColorType().getName());
+            }
+            if (!variables.isEmpty()) {
+                out.append("Variables: ").append(String.join(", ", variables)).append('\n');
+            }
+        }
+
+        if (!doc.queries().isEmpty()) {
+            out.append("Queries (").append(doc.queries().size()).append("):\n");
+            Table queries = new Table();
+            for (TAPNQuery q : doc.queries()) {
+                List<String> options = new ArrayList<>();
+                if (!q.isActive()) options.add("inactive");
+                if (q.getCategory() == TAPNQuery.QueryCategory.LTL || q.getCategory() == TAPNQuery.QueryCategory.HyperLTL) {
+                    options.add(q.getCategory().toString());
+                }
+                String engine = engineName(q);
+                if (engine != null) options.add(engine);
+                List<String> fields = new ArrayList<>();
+                fields.add(q.getQuery());
+                if (!options.isEmpty()) fields.add("(" + String.join(", ", options) + ")");
+                queries.add(ids.ofQuery(q), "\"" + q.getName() + "\"", fields);
+            }
+            queries.appendTo(out);
+        }
+        return out.toString();
+    }
+
+    /** A short engine name: "verifydtapn", "verifypn", "UPPAAL Broadcast Reduction"; null when unknown. */
+    public static String engineName(TAPNQuery q) {
+        EngineSupportOptions engine = EngineSupportOptions.fromReductionOption(q.getReductionOption());
+        if (engine == null) return null;
+        String name = engine.getNameString();
+        Matcher m = Pattern.compile("\\(([a-z]+)\\)").matcher(name);
+        if (m.find()) return m.group(1);
+        return name.replace("UPPAAL: ", "UPPAAL ");
+    }
+
+    private static String colorTypeText(ColorType ct) {
+        if (ct instanceof ProductType product) {
+            List<String> parts = new ArrayList<>();
+            for (ColorType part : product.getConstituents()) parts.add(part.getName());
+            return "<" + String.join(", ", parts) + ">";
+        }
+        List<Color> colors = ct.getColorList();
+        if (colors.size() > 2 && ct.isIntegerRange() && ct.getUpperBound() - ct.getLowerBound() + 1 == colors.size()) {
+            return "{" + ct.getLowerBound() + ".." + ct.getUpperBound() + "}";
+        }
+        List<String> names = new ArrayList<>();
+        for (Color c : colors) names.add(c.getColorName());
+        return "{" + joinCapped(names, MAX_LISTED_COLORS) + "}";
+    }
+
+    // ---------------------------------------------------------------- component
+
+    private String component(TimedArcPetriNet c) {
+        StringBuilder out = new StringBuilder();
+        out.append("Component ").append(ids.of(c)).append(' ').append(c.name());
+        if (!c.isActive()) out.append(" (inactive)");
+        out.append('\n');
+
+        out.append("Places (").append(c.places().size()).append("):\n");
+        Table places = new Table();
+        for (TimedPlace p : c.places()) {
+            List<String> fields = placeFields(p);
+            if (p.isShared()) fields.add(0, "shared");
+            places.add(ids.of(p), p.name(), fields);
+        }
+        places.appendTo(out);
+
+        out.append("Transitions (").append(c.transitions().size()).append("):\n");
+        Table transitions = new Table();
+        for (TimedTransition t : c.transitions()) {
+            List<String> fields = transitionFields(t.isUrgent(), t.isUncontrollable(), t.getGuard() == null ? null : t.getGuard().toString(),
+                t.hasCustomDistribution() ? t.getDistribution().summary() : null, t.getWeight(), t.getFiringMode().toString());
+            if (t.isShared()) fields.add(0, "shared " + ids.of(t.sharedTransition()));
+            transitions.add(ids.of(t), t.name(), fields);
+        }
+        transitions.appendTo(out);
+
+        out.append("Arcs (").append(arcCount(c)).append("):\n");
+        Table arcs = new Table();
+        for (TimedInputArc a : c.inputArcs()) {
+            List<String> fields = new ArrayList<>();
+            fields.add(a.source().name() + " -> " + a.destination().name());
+            fields.addAll(arcInscription(a.interval(), a.getColorTimeIntervals(), a.getWeight(), expression(a.getArcExpression())));
+            arcs.add(ids.of(a), "input", fields);
+        }
+        for (TimedOutputArc a : c.outputArcs()) {
+            List<String> fields = new ArrayList<>();
+            fields.add(a.source().name() + " -> " + a.destination().name());
+            fields.addAll(arcInscription(null, null, a.getWeight(), expression(a.getExpression())));
+            arcs.add(ids.of(a), "output", fields);
+        }
+        for (TimedInhibitorArc a : c.inhibitorArcs()) {
+            List<String> fields = new ArrayList<>();
+            fields.add(a.source().name() + " -> " + a.destination().name());
+            fields.addAll(arcInscription(null, null, a.getWeight(), expression(a.getArcExpression())));
+            arcs.add(ids.of(a), "inhibitor", fields);
+        }
+        for (TransportArc a : c.transportArcs()) {
+            List<String> fields = new ArrayList<>();
+            fields.add(a.source().name() + " -> " + a.transition().name() + " -> " + a.destination().name());
+            String in = expression(a.getInputExpression());
+            String outExpr = expression(a.getOutputExpression());
+            String expr = in == null && outExpr == null ? null : (in == null ? "?" : in) + " -> " + (outExpr == null ? "?" : outExpr);
+            fields.addAll(arcInscription(a.interval(), a.getColorTimeIntervals(), a.getWeight(), expr));
+            arcs.add(ids.of(a), "transport", fields);
+        }
+        arcs.appendTo(out);
+        return out.toString();
+    }
+
+    private static int arcCount(TimedArcPetriNet c) {
+        int count = 0;
+        for (Object ignored : c.inputArcs()) count++;
+        for (Object ignored : c.outputArcs()) count++;
+        for (Object ignored : c.inhibitorArcs()) count++;
+        for (Object ignored : c.transportArcs()) count++;
+        return count;
+    }
+
+    private List<String> placeFields(TimedPlace p) {
+        List<String> fields = new ArrayList<>();
+        boolean colored = doc.lens().isColored() && !isDot(p.getColorType());
+        if (colored) fields.add("type " + p.getColorType().getName());
+        String marking = marking(p, colored);
+        if (marking != null) fields.add("tokens " + marking);
+        if (doc.lens().isTimed()) {
+            List<String> invariants = new ArrayList<>();
+            if (!isUnbounded(p.invariant())) invariants.add(p.invariant().toString(true));
+            if (p.getCtiList() != null) {
+                for (ColoredTimeInvariant cti : p.getCtiList()) {
+                    if (!isUnbounded(cti)) invariants.add(cti.getInvariantString(true) + " for " + cti.getColor());
+                }
+            }
+            if (!invariants.isEmpty()) fields.add("inv " + String.join(", ", invariants));
+        }
+        return fields;
+    }
+
+    /** "3", "4 (3 age 0, 1 age 2.5)", "2'red + 1'blue", "1'red@0 + 1'red@1.5"; null when empty. */
+    private String marking(TimedPlace p, boolean colored) {
+        List<TimedToken> tokens = p.tokens();
+        if (tokens.isEmpty()) return null;
+        boolean showAges = doc.lens().isTimed() && tokens.stream().anyMatch(t -> t.age().signum() != 0);
+        if (colored) {
+            Map<String, Integer> groups = new LinkedHashMap<>();
+            for (TimedToken t : tokens) {
+                String key = t.color() + (showAges ? "@" + age(t.age()) : "");
+                groups.merge(key, 1, Integer::sum);
+            }
+            List<String> parts = new ArrayList<>();
+            groups.forEach((key, count) -> parts.add(count + "'" + key));
+            return String.join(" + ", parts);
+        }
+        if (!showAges) return Integer.toString(tokens.size());
+        Map<BigDecimal, Integer> byAge = new TreeMap<>();
+        for (TimedToken t : tokens) byAge.merge(t.age().stripTrailingZeros(), 1, Integer::sum);
+        List<String> parts = new ArrayList<>();
+        byAge.forEach((age, count) -> parts.add(count + " age " + age(age)));
+        return tokens.size() + " (" + String.join(", ", parts) + ")";
+    }
+
+    private static String age(BigDecimal age) {
+        return age.signum() == 0 ? "0" : age.stripTrailingZeros().toPlainString();
+    }
+
+    private List<String> transitionFields(boolean urgent, boolean uncontrollable, String guard, String distribution, Probability weight, String firingMode) {
+        List<String> fields = new ArrayList<>();
+        TAPNLens lens = doc.lens();
+        if (urgent) fields.add("urgent");
+        if (lens.isGame() && uncontrollable) fields.add("uncontrollable");
+        if (lens.isColored() && guard != null && !guard.isBlank()) fields.add("guard " + guard);
+        if (lens.isStochastic()) {
+            if (distribution != null) fields.add("distribution " + distribution);
+            if (weight != null && !(weight instanceof DoubleProbability && weight.value() == 1.0)) {
+                fields.add("weight " + weight.nameForSaving(true));
+            }
+            if (firingMode != null && !firingMode.equals(new RandomFiringMode().toString())) {
+                fields.add("firing " + firingMode.toLowerCase());
+            }
+        }
+        return fields;
+    }
+
+    private List<String> arcInscription(TimeInterval interval, List<ColoredTimeInterval> colorIntervals, Weight weight, String expression) {
+        List<String> fields = new ArrayList<>();
+        if (doc.lens().isTimed()) {
+            if (interval != null && !isUnbounded(interval)) fields.add(interval.toString(true));
+            if (colorIntervals != null) {
+                for (ColoredTimeInterval cti : colorIntervals) {
+                    if (cti != null && !isUnbounded(cti)) fields.add(cti.getInterval(true) + " for " + cti.getColor());
+                }
+            }
+        }
+        if (weight != null && !(weight instanceof IntWeight && weight.value() == 1)) {
+            fields.add("weight " + weight.nameForSaving(true));
+        }
+        if (expression != null) fields.add("expr " + expression);
+        return fields;
+    }
+
+    private String expression(ArcExpression e) {
+        if (!doc.lens().isColored() || e == null) return null;
+        String text = e.toString();
+        return text.isBlank() ? null : text;
+    }
+
+    private static boolean isUnbounded(TimeInvariant inv) {
+        return inv == null || (inv.upperBound() instanceof Bound.InfBound && !inv.isUpperNonstrict());
+    }
+
+    private static boolean isUnbounded(TimeInterval interval) {
+        return "[0,inf)".equals(interval.toString(false));
+    }
+
+    static boolean isDot(ColorType ct) {
+        return ct == null || ColorType.COLORTYPE_DOT.getName().equals(ct.getName());
+    }
+
+    static String plural(int n, String word) {
+        return n + " " + word + (n == 1 ? "" : "s");
+    }
+
+    /** Joins with ", ", listing at most {@code max} items and then "… and N more". */
+    public static String joinCapped(List<String> items, int max) {
+        if (items.size() <= max) return String.join(", ", items);
+        return String.join(", ", items.subList(0, max)) + " … and " + (items.size() - max) + " more";
+    }
+
+    /** Rows of "uid name field  field", with the uid and name columns padded to line up. */
+    private static final class Table {
+        private final List<String[]> rows = new ArrayList<>();
+
+        void add(String uid, String name, List<String> fields) {
+            rows.add(new String[]{uid, name, String.join("  ", fields)});
+        }
+
+        void appendTo(StringBuilder out) {
+            int uidWidth = 0;
+            int nameWidth = 0;
+            for (String[] row : rows) {
+                uidWidth = Math.max(uidWidth, row[0].length());
+                nameWidth = Math.max(nameWidth, Math.min(row[1].length(), MAX_NAME_PAD));
+            }
+            for (String[] row : rows) {
+                StringBuilder line = new StringBuilder("  ");
+                line.append(pad(row[0], uidWidth)).append(' ');
+                if (row[2].isEmpty()) {
+                    line.append(row[1]);
+                } else {
+                    line.append(pad(row[1], nameWidth)).append("  ").append(row[2]);
+                }
+                out.append(line.toString().stripTrailing()).append('\n');
+            }
+        }
+
+        private static String pad(String s, int width) {
+            return s.length() >= width ? s : s + " ".repeat(width - s.length());
+        }
+    }
+}
