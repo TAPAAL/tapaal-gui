@@ -1,5 +1,6 @@
 package net.tapaal.mcp.tools;
 
+import net.tapaal.mcp.edit.AgentUndo;
 import net.tapaal.mcp.edit.EditNet;
 import net.tapaal.mcp.edit.EditQueries;
 import net.tapaal.mcp.edit.ReplaceText;
@@ -27,6 +28,7 @@ public final class ToolCatalog {
         for (Tool tool : LayoutAndReplaceTools.all(workspace)) registry.register(tool);
         registry.register(EditQueries.tool(workspace));
         registry.register(ReplaceText.tool(workspace));
+        for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
         return registry;
     }
 
@@ -39,7 +41,8 @@ public final class ToolCatalog {
             + "an id stays the same while the net is open and, once the net is saved, across sessions. Names also work "
             + "where they are unique, and Component.Name works always. Change the net with editNet and put many operations "
             + "in one call: it is all or none and one undo step for the user (Ctrl+Z), and a new element can get an \"as\" "
-            + "name that later operations in the same call use. Every editing answer ends with the problems the net has "
+            + "name that later operations in the same call use. The undo and redo tools take back only your own last edits; "
+            + "the user's own changes are theirs to undo. Every editing answer ends with the problems the net has "
             + "afterwards; fix them. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }

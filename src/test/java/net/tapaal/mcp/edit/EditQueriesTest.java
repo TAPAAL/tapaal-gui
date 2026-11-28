@@ -66,11 +66,12 @@ class EditQueriesTest {
         int steps = undo.undoableCount();
         ToolResult result = call(tab, toolName, argumentsJson);
         assertTrue(result.isError(), result.text());
-        assertTrue(result.text().startsWith("Nothing was changed: "), result.text());
+        String header = "Net: " + tab.getTabTitle() + "\n";
+        assertTrue(result.text().startsWith(header + "Nothing was changed: "), result.text());
         assertEquals(before, TestTabs.snapshot(tab));
         assertEquals(queries, queries(tab));
         assertEquals(steps, undo.undoableCount());
-        return result.text();
+        return result.text().substring(header.length());
     }
 
     @Test

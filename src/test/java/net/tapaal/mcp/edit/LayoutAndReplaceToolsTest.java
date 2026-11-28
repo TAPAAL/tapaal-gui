@@ -190,7 +190,7 @@ class LayoutAndReplaceToolsTest {
         TestTabs.runOnEdt(() -> {
             ToolResult result = call(tab, "improveLayout", Map.of("elements", List.of("Nowhere")));
             assertTrue(result.isError());
-            assertTrue(result.text().startsWith("Nothing was changed: There is no element `Nowhere`"), result.text());
+            assertTrue(result.text().startsWith("Net: " + tab.getTabTitle() + "\nNothing was changed: There is no element `Nowhere`"), result.text());
         });
     }
 
@@ -408,7 +408,7 @@ class LayoutAndReplaceToolsTest {
             int steps = tab.getUndoManager().undoableCount();
             ToolResult result = call(tab, "replaceModel", Map.of("xml", modelXml(colored)));
             assertTrue(result.isError());
-            assertTrue(result.text().matches("Nothing was changed: The XML is a .*colored.* but the open net is a timed-arc Petri net; ask the user to open it as a new net\\."), result.text());
+            assertTrue(result.text().matches("Net: " + java.util.regex.Pattern.quote(tab.getTabTitle()) + "\nNothing was changed: The XML is a .*colored.* but the open net is a timed-arc Petri net; ask the user to open it as a new net\\."), result.text());
             assertEquals(before, TestTabs.snapshot(tab));
             assertEquals(steps, tab.getUndoManager().undoableCount());
         });
@@ -423,16 +423,16 @@ class LayoutAndReplaceToolsTest {
             int steps = tab.getUndoManager().undoableCount();
             ToolResult malformed = call(tab, "replaceModel", Map.of("xml", "<pnml><net id=\"A\">"));
             assertTrue(malformed.isError());
-            assertTrue(malformed.text().startsWith("Nothing was changed: The XML is not well-formed (line 1"), malformed.text());
+            assertTrue(malformed.text().startsWith("Net: " + tab.getTabTitle() + "\nNothing was changed: The XML is not well-formed (line 1"), malformed.text());
 
             String brokenArc = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text())
                 .replaceFirst("source=\"[^\"]+\"", "source=\"NoSuchPlace\"");
             ToolResult unloadable = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", brokenArc));
             assertTrue(unloadable.isError());
-            assertTrue(unloadable.text().startsWith("Nothing was changed: TAPAAL could not read the XML: "), unloadable.text());
+            assertTrue(unloadable.text().startsWith("Net: " + tab.getTabTitle() + "\nNothing was changed: TAPAAL could not read the XML: "), unloadable.text());
 
             ToolResult wrongRoot = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", modelXml(tab)));
-            assertTrue(wrongRoot.text().startsWith("Nothing was changed: The XML is a whole .tapn document"), wrongRoot.text());
+            assertTrue(wrongRoot.text().startsWith("Net: " + tab.getTabTitle() + "\nNothing was changed: The XML is a whole .tapn document"), wrongRoot.text());
 
             assertEquals(before, TestTabs.snapshot(tab));
             assertEquals(uidsBefore, uids(tab));

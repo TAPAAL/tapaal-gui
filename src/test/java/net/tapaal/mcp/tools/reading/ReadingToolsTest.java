@@ -124,7 +124,7 @@ class ReadingToolsTest {
     void getComponentUnknownListsTheComponents() throws Exception {
         var ws = new FakeWorkspace(TestNets.sharedExample());
         ToolException e = assertThrows(ToolException.class, () -> call(ws, "getComponent", Map.of("component", "Nope")));
-        assertEquals("There is no component `Nope`. The components are `Sender`, `Receiver`.", e.getMessage());
+        assertEquals("Net: " + ws.doc.name() + "\nThere is no component `Nope`. The components are `Sender`, `Receiver`.", e.getMessage());
     }
 
     @Test

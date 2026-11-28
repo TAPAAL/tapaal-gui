@@ -29,7 +29,8 @@ import java.util.function.Predicate;
  *   error t5 Send: ...
  * </pre>
  * When the body throws, nothing of the edit remains (model and undo history are as before) and the tool result is an
- * error whose text is the exception's message, prefixed by "Nothing was changed: ".
+ * error whose text is the "Net:" line, then the exception's message prefixed by "Nothing was changed: ".
+ * The committed undo step is remembered with its change lines, so the undo tool can take back agent edits only.
  */
 public final class EditTransaction {
     public static final String IN_SIMULATION = "The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.";
@@ -60,31 +61,25 @@ public final class EditTransaction {
     /**
      * Runs {@code body} as one undo step on {@code tab}.
      * Refuses (ToolException, nothing run) when the tab is in simulation mode ({@link #IN_SIMULATION}) or a verification
-     * is running on it ({@link #VERIFYING}).
+     * is running on it ({@link #VERIFYING}); see {@link #checkEditable}.
      */
     public static ToolResult run(PetriNetTab tab, Body body) throws ToolException {
-        if (tab.isInAnimationMode()) throw new ToolException(IN_SIMULATION);
-        if (verificationRunning.test(tab)) throw new ToolException(VERIFYING);
+        checkEditable(tab);
         GuiModelManager manager = tab.guiModelManager;
-        if (manager.inTransaction()) throw new ToolException(UNFINISHED_EDIT);
-
-        // A half-drawn arc of the user would otherwise connect to elements this edit may remove or replace. It is
-        // cancelled even when the body then refuses the edit and nothing else changes: the user draws it again.
-        tab.cancelPendingGesture();
         Template shown = tab.currentTemplate();
         EditTransaction tx = new EditTransaction(tab);
         manager.startTransaction();
         boolean done = false;
         try {
             body.run(tx);
-            manager.commit();
+            AgentUndo.committed(manager.commit(), tx.lines);
             done = true;
         } catch (ToolException e) {
-            return ToolResult.error("Nothing was changed: " + e.getMessage());
+            return ToolResult.error(header(tab) + "Nothing was changed: " + e.getMessage());
         } catch (RuntimeException e) {
             System.err.println("The agent edit of " + tab.getTabTitle() + " failed:");
             e.printStackTrace();
-            return ToolResult.error("Nothing was changed: TAPAAL failed while making the edit (" + oneLine(e) + ").");
+            return ToolResult.error(header(tab) + "Nothing was changed: TAPAAL failed while making the edit (" + oneLine(e) + ").");
         } finally {
             if (!done) abort(tab, shown);
         }
@@ -100,6 +95,24 @@ public final class EditTransaction {
             for (String line : tx.lines) out.append(line).append('\n');
             return ToolResult.ok(out.append("Done.\n").toString());
         }
+    }
+
+    /**
+     * Refuses an agent change of {@code tab} (ToolException with the "Net:" line) in simulation mode, while a
+     * verification runs on it, or during an unfinished edit of the user; otherwise cancels the user's half-drawn arc,
+     * which would otherwise connect to elements the change may remove or replace. It is cancelled even when the change
+     * is then refused and nothing else changes: the user draws it again.
+     */
+    static void checkEditable(PetriNetTab tab) throws ToolException {
+        if (tab.isInAnimationMode()) throw new ToolException(header(tab) + IN_SIMULATION);
+        if (verificationRunning.test(tab)) throw new ToolException(header(tab) + VERIFYING);
+        if (tab.guiModelManager.inTransaction()) throw new ToolException(header(tab) + UNFINISHED_EDIT);
+        tab.cancelPendingGesture();
+    }
+
+    /** The "Net: name" line that starts every answer about {@code tab}. */
+    static String header(PetriNetTab tab) {
+        return ReadingTools.header(NetDocument.fromTab(tab));
     }
 
     /** Undoes the open transaction and shows the component that was shown before it. */

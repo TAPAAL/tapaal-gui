@@ -4,6 +4,8 @@
 package pipe.gui.petrinet.undo;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.helpers.Reference.MutableReference;
@@ -140,6 +142,18 @@ public class UndoManager {
     /** Number of undone steps that redo() can take again, in the current mode (editor or animation). */
     public int redoableCount() {
         return getUndoneEdits();
+    }
+
+    /** The commands of the step undo() would undo next, in the current mode; empty when there is none. */
+    public List<Command> nextUndoStep() {
+        if (getSizeOfBuffer() == 0 || getEdits().get(currentIndex()) == null) return List.of();
+        return Collections.unmodifiableList(getEdits().get(currentIndex()));
+    }
+
+    /** The commands of the step redo() would redo next, in the current mode; empty when there is none. */
+    public List<Command> nextRedoStep() {
+        if (getUndoneEdits() == 0 || getEdits().get(getIndexOfNextAdd()) == null) return List.of();
+        return Collections.unmodifiableList(getEdits().get(getIndexOfNextAdd()));
     }
 
     public void undo() {

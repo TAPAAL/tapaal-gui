@@ -71,11 +71,12 @@ class EditNetTest {
         int redos = undo.redoableCount();
         ToolResult result = edit(tab, argumentsJson);
         assertTrue(result.isError(), result.text());
-        assertTrue(result.text().startsWith("Nothing was changed: "), result.text());
+        String header = "Net: " + tab.getTabTitle() + "\n";
+        assertTrue(result.text().startsWith(header + "Nothing was changed: "), result.text());
         assertEquals(before, TestTabs.snapshot(tab));
         assertEquals(steps, undo.undoableCount());
         assertEquals(redos, undo.redoableCount());
-        return result.text();
+        return result.text().substring(header.length());
     }
 
     @Test
@@ -353,7 +354,7 @@ class EditNetTest {
             String args = "{\"operations\": [{\"op\": \"addPlace\"}]}";
             EditTransaction.setVerificationRunningCheck(t -> t == tab);
             ToolException verifying = assertThrows(ToolException.class, () -> edit(tab, args));
-            assertEquals(EditTransaction.VERIFYING, verifying.getMessage());
+            assertEquals("Net: " + tab.getTabTitle() + "\n" + EditTransaction.VERIFYING, verifying.getMessage());
             EditTransaction.setVerificationRunningCheck(null);
 
             var mode = PetriNetTab.class.getDeclaredField("animationmode");
@@ -361,7 +362,7 @@ class EditNetTest {
             mode.setBoolean(tab, true);
             try {
                 ToolException simulating = assertThrows(ToolException.class, () -> edit(tab, args));
-                assertEquals("The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.", simulating.getMessage());
+                assertEquals("Net: " + tab.getTabTitle() + "\nThe net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.", simulating.getMessage());
             } finally {
                 mode.setBoolean(tab, false);
             }

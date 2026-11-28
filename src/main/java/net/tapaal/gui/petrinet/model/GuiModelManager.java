@@ -39,12 +39,15 @@ public class GuiModelManager {
             throw new RuntimeException("Transaction already in progress");
         }
     }
-    /** Ends the transaction; its edits, if any, become one undo step. */
-    public void commit() {
+    /** Ends the transaction; its edits, if any, become one undo step: the returned command (null when there were none). */
+    public Command commit() {
+        CompundCommand step = null;
         if (pendingEdits != null && pendingEdits.size() > 0) {
-            tabContent.getUndoManager().addNewEdit(new CompundCommand(pendingEdits));
+            step = new CompundCommand(pendingEdits);
+            tabContent.getUndoManager().addNewEdit(step);
         }
         pendingEdits = null;
+        return step;
     }
 
     /**

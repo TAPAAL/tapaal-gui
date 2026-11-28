@@ -134,19 +134,24 @@ public final class ReadingTools {
             try {
                 return header(doc) + doc.toXml();
             } catch (Exception e) {
-                throw new ToolException("TAPAAL could not write the net as XML: " + e.getMessage());
+                throw new ToolException(header(doc) + "TAPAAL could not write the net as XML: " + e.getMessage());
             }
         }
         return header(doc) + NetSummary.model(doc, ids);
     }
 
     public static String getComponent(NetDocument doc, IdSource ids, String component, String format) throws ToolException {
-        TimedArcPetriNet c = new ElementResolver(doc, ids).resolveComponent(component);
+        TimedArcPetriNet c;
+        try {
+            c = new ElementResolver(doc, ids).resolveComponent(component);
+        } catch (ToolException e) {
+            throw new ToolException(header(doc) + e.getMessage());
+        }
         if ("xml".equals(format)) {
             try {
                 return header(doc) + doc.componentXml(c) + "\n";
             } catch (Exception e) {
-                throw new ToolException("TAPAAL could not write the component as XML: " + e.getMessage());
+                throw new ToolException(header(doc) + "TAPAAL could not write the component as XML: " + e.getMessage());
             }
         }
         return header(doc) + NetSummary.component(doc, ids, c);
