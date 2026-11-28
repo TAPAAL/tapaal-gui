@@ -98,7 +98,7 @@ class EditQueriesTest {
             assertTrue(q.useOverApproximation());
             assertTrue(q.useReduction());
             assertTrue(q.isStubbornReductionEnabled());
-            assertEquals(TAPNQuery.QueryCategory.Default, q.getCategory());
+            assertEquals(TAPNQuery.QueryCategory.CTL, q.getCategory());
 
             // undo and redo keep the uid
             tab.getUndoManager().undo();

@@ -9,6 +9,7 @@ import dk.aau.cs.TCTL.visitors.BooleanResult;
 import dk.aau.cs.TCTL.visitors.ContainsPlaceWithDisabledTemplateVisitor;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
 import dk.aau.cs.TCTL.visitors.PlaceNodeCollectorVisitor;
+import dk.aau.cs.io.queries.TAPNQueryLoader;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.SMCSettings;
@@ -79,7 +80,7 @@ final class NewQuery {
             query.setUseTarjan(true);
             query.setUseExplicitSearch(explicitSearch);
             query.setTraceInOriginalNet(colored && supports(engine, EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET));
-            return query;
+            return loadedDefaults(query);
         }
 
         ReductionOption engine = engine(property, net, lens, egOrAf, deadlock);
@@ -110,7 +111,21 @@ final class NewQuery {
             query.setNumberOfTraces(1);
             query.setSmcTraceType(new SMCTraceType());
             query.setMaxGranularity(false);
+        } else {
+            query.setCategory(TAPNQueryLoader.detectCategory(property, false, false, false, false));
         }
+        return loadedDefaults(query);
+    }
+
+    /**
+     * The dialog leaves hash table size and extrapolation unset and a timed query without a category, so they are saved
+     * as "null" and "Default"; TAPAAL fills them in when it opens the file (TAPNQueryLoader: MB_16, AUTOMATIC and the
+     * category it detects from the formula). A new query gets these values right away, so it is saved as a query made
+     * in the dialog is once the net has been opened again, and saving and opening the net does not change it.
+     */
+    private static TAPNQuery loadedDefaults(TAPNQuery query) {
+        query.setHashTableSize(TAPNQuery.HashTableSize.MB_16);
+        query.setExtrapolationOption(TAPNQuery.ExtrapolationOption.AUTOMATIC);
         return query;
     }
 

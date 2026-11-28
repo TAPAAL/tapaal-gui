@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -50,10 +51,20 @@ public final class ElementResolver {
 
     private final NetDocument doc;
     private final IdSource ids;
+    private final Predicate<Object> addedInThisCall;
 
     public ElementResolver(NetDocument doc, IdSource ids) {
+        this(doc, ids, element -> false);
+    }
+
+    /**
+     * @param addedInThisCall whether an element was added earlier in the editing call being made; such elements are
+     *                        listed as "`X` (added in this call)" among the valid choices, as the call may still fail
+     */
+    public ElementResolver(NetDocument doc, IdSource ids, Predicate<Object> addedInThisCall) {
         this.doc = doc;
         this.ids = ids;
+        this.addedInThisCall = addedInThisCall;
     }
 
     public TimedArcPetriNet resolveComponent(String ref) throws ToolException {
@@ -64,7 +75,7 @@ public final class ElementResolver {
         for (TimedArcPetriNet c : doc.components()) {
             if (r.equals(ids.of(c))) byId = c;
             if (r.equals(c.name())) byName = c;
-            names.add(c.name());
+            names.add(label(c.name(), addedInThisCall.test(c)));
         }
         if (byId != null && byName != null && byId != byName) {
             throw new ToolException("`" + r + "` is ambiguous: id " + r + " is component `" + byId.name() + "`, and component "
@@ -72,7 +83,7 @@ public final class ElementResolver {
         }
         if (byId != null) return byId;
         if (byName != null) return byName;
-        throw new ToolException("There is no component `" + r + "`. The components are " + quoted(names) + ".");
+        throw new ToolException("There is no component `" + r + "`. The components are " + listed(names) + ".");
     }
 
     public Resolved resolve(String ref, Kind kind) throws ToolException {
@@ -130,17 +141,18 @@ public final class ElementResolver {
             for (Resolved candidate : candidates(kind)) {
                 if (candidate.component() != component) continue;
                 if (name.equals(nameOf(candidate.element()))) return candidate;
-                names.add(nameOf(candidate.element()));
+                if (nameOf(candidate.element()) != null) names.add(label(nameOf(candidate.element()), addedInThisCall.test(candidate.element())));
             }
             throw new ToolException("There is no " + kind.singular + " `" + name + "` in component `" + component.name() + "`. The "
-                + kind.plural + " are " + quoted(names) + ".");
+                + kind.plural + " are " + listed(names) + ".");
         }
 
         List<Resolved> matches = new ArrayList<>();
         Map<String, Boolean> names = new LinkedHashMap<>();
         for (Resolved candidate : candidates(kind)) {
             String name = nameOf(candidate.element());
-            names.put(name, true);
+            // a name is marked only when every element with it is new
+            if (name != null) names.merge(name, addedInThisCall.test(candidate.element()), Boolean::logicalAnd);
             if (r.equals(name) && matches.stream().noneMatch(m -> m.element() == candidate.element())) matches.add(candidate);
         }
         // A shared transition and the component transitions sharing it have the same name; the name means the shared one.
@@ -149,7 +161,9 @@ public final class ElementResolver {
         }
         if (matches.size() == 1) return matches.get(0);
         if (matches.isEmpty()) {
-            throw new ToolException("There is no " + kind.singular + " `" + r + "`. The " + kind.plural + " are " + quoted(new ArrayList<>(names.keySet())) + ".");
+            List<String> labels = new ArrayList<>();
+            names.forEach((name, added) -> labels.add(label(name, added)));
+            throw new ToolException("There is no " + kind.singular + " `" + r + "`. The " + kind.plural + " are " + listed(labels) + ".");
         }
         List<String> options = new ArrayList<>();
         for (Resolved m : matches) {
@@ -231,10 +245,18 @@ public final class ElementResolver {
     private static String quoted(List<String> names) {
         List<String> items = new ArrayList<>();
         for (String n : names) {
-            if (n != null) items.add("`" + n + "`");
+            if (n != null) items.add(label(n, false));
         }
-        if (items.isEmpty()) return "none";
-        return NetSummary.joinCapped(items, MAX_CHOICES);
+        return listed(items);
+    }
+
+    private static String label(String name, boolean addedInThisCall) {
+        return "`" + name + "`" + (addedInThisCall ? " (added in this call)" : "");
+    }
+
+    private static String listed(List<String> labels) {
+        if (labels.isEmpty()) return "none";
+        return NetSummary.joinCapped(labels, MAX_CHOICES);
     }
 
     private static String joinOptions(List<String> options) {

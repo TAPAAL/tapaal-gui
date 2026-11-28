@@ -32,8 +32,8 @@ import java.util.function.Predicate;
  * error whose text is the exception's message, prefixed by "Nothing was changed: ".
  */
 public final class EditTransaction {
-    public static final String IN_SIMULATION = "The net is in simulation mode; stop the simulation (stopSimulation, or the user leaves it) before editing.";
-    public static final String VERIFYING = "A verification is running on this net; wait for it to finish, or stop it, before editing.";
+    public static final String IN_SIMULATION = "The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.";
+    public static final String VERIFYING = "A verification is running on this net; wait for it to finish (or ask the user to stop it in TAPAAL) before editing.";
     public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net; finish or cancel it in TAPAAL and try again.";
 
     private static volatile Predicate<PetriNetTab> verificationRunning = tab -> false;
@@ -59,8 +59,8 @@ public final class EditTransaction {
 
     /**
      * Runs {@code body} as one undo step on {@code tab}.
-     * Refuses (ToolException, nothing run) when the tab is in simulation mode ("The net is in simulation mode; stop the
-     * simulation (stopSimulation, or the user leaves it) before editing.") or a verification is running on it.
+     * Refuses (ToolException, nothing run) when the tab is in simulation mode ({@link #IN_SIMULATION}) or a verification
+     * is running on it ({@link #VERIFYING}).
      */
     public static ToolResult run(PetriNetTab tab, Body body) throws ToolException {
         if (tab.isInAnimationMode()) throw new ToolException(IN_SIMULATION);

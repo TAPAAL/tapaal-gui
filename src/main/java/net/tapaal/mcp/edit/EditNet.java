@@ -4,6 +4,8 @@ import dk.aau.cs.TCTL.visitors.BooleanResult;
 import dk.aau.cs.TCTL.visitors.ContainsSharedPlaceVisitor;
 import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
 import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
+import dk.aau.cs.model.CPN.ColoredTimeInvariant;
+import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.tapn.ConstantStore;
 import dk.aau.cs.model.tapn.ConstantWeight;
 import dk.aau.cs.model.tapn.IntWeight;
@@ -19,15 +21,18 @@ import dk.aau.cs.model.tapn.TimedInhibitorArc;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.model.tapn.Weight;
+import net.tapaal.gui.petrinet.Context;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.editor.TemplateExplorer;
 import net.tapaal.gui.petrinet.model.ModelViolation;
 import net.tapaal.gui.petrinet.model.Result;
 import net.tapaal.gui.petrinet.undo.AddTemplateCommand;
 import net.tapaal.gui.petrinet.undo.ChangedInvariantCommand;
+import net.tapaal.gui.petrinet.undo.Colored.ColoredPlaceMarkingEditCommand;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.gui.petrinet.undo.DeleteQueriesCommand;
 import net.tapaal.gui.petrinet.undo.DeleteSharedPlaceCommand;
@@ -366,7 +371,7 @@ public final class EditNet {
     }
 
     private ElementResolver resolver() {
-        return new ElementResolver(tx.document(), ids());
+        return new ElementResolver(tx.document(), ids(), element -> added.stream().anyMatch(entry -> entry.element == element));
     }
 
     private String uid(Object element) {
@@ -1332,11 +1337,14 @@ public final class EditNet {
             checkFreeIn(c, sharedName);
             execute(new RenameTimedPlaceCommand(tab, place, place.name(), sharedName));
         }
-        int tokens = place.numberOfTokens();
+        List<TimedToken> tokens = new ArrayList<>(place.tokens());
+        ArcExpression marking = place.getTokensAsExpression();
+        List<ColoredTimeInvariant> ctis = new ArrayList<>(place.getCtiList());
+        TimeInvariant invariant = place.invariant();
         execute(new MakePlaceNewSharedCommand(c, sharedName, place, object, tab, !others.isEmpty()));
         SharedPlace shared = (SharedPlace) object.underlyingPlace();
-        // the shared place starts empty; it keeps the place's tokens
-        if (shared.numberOfTokens() < tokens) execute(new TimedPlaceMarkingEditCommand(object, tokens - shared.numberOfTokens()));
+        // the shared place starts empty and without invariants; it keeps the place's
+        carryOver(object, tokens, marking, ctis, invariant);
         replaced(place, shared);
         List<String> joined = new ArrayList<>();
         for (TimedPlace other : others) {
@@ -1438,21 +1446,35 @@ public final class EditNet {
         tab.getNameGenerator().add(c);
         String temporary = tab.getNameGenerator().getNewPlaceName(c);
         LocalTimedPlace local = new LocalTimedPlace(temporary, shared.getColorType());
-        int tokens = shared.numberOfTokens();
+        List<TimedToken> tokens = onlyHere ? new ArrayList<>(shared.tokens()) : List.of();
+        ArcExpression marking = shared.getTokensAsExpression();
         execute(new UnsharePlaceCommand(c, shared, local, object));
-        if (!shared.invariant().equals(TimeInvariant.LESS_THAN_INFINITY)) {
-            execute(new ChangedInvariantCommand(local, local.invariant(), shared.invariant()));
-        }
-        if (onlyHere) {
-            execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
-            if (tokens > 0) execute(new TimedPlaceMarkingEditCommand(object, tokens));
-        }
+        if (onlyHere) execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
+        // the local place keeps the shared place's invariants, and its tokens if the shared place is gone
+        carryOver(object, tokens, marking, shared.getCtiList(), shared.invariant());
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
         if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedPlace(local, temporary, finalName, onlyHere ? shared.name() : null, c));
         replaced(shared, local);
         TimedArcPetriNet component = c;
         report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
             + (onlyHere ? " (the shared place was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
+    }
+
+    /**
+     * Gives the place drawn as {@code object}, which just replaced another place, that place's tokens (with their colors
+     * and ages), marking expression, color invariants and invariant, as the place editor does after making a place
+     * shared or local (PlaceEditorPanel.doOK).
+     */
+    private void carryOver(TimedPlaceComponent object, List<TimedToken> tokens, ArcExpression marking, List<ColoredTimeInvariant> ctis, TimeInvariant invariant) {
+        TimedPlace place = object.underlyingPlace();
+        ArrayList<TimedToken> moved = new ArrayList<>();
+        for (TimedToken token : tokens) moved.add(new TimedToken(place, token.age(), token.getColor()));
+        if (!moved.isEmpty() || !ctis.equals(place.getCtiList())) {
+            execute(new ColoredPlaceMarkingEditCommand(new ArrayList<>(place.tokens()), moved, place.getTokensAsExpression(),
+                moved.isEmpty() ? place.getTokensAsExpression() : marking, new Context(tab), object, new ArrayList<>(ctis),
+                place.getColorType(), place.numberOfTokens(), moved.size()));
+        }
+        if (!invariant.equals(place.invariant())) execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
     }
 
     /**
