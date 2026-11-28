@@ -9,6 +9,7 @@ import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.petrinet.PetriNetTab;
 import net.tapaal.mcp.tools.ToolRegistry;
 import net.tapaal.mcp.tools.ToolResult;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,11 @@ class ReadingToolsTest {
         }
 
         @Override
+        public PetriNetTab selectedTab() throws ToolException {
+            throw new ToolException(ReadingTools.NO_NET);
+        }
+
+        @Override
         public IdSource ids(NetDocument d) {
             return ids;
         }
@@ -60,8 +66,8 @@ class ReadingToolsTest {
         ToolRegistry registry = ToolCatalog.build(new FakeWorkspace(null));
         List<String> names = new ArrayList<>();
         for (Tool tool : registry.all()) {
+            if (!tool.group().equals(ReadingTools.GROUP)) continue;
             names.add(tool.name());
-            assertEquals("reading", tool.group());
             assertEquals(ThreadMark.EDT, tool.mark());
             assertTrue(tool.description().length() > 80, tool.name());
             var schema = Json.Default.parseToJsonElement(tool.inputSchemaJson());

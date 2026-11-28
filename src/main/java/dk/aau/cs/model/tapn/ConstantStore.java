@@ -42,6 +42,13 @@ public class ConstantStore {
 		undoRedoListener.run();
 	}
 
+	/** Replaces all constants (when a tab's net is replaced in place). */
+	public void setAll(List<Constant> newConstants, List<RealConstant> newRealConstants) {
+		constants = new ArrayList<>(newConstants);
+		realConstants = new ArrayList<>(newRealConstants);
+		findLargestConstantValue();
+	}
+
 	public Collection<Constant> getConstants() {
 		return constants;
 	}

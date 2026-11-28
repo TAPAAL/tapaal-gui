@@ -1006,6 +1006,47 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		templateExplorer.updateTemplateList();
 	}
 
+	/**
+	 * Replaces the net in this tab in place: the network's content, the components with their drawings, and the
+	 * queries. The tab, its title, file and undo history stay. Shows the component that was shown before if it is
+	 * still there (same uid), otherwise the first one.
+	 */
+	public void replaceNet(TimedArcPetriNetNetwork.Content content, Collection<Template> templates, Iterable<TAPNQuery> tapnQueries) {
+		Template shown = currentTemplate();
+		String shownUid = shown == null ? null : shown.model().getUid();
+
+		guiModels.clear();
+		guiModelToModel.clear();
+		zoomLevels.clear();
+		hasPositionalInfos.clear();
+		tapnNetwork.setContent(content);
+		int showIndex = 0;
+		int index = 0;
+		for (Template template : templates) {
+			guiModels.put(template.model(), template.guiModel());
+			guiModelToModel.put(template.guiModel(), template.model());
+			zoomLevels.put(template.model(), template.zoomer());
+			hasPositionalInfos.put(template.model(), template.getHasPositionalInfo());
+			for (PetriNetObject o : template.guiModel().getPetriNetObjects()) {
+				o.setLens(lens);
+			}
+			if (shownUid != null && shownUid.equals(template.model().getUid())) {
+				showIndex = index;
+			}
+			index++;
+		}
+
+		sharedPTPanel.setNetwork(tapnNetwork);
+		constantsPanel.setNetwork(tapnNetwork);
+		updateConstantsList();
+		queries.setQueries(tapnQueries);
+		updateQueryList();
+		templateExplorer.updateTemplateList();
+		templateExplorer.restoreSelectedTemplate(showIndex);
+		templateExplorer.openSelectedTemplate();
+		repaintAll();
+	}
+
 	public Template currentTemplate() {
 		return getActiveTemplateExplorer().selectedModel();
 	}

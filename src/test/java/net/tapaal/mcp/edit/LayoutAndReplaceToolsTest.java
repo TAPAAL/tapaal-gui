@@ -1,0 +1,403 @@
+package net.tapaal.mcp.edit;
+
+import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedTransition;
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ToolCatalog;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+import static net.tapaal.mcp.edit.TabEditing.assertOneUndoableStep;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** improveLayout, replaceComponent and replaceModel through their tool handlers, on real tabs, headless. */
+class LayoutAndReplaceToolsTest {
+
+    /** A workspace whose selected tab is {@code tab}. */
+    private record TabWorkspace(PetriNetTab tab) implements Workspace {
+        @Override
+        public NetDocument selected() {
+            return NetDocument.fromTab(tab);
+        }
+
+        @Override
+        public PetriNetTab selectedTab() {
+            return tab;
+        }
+
+        @Override
+        public IdSource ids(NetDocument doc) {
+            return IdSource.forNetwork(doc.network());
+        }
+
+        @Override
+        public EditorContext context() {
+            NetDocument doc = selected();
+            return new EditorContext(List.of(doc.name()), 0, doc, null, List.of());
+        }
+    }
+
+    private static ToolResult call(PetriNetTab tab, String tool, Map<String, Object> args) throws ToolException {
+        return ToolCatalog.build(new TabWorkspace(tab)).get(tool).handler().call(args);
+    }
+
+    private static ToolResult ok(PetriNetTab tab, String tool, Map<String, Object> args) throws ToolException {
+        ToolResult result = call(tab, tool, args);
+        assertFalse(result.isError(), result.text());
+        assertTrue(result.text().startsWith("Net: " + tab.getTabTitle() + "\n"), result.text());
+        assertTrue(result.text().endsWith("No problems.\n") || result.text().contains("\nProblems ("), result.text());
+        return result;
+    }
+
+    /** The XML a reading tool answered with, without the "Net: ..." line. */
+    private static String body(String answer) {
+        return answer.substring(answer.indexOf('\n') + 1);
+    }
+
+    private static String modelXml(PetriNetTab tab) throws ToolException {
+        return body(call(tab, "getModel", Map.of("format", "xml")).text());
+    }
+
+    /** The XML without annotation note sizes, which TAPAAL's loader grows by one pixel on every load. */
+    private static String withoutNoteSizes(String xml) {
+        return xml.replaceAll("(<labels [^>]*?)height=\"\\d+\"([^>]*?)width=\"\\d+\"", "$1$2");
+    }
+
+    @Test
+    void theToolsAreRegisteredAsEditingToolsOnTheEdt() {
+        var registry = ToolCatalog.build(new TabWorkspace(null));
+        for (String name : List.of("improveLayout", "replaceComponent", "replaceModel")) {
+            var tool = registry.get(name);
+            assertEquals("editing", tool.group(), name);
+            assertEquals(net.tapaal.mcp.tools.ThreadMark.EDT, tool.mark(), name);
+            assertTrue(tool.description().contains("One undo step"), name);
+        }
+    }
+
+    // --- improveLayout ---------------------------------------------------------------------------------------------
+
+    /** "Component.Name x,y" for every drawn place and transition, sorted. */
+    private static List<String> positions(PetriNetTab tab) {
+        List<String> lines = new ArrayList<>();
+        for (Template t : tab.allTemplates()) {
+            for (PetriNetObject o : t.guiModel().getPlaceTransitionObjects()) {
+                lines.add(t.model().name() + "." + o.getName() + " " + o.getOriginalX() + "," + o.getOriginalY());
+            }
+        }
+        Collections.sort(lines);
+        return lines;
+    }
+
+    private static void assertNoOverlaps(Template template) {
+        List<PetriNetObject> objects = template.guiModel().getPlaceTransitionObjects();
+        for (int i = 0; i < objects.size(); i++) {
+            for (int j = i + 1; j < objects.size(); j++) {
+                PetriNetObject a = objects.get(i);
+                PetriNetObject b = objects.get(j);
+                boolean apart = Math.abs(a.getOriginalX() - b.getOriginalX()) >= LayeredLayout.MIN_DISTANCE
+                    || Math.abs(a.getOriginalY() - b.getOriginalY()) >= LayeredLayout.MIN_DISTANCE;
+                assertTrue(apart, a.getName() + " and " + b.getName() + " overlap");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"intro-example.tapn", "alternating-bit-protocol-components.tapn"})
+    void improveLayoutIsOneUndoStepWithoutOverlapsAndDeterministic(String net) throws Exception {
+        PetriNetTab tab = TestTabs.load(net);
+        PetriNetTab twin = TestTabs.load(net);
+        TestTabs.runOnEdt(() -> {
+            Template first = tab.allTemplates().iterator().next();
+            String component = first.model().name();
+            List<String> before = positions(tab);
+            int steps = tab.getUndoManager().undoableCount();
+
+            String answer = ok(tab, "improveLayout", Map.of("component", component)).text();
+            assertTrue(answer.matches("(?s)Net: [^\n]+\nMoved \\d+ elements in " + component + "\\.\n.*"), answer);
+            List<String> after = positions(tab);
+            assertNotEquals(before, after);
+            assertEquals(steps + 1, tab.getUndoManager().undoableCount());
+            assertNoOverlaps(first);
+            for (PetriNetObject o : first.guiModel().getPlaceTransitionObjects()) {
+                assertEquals(0, o.getOriginalX() % LayeredLayout.GRID, o.getName() + " is off the grid");
+                assertEquals(0, o.getOriginalY() % LayeredLayout.GRID, o.getName() + " is off the grid");
+            }
+
+            ok(twin, "improveLayout", Map.of("component", component));
+            assertEquals(after, positions(twin), "the same net is laid out the same way");
+
+            tab.getUndoManager().undo();
+            assertEquals(before, positions(tab), "one undo restores every position");
+            tab.getUndoManager().redo();
+            assertEquals(after, positions(tab));
+        });
+    }
+
+    @Test
+    void improveLayoutWithElementsMovesOnlyThose() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            TimedArcPetriNet net = tab.network().allTemplates().get(0);
+            TimedPlace p1 = net.getPlaceByName("P1");
+            TimedTransition t1 = net.transitions().get(0);
+            // Put both on top of another element, so they must move.
+            Template template = tab.allTemplates().iterator().next();
+            PlaceTransitionObject start = template.guiModel().getPlaceByName("Start");
+            for (PetriNetObject o : template.guiModel().getPlaceTransitionObjects()) {
+                if (o.getName().equals("P1") || o.getName().equals(t1.name())) {
+                    o.setOriginalX(start.getOriginalX());
+                    o.setOriginalY(start.getOriginalY());
+                }
+            }
+            List<String> before = positions(tab);
+
+            String answer = ok(tab, "improveLayout", Map.of("elements", List.of(Ids.of(tab.network(), p1), t1.name()))).text();
+            assertTrue(answer.contains("\nMoved 2 elements in " + net.name() + ".\n"), answer);
+            List<String> after = positions(tab);
+            List<String> changed = new ArrayList<>(after);
+            changed.removeAll(before);
+            assertEquals(2, changed.size(), "only the two elements moved: " + changed);
+            assertTrue(changed.stream().allMatch(l -> l.contains(".P1 ") || l.contains("." + t1.name() + " ")), changed.toString());
+            assertNoOverlaps(template);
+        });
+    }
+
+    @Test
+    void improveLayoutRefusesArcsAndUnknownElements() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult result = call(tab, "improveLayout", Map.of("elements", List.of("Nowhere")));
+            assertTrue(result.isError());
+            assertTrue(result.text().startsWith("Nothing was changed: There is no element `Nowhere`"), result.text());
+        });
+    }
+
+    // --- replaceComponent --------------------------------------------------------------------------------------------
+
+    /** "uid kind name" for every element with a uid, sorted. */
+    private static List<String> uids(PetriNetTab tab) {
+        var network = tab.network();
+        List<String> lines = new ArrayList<>();
+        for (SharedPlace p : network.sharedPlaces()) lines.add(Ids.of(network, p) + " shared place " + p.name());
+        for (SharedTransition t : network.sharedTransitions()) lines.add(Ids.of(network, t) + " shared transition " + t.name());
+        for (TimedArcPetriNet c : network.allTemplates()) {
+            lines.add(Ids.of(network, c) + " component " + c.name());
+            for (TimedPlace p : c.places()) lines.add(Ids.of(network, p) + " place " + c.name() + "." + p.name());
+            for (TimedTransition t : c.transitions()) lines.add(Ids.of(network, t) + " transition " + c.name() + "." + t.name());
+            c.inputArcs().forEach(a -> lines.add(Ids.of(network, a) + " input " + a.source().name() + "->" + a.destination().name()));
+            c.outputArcs().forEach(a -> lines.add(Ids.of(network, a) + " output " + a.source().name() + "->" + a.destination().name()));
+            c.inhibitorArcs().forEach(a -> lines.add(Ids.of(network, a) + " inhibitor " + a.source().name() + "->" + a.destination().name()));
+            c.transportArcs().forEach(a -> lines.add(Ids.of(network, a) + " transport " + a.source().name() + "->" + a.destination().name()));
+        }
+        tab.queries().forEach(q -> lines.add(Ids.of(network, q) + " query " + q.getName()));
+        Collections.sort(lines);
+        return lines;
+    }
+
+    /** The GUI shows exactly the model: drawn objects per component, component list, shared list, canvas. */
+    private static void assertGuiInSync(PetriNetTab tab) {
+        int components = 0;
+        boolean canvasShowsAComponent = false;
+        for (Template t : tab.allTemplates()) {
+            components++;
+            TimedArcPetriNet net = t.model();
+            assertEquals(net.places().size(), t.guiModel().getPlaces().length, net.name() + " places");
+            assertEquals(net.transitions().size(), t.guiModel().getTransitions().length, net.name() + " transitions");
+            int[] arcs = {0};
+            net.inputArcs().forEach(a -> arcs[0]++);
+            net.outputArcs().forEach(a -> arcs[0]++);
+            net.inhibitorArcs().forEach(a -> arcs[0]++);
+            net.transportArcs().forEach(a -> arcs[0] += 2);
+            assertEquals(arcs[0], t.guiModel().getArcs().length, net.name() + " arcs");
+            assertEquals(net, tab.guiModelToModel.get(t.guiModel()));
+            if (tab.getModel() == t.guiModel()) canvasShowsAComponent = true;
+        }
+        assertEquals(tab.network().allTemplates().size(), components);
+        assertTrue(canvasShowsAComponent, "the canvas shows a component of the net");
+        assertTrue(tab.network().allTemplates().contains(tab.currentTemplate().model()), "the component list selects a component of the net");
+    }
+
+    @Test
+    void replaceComponentRoundTripKeepsUidsAndIsOneUndoStep() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            String xml = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text());
+            String changed = xml.replace("\"Sender_B\"", "\"Sender_Wait\"");
+            assertNotEquals(xml, changed);
+            List<String> uidsBefore = uids(tab);
+            int nextUid = tab.network().nextUid();
+            String componentUid = Ids.of(tab.network(), tab.network().getTAPNByName("Sender"));
+
+            String[] answer = new String[1];
+            assertOneUndoableStep(tab, () -> answer[0] = ok(tab, "replaceComponent", Map.of("component", "Sender", "xml", changed)).text());
+            assertTrue(answer[0].contains("\nReplaced component " + componentUid + " Sender: "), answer[0]);
+
+            // Same uids, only the renamed place has a new name; the component keeps its uid and position.
+            List<String> expected = new ArrayList<>();
+            for (String line : uidsBefore) expected.add(line.replace("Sender.Sender_B", "Sender.Sender_Wait").replace("Sender_B->", "Sender_Wait->").replaceAll("->Sender_B$", "->Sender_Wait"));
+            Collections.sort(expected);
+            assertEquals(expected, uids(tab));
+            assertEquals("Sender", tab.network().allTemplates().get(0).name());
+            assertTrue(tab.network().nextUid() >= nextUid);
+            assertGuiInSync(tab);
+
+            tab.getUndoManager().undo();
+            assertEquals(uidsBefore, uids(tab), "undo restores the elements with their uids");
+            assertTrue(tab.network().nextUid() >= nextUid, "the uid counter never decreases");
+            assertGuiInSync(tab);
+            tab.getUndoManager().redo();
+            assertEquals(expected, uids(tab));
+        });
+    }
+
+    @Test
+    void replaceComponentGivesClashingUidsNewOnesAndChecksSharedPlaces() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            var network = tab.network();
+            TimedArcPetriNet sender = network.getTAPNByName("Sender");
+            TimedArcPetriNet receiver = network.getTAPNByName("Receiver");
+            String senderPlaceUid = Ids.of(network, sender.getPlaceByName("Sender_A"));
+            TimedPlace receiverPlace = null;
+            for (TimedPlace p : receiver.places()) if (!p.isShared()) receiverPlace = p;
+            String receiverPlaceUid = Ids.of(network, receiverPlace);
+            String xml = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text());
+            int nextUid = network.nextUid();
+
+            // A uid of the Receiver's place on a Sender place: the Sender place gets a fresh uid, the Receiver keeps its.
+            String clashing = xml.replace("uid=\"" + senderPlaceUid + "\"", "uid=\"" + receiverPlaceUid + "\"");
+            String answer = ok(tab, "replaceComponent", Map.of("component", "Sender", "xml", clashing)).text();
+            assertTrue(answer.contains("New uids for 1 element whose uid belongs to another element: " + receiverPlaceUid + " (Sender_A)."), answer);
+            assertEquals(receiverPlaceUid, Ids.of(network, network.getTAPNByName("Receiver").getPlaceByName(receiverPlace.name())));
+            String fresh = Ids.of(network, network.getTAPNByName("Sender").getPlaceByName("Sender_A"));
+            assertTrue(Integer.parseInt(fresh.substring(1)) >= nextUid, "a fresh uid, never a used one: " + fresh);
+
+            // A place carrying a shared place's uid under another name is refused.
+            String mediumUid = Ids.of(network, network.getSharedPlaceByName("MediumA"));
+            String current = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text());
+            String renamedShared = current.replace("\"MediumA\"", "\"MediumX\"");
+            String before = TestTabs.snapshot(tab);
+            ToolResult refused = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", renamedShared));
+            assertTrue(refused.isError());
+            assertTrue(refused.text().startsWith("Nothing was changed: Place `MediumX` has uid " + mediumUid + ", the uid of shared place `MediumA`."), refused.text());
+            assertEquals(before, TestTabs.snapshot(tab));
+        });
+    }
+
+    // --- replaceModel ------------------------------------------------------------------------------------------------
+
+    @ParameterizedTest
+    @ValueSource(strings = {"intro-example.tapn", "alternating-bit-protocol-components.tapn"})
+    void replaceModelRoundTrip(String net) throws Exception {
+        PetriNetTab tab = TestTabs.load(net);
+        TestTabs.runOnEdt(() -> {
+            String title = tab.getTabTitle();
+            String xml = modelXml(tab);
+            List<String> uidsBefore = uids(tab);
+            String snapshotBefore = TestTabs.snapshot(tab);
+            int steps = tab.getUndoManager().undoableCount();
+
+            // The unchanged XML gives the same net, uids and drawing, as one undo step.
+            String answer = ok(tab, "replaceModel", Map.of("xml", xml)).text();
+            assertTrue(answer.contains("\nReplaced the whole net: "), answer);
+            assertEquals(steps + 1, tab.getUndoManager().undoableCount());
+            assertEquals(snapshotBefore, TestTabs.snapshot(tab));
+            assertEquals(uidsBefore, uids(tab));
+            assertEquals(withoutNoteSizes(xml), withoutNoteSizes(modelXml(tab)));
+            assertEquals(title, tab.getTabTitle());
+            assertGuiInSync(tab);
+
+            // A changed XML: one undo step that undo reverts completely.
+            String firstPlace = tab.network().allTemplates().get(0).places().get(0).name();
+            String changed = xml.replace("\"" + firstPlace + "\"", "\"Renamed_" + firstPlace + "\"");
+            assertOneUndoableStep(tab, () -> ok(tab, "replaceModel", Map.of("xml", changed)));
+            assertGuiInSync(tab);
+            tab.getUndoManager().undo();
+            assertEquals(uidsBefore, uids(tab));
+            assertEquals(withoutNoteSizes(xml), withoutNoteSizes(modelXml(tab)));
+            assertGuiInSync(tab);
+        });
+    }
+
+    @Test
+    void replaceModelNeverReusesUids() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String xml = modelXml(tab);
+            int nextUid = tab.network().nextUid();
+            String startUid = Ids.of(tab.network(), tab.network().allTemplates().get(0).getPlaceByName("Start"));
+            // The XML claims a smaller counter and has a place without uid.
+            String changed = xml.replaceFirst("nextUid=\"\\d+\"", "nextUid=\"1\"").replace(" uid=\"" + startUid + "\"", "");
+            ok(tab, "replaceModel", Map.of("xml", changed));
+            String fresh = Ids.of(tab.network(), tab.network().allTemplates().get(0).getPlaceByName("Start"));
+            assertTrue(Integer.parseInt(fresh.substring(1)) >= nextUid, "fresh uid " + fresh + ", counter was " + nextUid);
+            assertTrue(tab.network().nextUid() > nextUid);
+            int after = tab.network().nextUid();
+            tab.getUndoManager().undo();
+            assertEquals(after, tab.network().nextUid(), "undo does not lower the uid counter");
+        });
+    }
+
+    @Test
+    void replaceModelRefusesAnotherLens() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        PetriNetTab colored = TestTabs.load("cpn-packet.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = TestTabs.snapshot(tab);
+            int steps = tab.getUndoManager().undoableCount();
+            ToolResult result = call(tab, "replaceModel", Map.of("xml", modelXml(colored)));
+            assertTrue(result.isError());
+            assertTrue(result.text().matches("Nothing was changed: The XML is a .*colored.* but the open net is a timed-arc Petri net; ask the user to open it as a new net\\."), result.text());
+            assertEquals(before, TestTabs.snapshot(tab));
+            assertEquals(steps, tab.getUndoManager().undoableCount());
+        });
+    }
+
+    @Test
+    void malformedOrUnloadableXmlChangesNothing() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = TestTabs.snapshot(tab);
+            List<String> uidsBefore = uids(tab);
+            int steps = tab.getUndoManager().undoableCount();
+            ToolResult malformed = call(tab, "replaceModel", Map.of("xml", "<pnml><net id=\"A\">"));
+            assertTrue(malformed.isError());
+            assertTrue(malformed.text().startsWith("Nothing was changed: The XML is not well-formed (line 1"), malformed.text());
+
+            String brokenArc = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text())
+                .replaceFirst("source=\"[^\"]+\"", "source=\"NoSuchPlace\"");
+            ToolResult unloadable = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", brokenArc));
+            assertTrue(unloadable.isError());
+            assertTrue(unloadable.text().startsWith("Nothing was changed: TAPAAL could not read the XML: "), unloadable.text());
+
+            ToolResult wrongRoot = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", modelXml(tab)));
+            assertTrue(wrongRoot.text().startsWith("Nothing was changed: The XML is a whole .tapn document"), wrongRoot.text());
+
+            assertEquals(before, TestTabs.snapshot(tab));
+            assertEquals(uidsBefore, uids(tab));
+            assertEquals(steps, tab.getUndoManager().undoableCount());
+        });
+    }
+}

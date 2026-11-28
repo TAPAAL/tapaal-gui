@@ -1,5 +1,6 @@
 package net.tapaal.mcp.tools;
 
+import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
@@ -15,6 +16,7 @@ public final class ToolCatalog {
     public static ToolRegistry build(Workspace workspace) {
         ToolRegistry registry = new ToolRegistry();
         for (Tool tool : ReadingTools.all(workspace)) registry.register(tool);
+        for (Tool tool : LayoutAndReplaceTools.all(workspace)) registry.register(tool);
         return registry;
     }
 

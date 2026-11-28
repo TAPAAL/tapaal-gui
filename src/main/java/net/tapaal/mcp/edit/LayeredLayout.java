@@ -1,0 +1,358 @@
+package net.tapaal.mcp.edit;
+
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.gui.petrinet.undo.Command;
+import net.tapaal.gui.petrinet.undo.MovePetriNetObjectCommand;
+import net.tapaal.gui.petrinet.undo.UpdateNameLabelOffsetCommand;
+import pipe.gui.Constants;
+import pipe.gui.petrinet.dataLayer.DataLayer;
+import pipe.gui.petrinet.graphicElements.Arc;
+import pipe.gui.petrinet.graphicElements.ArcPath;
+import pipe.gui.petrinet.graphicElements.ArcPathPoint;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
+import pipe.gui.petrinet.undo.DeleteArcPathPointEditCommand;
+
+import java.awt.Point;
+import java.awt.geom.Point2D;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * A simple layered (Sugiyama-style) left-to-right layout of one component: layers by longest path from the sources
+ * (marked places and elements without input first; cycles are broken by a depth-first search from them), order within
+ * a layer by barycenter sweeps to reduce crossings, then grid positions. Every change is an executed command recorded
+ * in the transaction, so one undo restores the old layout. Deterministic: the same net gives the same positions.
+ */
+public final class LayeredLayout {
+    /** Distance between layers (x) and between elements of a layer (y); multiples of the grid. */
+    static final int LAYER_GAP = 120;
+    static final int ROW_GAP = 90;
+    static final int MARGIN = 60;
+    static final int GRID = 15;
+    /** Elements closer than this in both x and y overlap. */
+    static final int MIN_DISTANCE = 60;
+    private static final int SWEEPS = 4;
+    private static final int BEND = 15;
+
+    private final EditTransaction tx;
+    private final DataLayer guiModel;
+    private final List<PlaceTransitionObject> nodes = new ArrayList<>();
+    private final Map<PlaceTransitionObject, Integer> index = new IdentityHashMap<>();
+    private final List<List<Integer>> out = new ArrayList<>();
+    private final List<List<Integer>> in = new ArrayList<>();
+
+    private LayeredLayout(EditTransaction tx, Template template) {
+        this.tx = tx;
+        this.guiModel = template.guiModel();
+        for (PetriNetObject o : guiModel.getPlaceTransitionObjects()) {
+            PlaceTransitionObject pto = (PlaceTransitionObject) o;
+            index.put(pto, nodes.size());
+            nodes.add(pto);
+            out.add(new ArrayList<>());
+            in.add(new ArrayList<>());
+        }
+        for (Arc arc : guiModel.getArcs()) {
+            Integer s = index.get(arc.getSource());
+            Integer t = index.get(arc.getTarget());
+            if (s == null || t == null || s.equals(t) || out.get(s).contains(t)) continue;
+            out.get(s).add(t);
+            in.get(t).add(s);
+        }
+    }
+
+    /**
+     * Lays out {@code template}'s places and transitions; with {@code movable} non-null only those move and the others
+     * stay where they are. Returns the number of elements moved.
+     */
+    public static int apply(EditTransaction tx, Template template, Set<PlaceTransitionObject> movable) {
+        LayeredLayout layout = new LayeredLayout(tx, template);
+        Point[] target = movable == null ? layout.fullLayout() : layout.partialLayout(movable);
+        return layout.move(target);
+    }
+
+    // --- layering ---------------------------------------------------------------------------------------------
+
+    private int[] discovery;
+    private int[] layer;
+    private final Set<Long> backEdges = new HashSet<>();
+
+    /** Depth-first search from the sources, which finds the back edges (broken cycles) and a topological order. */
+    private void computeLayers() {
+        int n = nodes.size();
+        // Marked places start the layout: arcs into them count as going back.
+        boolean[] marked = new boolean[n];
+        List<Integer> starts = new ArrayList<>();
+        for (int v = 0; v < n; v++) {
+            if (nodes.get(v) instanceof TimedPlaceComponent p && p.underlyingPlace().numberOfTokens() > 0) {
+                marked[v] = true;
+                starts.add(v);
+            }
+        }
+        for (int v = 0; v < n; v++) if (in.get(v).isEmpty()) starts.add(v);
+        for (int v = 0; v < n; v++) starts.add(v);
+
+        int[] state = new int[n];
+        discovery = new int[n];
+        int discovered = 0;
+        List<Integer> postorder = new ArrayList<>();
+        for (int root : starts) {
+            if (state[root] != 0) continue;
+            Deque<int[]> stack = new ArrayDeque<>();
+            state[root] = 1;
+            discovery[root] = discovered++;
+            stack.push(new int[]{root, 0});
+            while (!stack.isEmpty()) {
+                int[] top = stack.peek();
+                List<Integer> next = out.get(top[0]);
+                if (top[1] < next.size()) {
+                    int v = next.get(top[1]++);
+                    if (state[v] == 1 || marked[v]) {
+                        backEdges.add(edge(top[0], v));
+                    } else if (state[v] == 0) {
+                        state[v] = 1;
+                        discovery[v] = discovered++;
+                        stack.push(new int[]{v, 0});
+                    }
+                } else {
+                    state[top[0]] = 2;
+                    postorder.add(top[0]);
+                    stack.pop();
+                }
+            }
+        }
+        layer = new int[n];
+        for (int i = postorder.size() - 1; i >= 0; i--) {
+            int v = postorder.get(i);
+            for (int u : in.get(v)) {
+                if (!backEdges.contains(edge(u, v))) layer[v] = Math.max(layer[v], layer[u] + 1);
+            }
+        }
+    }
+
+    private static long edge(int from, int to) {
+        return ((long) from << 32) | to;
+    }
+
+    /** The elements connected to {@code v} by an arc in either direction. */
+    private List<Integer> neighbours(int v) {
+        List<Integer> result = new ArrayList<>(in.get(v));
+        for (int w : out.get(v)) if (!result.contains(w)) result.add(w);
+        return result;
+    }
+
+    // --- full layout --------------------------------------------------------------------------------------------
+
+    private Point[] fullLayout() {
+        computeLayers();
+        int layers = 0;
+        for (int l : layer) layers = Math.max(layers, l + 1);
+        List<List<Integer>> rows = new ArrayList<>();
+        for (int l = 0; l < layers; l++) rows.add(new ArrayList<>());
+        List<Integer> byDiscovery = new ArrayList<>();
+        for (int v = 0; v < nodes.size(); v++) byDiscovery.add(v);
+        byDiscovery.sort(Comparator.comparingInt(v -> discovery[v]));
+        for (int v : byDiscovery) rows.get(layer[v]).add(v);
+
+        double[] pos = new double[nodes.size()];
+        placeInRows(rows, pos);
+        for (int sweep = 0; sweep < SWEEPS; sweep++) {
+            for (int l = 1; l < layers; l++) reorder(rows, l, pos, true);
+            for (int l = layers - 2; l >= 0; l--) reorder(rows, l, pos, false);
+        }
+
+        int widest = 0;
+        for (List<Integer> row : rows) widest = Math.max(widest, row.size());
+        Point[] target = new Point[nodes.size()];
+        for (int l = 0; l < layers; l++) {
+            List<Integer> row = rows.get(l);
+            double shift = (widest - row.size()) / 2.0;
+            for (int i = 0; i < row.size(); i++) {
+                target[row.get(i)] = new Point(MARGIN + l * LAYER_GAP, snap(MARGIN + (i + shift) * ROW_GAP));
+            }
+        }
+        return target;
+    }
+
+    /** Positions centred around 0 in each row, so rows of different sizes compare. */
+    private static void placeInRows(List<List<Integer>> rows, double[] pos) {
+        for (List<Integer> row : rows) {
+            for (int i = 0; i < row.size(); i++) pos[row.get(i)] = i - (row.size() - 1) / 2.0;
+        }
+    }
+
+    /** Sorts row {@code l} by the barycenter of its neighbours in earlier ({@code down}) or later rows. */
+    private void reorder(List<List<Integer>> rows, int l, double[] pos, boolean down) {
+        List<Integer> row = rows.get(l);
+        Map<Integer, Double> key = new HashMap<>();
+        for (int v : row) {
+            double sum = 0;
+            int count = 0;
+            for (int w : neighbours(v)) {
+                if (down ? layer[w] < l : layer[w] > l) {
+                    sum += pos[w];
+                    count++;
+                }
+            }
+            key.put(v, count == 0 ? pos[v] : sum / count);
+        }
+        row.sort(Comparator.comparingDouble(key::get));
+        for (int i = 0; i < row.size(); i++) pos[row.get(i)] = i - (row.size() - 1) / 2.0;
+    }
+
+    // --- partial layout -------------------------------------------------------------------------------------------
+
+    /** Places each movable element next to its already placed neighbours, in layer order, on a free grid spot. */
+    private Point[] partialLayout(Set<PlaceTransitionObject> movable) {
+        computeLayers();
+        Point[] target = new Point[nodes.size()];
+        List<Point> placed = new ArrayList<>();
+        List<Integer> toPlace = new ArrayList<>();
+        for (int v = 0; v < nodes.size(); v++) {
+            PlaceTransitionObject o = nodes.get(v);
+            if (movable.contains(o)) {
+                toPlace.add(v);
+            } else {
+                target[v] = new Point(o.getOriginalX(), o.getOriginalY());
+                placed.add(target[v]);
+            }
+        }
+        toPlace.sort(Comparator.<Integer>comparingInt(v -> layer[v]).thenComparingInt(v -> discovery[v]));
+        for (int v : toPlace) {
+            int maxPredX = Integer.MIN_VALUE;
+            int minSuccX = Integer.MAX_VALUE;
+            double predY = 0;
+            double succY = 0;
+            int preds = 0;
+            int succs = 0;
+            for (int u : in.get(v)) {
+                if (target[u] == null) continue;
+                maxPredX = Math.max(maxPredX, target[u].x);
+                predY += target[u].y;
+                preds++;
+            }
+            for (int w : out.get(v)) {
+                if (target[w] == null) continue;
+                minSuccX = Math.min(minSuccX, target[w].x);
+                succY += target[w].y;
+                succs++;
+            }
+            int x;
+            double y;
+            if (preds > 0) {
+                x = maxPredX + LAYER_GAP;
+                y = predY / preds;
+            } else if (succs > 0) {
+                x = minSuccX - LAYER_GAP;
+                y = succY / succs;
+            } else {
+                int right = MARGIN - LAYER_GAP;
+                for (Point p : placed) right = Math.max(right, p.x);
+                x = right + LAYER_GAP;
+                y = MARGIN;
+            }
+            target[v] = freeSpot(Math.max(MARGIN / 2, snap(x)), Math.max(MARGIN / 2, snap(y)), placed);
+            placed.add(target[v]);
+        }
+        return target;
+    }
+
+    /** The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating. */
+    private static Point freeSpot(int x, int y, List<Point> placed) {
+        for (int k = 0; ; k++) {
+            int offset = (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
+            int candidate = y + offset;
+            if (candidate < MARGIN / 2) continue;
+            boolean free = true;
+            for (Point p : placed) {
+                if (Math.abs(p.x - x) < MIN_DISTANCE && Math.abs(p.y - candidate) < MIN_DISTANCE) {
+                    free = false;
+                    break;
+                }
+            }
+            if (free) return new Point(x, candidate);
+        }
+    }
+
+    private static int snap(double value) {
+        return (int) Math.round(value / GRID) * GRID;
+    }
+
+    // --- applying ---------------------------------------------------------------------------------------------
+
+    private int move(Point[] target) {
+        Set<PlaceTransitionObject> moved = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int v = 0; v < nodes.size(); v++) {
+            PlaceTransitionObject o = nodes.get(v);
+            if (o.getOriginalX() != target[v].x || o.getOriginalY() != target[v].y) moved.add(o);
+        }
+        if (moved.isEmpty()) return 0;
+
+        List<Arc> affected = new ArrayList<>();
+        for (Arc arc : guiModel.getArcs()) {
+            if (moved.contains(arc.getSource()) || moved.contains(arc.getTarget())) affected.add(arc);
+        }
+        for (Arc arc : affected) {
+            ArcPath path = arc.getArcPath();
+            List<ArcPathPoint> inner = new ArrayList<>(path.getArcPathPoints().subList(1, path.getNumPoints() - 1));
+            for (int i = inner.size() - 1; i >= 0; i--) {
+                ArcPathPoint p = inner.get(i);
+                execute(new DeleteArcPathPointEditCommand(arc, p, p.getIndex(), guiModel));
+            }
+        }
+        for (int v = 0; v < nodes.size(); v++) {
+            PlaceTransitionObject o = nodes.get(v);
+            if (!moved.contains(o)) continue;
+            execute(new MovePetriNetObjectCommand(o, target[v], tx.tab().drawingSurface()));
+            if (o.getNameOffsetX() != Constants.DEFAULT_OFFSET_X || o.getNameOffsetY() != Constants.DEFAULT_OFFSET_Y) {
+                execute(new UpdateNameLabelOffsetCommand(Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y, o.getNameOffsetX(), o.getNameOffsetY(), o));
+            }
+        }
+        for (Arc arc : affected) {
+            if (arc.getNameOffsetX() != 0 || arc.getNameOffsetY() != 0) {
+                execute(new UpdateNameLabelOffsetCommand(0, 0, arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
+            }
+            if (reverse(arc) != null) bend(arc, target);
+        }
+        return moved.size();
+    }
+
+    /** The arc going the other way between the same two elements, if there is one. */
+    private Arc reverse(Arc arc) {
+        for (Arc other : guiModel.getArcs()) {
+            if (other != arc && other.getSource() == arc.getTarget() && other.getTarget() == arc.getSource()) return other;
+        }
+        return null;
+    }
+
+    /** Bends a straight arc a little to its left, so it and the arc back do not lie on each other. */
+    private void bend(Arc arc, Point[] target) {
+        if (arc.getArcPath().getNumPoints() != 2) return;
+        Point from = target[index.get(arc.getSource())];
+        Point to = target[index.get(arc.getTarget())];
+        double dx = to.x - from.x;
+        double dy = to.y - from.y;
+        double length = Math.hypot(dx, dy);
+        if (length == 0) return;
+        double half = Constants.PLACE_TRANSITION_HEIGHT / 2.0;
+        Point2D.Double point = new Point2D.Double(
+            (from.x + to.x) / 2.0 + half + BEND * dy / length,
+            (from.y + to.y) / 2.0 + half - BEND * dx / length);
+        tx.record(arc.getArcPath().insertPoint(point, false));
+    }
+
+    private void execute(Command command) {
+        command.redo();
+        tx.record(command);
+    }
+}

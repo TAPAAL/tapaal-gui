@@ -86,6 +86,50 @@ public class TimedArcPetriNetNetwork {
 		for (HasUid query : queries) uidOf(query, 'q');
 	}
 
+	/**
+	 * Everything a network holds, by reference. {@link #content()} takes it and {@link #setContent} installs it again,
+	 * or installs another network's (a loaded file's): this is how a tab's net is replaced in place, undoably.
+	 */
+	public record Content(List<TimedArcPetriNet> tapns, List<SharedPlace> sharedPlaces, List<SharedTransition> sharedTransitions,
+						  Map<String, SMCUserDefinedDistribution> distributions, NetworkMarking marking, List<Constant> constants,
+						  List<RealConstant> realConstants, List<ColorType> colorTypes, List<Variable> variables, int defaultBound) {
+	}
+
+	public Content content() {
+		return new Content(new ArrayList<>(tapns), new ArrayList<>(sharedPlaces), new ArrayList<>(sharedTransitions),
+			new LinkedHashMap<>(userDefinedDistributions), currentMarking, new ArrayList<>(constants.getConstants()),
+			new ArrayList<>(constants.getRealConstants()), new ArrayList<>(colorTypes), new ArrayList<>(variables), defaultBound);
+	}
+
+	/** Replaces everything this network holds by {@code content}; the uid counter stays as it is (it never decreases). */
+	public void setContent(Content content) {
+		tapns.clear();
+		sharedPlaces.clear();
+		sharedTransitions.clear();
+		userDefinedDistributions.clear();
+		userDefinedDistributions.putAll(content.distributions());
+		constants.setAll(content.constants(), content.realConstants());
+		colorTypes = new ArrayList<>(content.colorTypes());
+		variables = new ArrayList<>(content.variables());
+		defaultBound = content.defaultBound();
+		currentMarking = content.marking();
+		for (SharedPlace place : content.sharedPlaces()) {
+			place.setNetwork(this);
+			place.setCurrentMarking(currentMarking);
+			sharedPlaces.add(place);
+		}
+		for (SharedTransition transition : content.sharedTransitions()) {
+			transition.setNetwork(this);
+			sharedTransitions.add(transition);
+		}
+		for (TimedArcPetriNet tapn : content.tapns()) {
+			tapn.setParentNetwork(this);
+			tapn.setMarking(currentMarking);
+			tapns.add(tapn);
+		}
+		buildConstraints();
+	}
+
 	public void addConstantsListener(ConstantsListener listener){
 		constantsListeners.add(listener);
 	}

@@ -4,6 +4,7 @@ import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.petrinet.PetriNetTab;
 
 import java.util.List;
 
@@ -11,6 +12,9 @@ import java.util.List;
 public interface Workspace {
     /** The document of the selected tab; throws {@link ReadingTools#NO_NET} when no tab is open. */
     NetDocument selected() throws ToolException;
+
+    /** The selected tab, for the editing tools; throws {@link ReadingTools#NO_NET} when no tab is open. */
+    PetriNetTab selectedTab() throws ToolException;
 
     /** The uids of a document's elements. */
     IdSource ids(NetDocument doc);

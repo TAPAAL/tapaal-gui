@@ -62,7 +62,8 @@ public final class GuiWorkspace implements Workspace {
         return controller == null ? List.of() : controller.getTabs();
     }
 
-    private static PetriNetTab selectedTab() throws ToolException {
+    @Override
+    public PetriNetTab selectedTab() throws ToolException {
         List<PetriNetTab> tabs = tabs();
         if (tabs.isEmpty() || TAPAALGUI.getAppGui() == null) throw new ToolException(ReadingTools.NO_NET);
         int index = TAPAALGUI.getAppGui().getSelectedTabIndex();
