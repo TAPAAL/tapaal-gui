@@ -191,8 +191,9 @@ public final class EditQueries {
             if (item.query.getCategory() == TAPNQuery.QueryCategory.HyperLTL) {
                 throw new ToolException("query " + uid(item) + " is a HyperLTL query; change its text in TAPAAL's query dialog.");
             }
+            TCTLAbstractProperty oldProperty = item.property;
             item.property = parse(text, item.query.getCategory());
-            item.options = NewQuery.rederive(item.options, item.property, item.query.getCategory(), doc.network(), doc.lens());
+            item.options = NewQuery.rederive(item.options, oldProperty, item.property, item.query, doc.network(), doc.lens());
             item.active = NewQuery.derivedActive(item.property, doc.network());
         }
         if (name != null) {
@@ -279,6 +280,9 @@ public final class EditQueries {
         if (before.timeDarts() != after.timeDarts()) changes.add("time darts off");
         if (before.stubborn() != after.stubborn()) changes.add("stubborn reduction off");
         if (before.explicitSearch() != after.explicitSearch()) changes.add("explicit search off");
+        if (before.symmetry() != after.symmetry()) changes.add("symmetry reduction " + (after.symmetry() ? "on" : "off"));
+        if (before.overApproximation() != after.overApproximation()) changes.add("skeleton analysis " + (after.overApproximation() ? "on" : "off"));
+        if (before.tar() != after.tar()) changes.add("trace abstraction refinement off");
         return changes;
     }
 

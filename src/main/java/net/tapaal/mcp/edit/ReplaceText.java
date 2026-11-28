@@ -175,7 +175,7 @@ public final class ReplaceText {
             throw new ToolException("the new text of query " + uid + ", `" + newText + "`, is refused: " + String.join("; ", errors) + ".");
         }
         SetQueriesCommand.Options oldOptions = SetQueriesCommand.Options.of(q);
-        SetQueriesCommand.Options options = NewQuery.rederive(oldOptions, property, q.getCategory(), network, doc.lens());
+        SetQueriesCommand.Options options = NewQuery.rederive(oldOptions, q.getProperty(), property, q, network, doc.lens());
         boolean active = NewQuery.derivedActive(property, network);
         List<SetQueriesCommand.State> before = new ArrayList<>();
         List<SetQueriesCommand.State> after = new ArrayList<>();

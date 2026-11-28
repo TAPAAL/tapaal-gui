@@ -172,12 +172,16 @@ final class NewQuery {
      * The options a query with {@code current} options gets when its text changes to {@code property} in the query
      * dialog and is saved without touching the options: the dialog keeps what still applies and changes what the new
      * text rules out (QueryDialog: rebuildReductionOptions, refreshTraceOptions, refreshDiscreteOptions,
-     * refreshStubbornReduction, refreshExplicitSearch, updateSearchStrategies and getSearchOption).
+     * refreshStubbornReduction, refreshExplicitSearch, refreshSymmetryReduction, refreshOverApproximationOption,
+     * refreshTraceRefinement, updateSearchStrategies and getSearchOption). The dialog also turns symmetry reduction and
+     * skeleton analysis back on when their check box becomes enabled again, which depends on {@code oldProperty}.
      *
+     * @param query the query whose text changes (for its category and approximation, which do not change)
      * @throws ToolException when no engine supports the query on this net (the dialog refuses to save it then)
      */
-    static SetQueriesCommand.Options rederive(SetQueriesCommand.Options current, TCTLAbstractProperty property,
-                                              TAPNQuery.QueryCategory category, TimedArcPetriNetNetwork net, TAPNLens lens) throws ToolException {
+    static SetQueriesCommand.Options rederive(SetQueriesCommand.Options current, TCTLAbstractProperty oldProperty, TCTLAbstractProperty property,
+                                              TAPNQuery query, TimedArcPetriNetNetwork net, TAPNLens lens) throws ToolException {
+        TAPNQuery.QueryCategory category = query.getCategory();
         String text = property.toString();
         boolean egOrAf = text.contains("EG") || text.contains("AF");
         boolean deadlock = new HasDeadlockVisitor().hasDeadLock(property);
@@ -203,7 +207,11 @@ final class NewQuery {
             } else if (!enabled) {
                 search = TAPNQuery.SearchOption.DFS;
             }
-            return new SetQueriesCommand.Options(current.reduction(), search, trace, current.timeDarts(), current.stubborn(), explicitSearch);
+            boolean tar = current.tar() && category == TAPNQuery.QueryCategory.CTL && !lens.isGame()
+                && current.reduction() == ReductionOption.VerifyPN && (text.startsWith("AG") || text.startsWith("EF"))
+                && !net.hasInhibitorArcs() && !property.hasNestedPathQuantifiers();
+            return new SetQueriesCommand.Options(current.reduction(), search, trace, current.timeDarts(), current.stubborn(), explicitSearch,
+                current.symmetry(), current.overApproximation(), tar);
         }
 
         boolean fastestAllowed = !lens.isGame() && net.isNonStrict() && !deadlock
@@ -235,7 +243,29 @@ final class NewQuery {
         if (discrete && (net.hasUrgentTransitions() || fastest || lens.isGame() || deadlock && egOrAf)) timeDarts = false;
         boolean stubborn = current.stubborn();
         if (discrete && egOrAf || timeDarts) stubborn = false;
-        return new SetQueriesCommand.Options(engine, search, trace, timeDarts, stubborn, current.explicitSearch());
+
+        boolean approximation = query.isOverApproximationEnabled() || query.isUnderApproximationEnabled();
+        boolean symmetry = current.symmetry();
+        if (symmetryForcedOff(engine, trace, approximation)) {
+            symmetry = false;
+        } else if (!discrete && (current.reduction() == ReductionOption.VerifyDTAPN
+            || symmetryForcedOff(current.reduction(), current.trace(), approximation))) {
+            symmetry = true; // the check box was disabled for the old options and is enabled now
+        }
+        if (discrete && deadlock && egOrAf) symmetry = false;
+
+        String oldText = oldProperty.toString();
+        boolean wasDisabled = new HasDeadlockVisitor().hasDeadLock(oldProperty) || oldText.contains("EG") || oldText.contains("AF");
+        boolean overApproximation = !lens.isStochastic() && !(deadlock || egOrAf) && (wasDisabled || current.overApproximation());
+        return new SetQueriesCommand.Options(engine, search, trace, timeDarts, stubborn, current.explicitSearch(),
+            symmetry, overApproximation, current.tar());
+    }
+
+    /** Whether the dialog unchecks and disables symmetry reduction for an UPPAAL engine (QueryDialog.refreshSymmetryReduction). */
+    private static boolean symmetryForcedOff(ReductionOption engine, TAPNQuery.TraceOption trace, boolean approximation) {
+        boolean uppaal = engine == ReductionOption.COMBI || engine == ReductionOption.OPTIMIZEDSTANDARD || engine == ReductionOption.STANDARD
+            || engine == ReductionOption.BROADCAST || engine == ReductionOption.DEGREE2BROADCAST;
+        return uppaal && (approximation || trace == TAPNQuery.TraceOption.SOME);
     }
 
     private static boolean supports(ReductionOption engine, EngineFeature feature) {

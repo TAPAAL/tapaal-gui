@@ -432,4 +432,133 @@ class QueryAndReplaceFixesTest {
             assertEquals(before, around(tab, "Pool"));
         });
     }
+
+    // ---------------------------------------------------------------- verifier: no repeated uid after the user's dialog edit
+
+    /** Replaces {@code q} with an edited copy named {@code name}, as the query dialog does (QueryPane.updateQuery). */
+    private static TAPNQuery editInDialog(PetriNetTab tab, TAPNQuery q, String name) {
+        TAPNQuery edited = q.copy();
+        edited.setName(name);
+        edited.setActive(q.isActive());
+        edited.setUid(q.getUid());
+        List<TAPNQuery> queries = list(tab);
+        queries.set(queries.indexOf(q), edited);
+        tab.getQueryPane().setQueries(queries);
+        return edited;
+    }
+
+    private static void assertUniqueUids(PetriNetTab tab) {
+        List<String> uids = list(tab).stream().map(TAPNQuery::getUid).toList();
+        assertEquals(uids.size(), uids.stream().distinct().count(), "repeated uid in " + uids + " " + names(tab));
+    }
+
+    @Test
+    void undoingAnAddRemovesTheUsersEditOfTheQueryAndRedoPutsTheEditBackWithoutRepeatingItsUid() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"Agent\", \"text\": \"EF IntroExample.P1 >= 1\"}]}");
+            TAPNQuery agents = query(tab, "Agent");
+            assertNotNull(agents.getUid());
+            TAPNQuery edited = editInDialog(tab, agents, "AgentEdited");
+            assertEquals(List.of("Target Reachable", "AgentEdited"), names(tab));
+
+            tab.getUndoManager().undo();
+            assertEquals(List.of("Target Reachable"), names(tab));
+            tab.getUndoManager().redo();
+            assertEquals(List.of("Target Reachable", "AgentEdited"), names(tab));
+            assertSame(edited, list(tab).get(1));
+            assertUniqueUids(tab);
+            tab.getUndoManager().undo();
+            assertEquals(List.of("Target Reachable"), names(tab));
+            tab.getUndoManager().redo();
+            assertEquals(List.of("Target Reachable", "AgentEdited"), names(tab));
+            assertSame(edited, list(tab).get(1));
+            assertUniqueUids(tab);
+        });
+    }
+
+    @Test
+    void aLaterAgentEditOfTheUsersReplacementSurvivesUndoAndRedoOfTheAdd() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"Agent\", \"text\": \"EF IntroExample.P1 >= 1\"}]}");
+            TAPNQuery edited = editInDialog(tab, query(tab, "Agent"), "AgentEdited");
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"update\", \"query\": \"AgentEdited\", \"name\": \"Again\", "
+                + "\"text\": \"EF IntroExample.P2 >= 1\"}]}");
+            assertEquals(List.of("Target Reachable", "Again"), names(tab));
+            assertUniqueUids(tab);
+
+            tab.getUndoManager().undo();
+            assertEquals(List.of("Target Reachable", "AgentEdited"), names(tab));
+            assertTrue(edited.getQuery().contains("P1"), edited.getQuery());
+            assertUniqueUids(tab);
+            tab.getUndoManager().undo();
+            assertEquals(List.of("Target Reachable"), names(tab));
+            tab.getUndoManager().redo();
+            assertEquals(List.of("Target Reachable", "AgentEdited"), names(tab));
+            assertSame(edited, list(tab).get(1));
+            assertUniqueUids(tab);
+            tab.getUndoManager().redo();
+            assertEquals(List.of("Target Reachable", "Again"), names(tab));
+            assertSame(edited, list(tab).get(1));
+            assertTrue(edited.getQuery().contains("P2"), edited.getQuery());
+            assertUniqueUids(tab);
+        });
+    }
+
+    // ---------------------------------------------------------------- verifier: symmetry, skeleton analysis and TAR follow the text
+
+    @Test
+    void aNewTextTurnsOffSymmetryAndSkeletonAnalysisAsTheDialogDoesAndUndoRestoresThem() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"Agent\", \"text\": \"EF IntroExample.P1 >= 1\"}, "
+                + "{\"op\": \"add\", \"name\": \"Fresh\", \"text\": \"EG !(deadlock)\"}]}");
+            TAPNQuery q = query(tab, "Agent");
+            TAPNQuery fresh = query(tab, "Fresh");
+            assertEquals(ReductionOption.VerifyDTAPN, q.getReductionOption());
+            assertTrue(q.useSymmetry());
+            assertTrue(q.useOverApproximation());
+
+            String answer = ok(tab, "editQueries", "{\"operations\": [{\"op\": \"update\", \"query\": \"Agent\", \"text\": \"EG !(deadlock)\"}]}").text();
+            assertFalse(q.useSymmetry());
+            assertFalse(q.useOverApproximation());
+            assertEquals(fresh.getReductionOption(), q.getReductionOption());
+            assertEquals(fresh.useSymmetry(), q.useSymmetry());
+            assertEquals(fresh.useOverApproximation(), q.useOverApproximation());
+            assertTrue(answer.contains("symmetry reduction off") && answer.contains("skeleton analysis off"), answer);
+
+            tab.getUndoManager().undo();
+            assertTrue(q.useSymmetry());
+            assertTrue(q.useOverApproximation());
+
+            // back from an EG text the dialog checks skeleton analysis again, as for a new query with that text
+            ok(tab, "replaceText", "{\"target\": \"Fresh\", \"old\": \"EG !(deadlock)\", \"new\": \"EF IntroExample.P1 >= 1\"}");
+            assertTrue(fresh.useOverApproximation());
+            assertEquals(q.useOverApproximation(), fresh.useOverApproximation());
+        });
+    }
+
+    @Test
+    void traceAbstractionRefinementIsTurnedOffForTextsItDoesNotSupport() throws Exception {
+        PetriNetTab tab = TestTabs.load("two-phase-locking.tapn");
+        TestTabs.runOnEdt(() -> {
+            TAPNQuery q = query(tab, "lock_A_and_B_free");
+            q.setUseTarOption(true); // the user's choice in the dialog
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"update\", \"query\": \"lock_A_and_B_free\", \"text\": \"EF comp1.resB >= 1\"}]}");
+            assertTrue(q.isTarOptionEnabled());
+
+            String answer = ok(tab, "editQueries", "{\"operations\": [{\"op\": \"update\", \"query\": \"lock_A_and_B_free\", "
+                + "\"text\": \"EG comp1.resB >= 1\"}]}").text();
+            assertFalse(q.isTarOptionEnabled());
+            assertTrue(answer.contains("trace abstraction refinement off"), answer);
+            tab.getUndoManager().undo();
+            assertTrue(q.isTarOptionEnabled());
+
+            ok(tab, "replaceText", "{\"target\": \"lock_A_and_B_free\", \"old\": \"EF\", \"new\": \"AF\"}");
+            assertFalse(q.isTarOptionEnabled());
+            tab.getUndoManager().undo();
+            assertTrue(q.isTarOptionEnabled());
+        });
+    }
 }

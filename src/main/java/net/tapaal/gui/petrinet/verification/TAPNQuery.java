@@ -325,6 +325,10 @@ public class TAPNQuery implements HasUid {
 	public boolean useSymmetry() {
 		return symmetry;
 	}
+
+	public void setUseSymmetry(boolean useSymmetry) {
+		symmetry = useSymmetry;
+	}
 	
 	public boolean useGCD(){
 		return gcd && property != null && queryType() != QueryType.EG && queryType() != QueryType.AF

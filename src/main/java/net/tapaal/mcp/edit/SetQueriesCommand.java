@@ -24,14 +24,21 @@ import java.util.Set;
  * query that preceded them (or at their old position); fields are set only on queries still in the list, and only
  * those this command changed; a moved query goes back after its old neighbour only while both are still there. Every
  * other query stays as it is.
+ *
+ * <p>A query this command adds or deletes is the query with its uid: the dialog replaces the object when the user edits
+ * it but keeps the uid. Taking such a query out (undoing its add, redoing its delete) takes out whichever object has
+ * its uid, the user's replacement too, since the query is the one this command created or deleted; putting it back puts
+ * back exactly the object taken out, with the fields it had then, so a later command that recorded the replacement
+ * still finds it. Nothing is put in while a query with the same uid is in the list, so uids never repeat.
  */
 final class SetQueriesCommand implements Command {
     /** The verification options the query dialog adjusts when the query text changes. */
     record Options(ReductionOption reduction, TAPNQuery.SearchOption search, TAPNQuery.TraceOption trace, boolean timeDarts,
-                   boolean stubborn, boolean explicitSearch) {
+                   boolean stubborn, boolean explicitSearch, boolean symmetry, boolean overApproximation, boolean tar) {
         static Options of(TAPNQuery q) {
             return new Options(q.getReductionOption(), q.getSearchOption(), q.getTraceOption(), q.useTimeDarts(),
-                q.isStubbornReductionEnabled(), q.useExplicitSearch());
+                q.isStubbornReductionEnabled(), q.useExplicitSearch(), q.useSymmetry(), q.useOverApproximation(),
+                q.isTarOptionEnabled());
         }
 
         void applyTo(TAPNQuery q) {
@@ -41,6 +48,9 @@ final class SetQueriesCommand implements Command {
             q.setUseTimeDarts(timeDarts);
             q.setUseStubbornReduction(stubborn);
             q.setUseExplicitSearch(explicitSearch);
+            q.setUseSymmetry(symmetry);
+            q.setUseOverApproximation(overApproximation);
+            q.setUseTarOption(tar);
         }
     }
 
@@ -62,6 +72,8 @@ final class SetQueriesCommand implements Command {
     private final PetriNetTab tab;
     private final List<State> before;
     private final List<State> after;
+    /** For each of this command's queries that undo or redo took out, the object taken out (the user's replacement, if any). */
+    private final Map<TAPNQuery, TAPNQuery> takenOut = new IdentityHashMap<>();
 
     SetQueriesCommand(PetriNetTab tab, List<State> before, List<State> after) {
         this.tab = tab;
@@ -91,7 +103,9 @@ final class SetQueriesCommand implements Command {
         List<TAPNQuery> list = new ArrayList<>();
         tab.queries().forEach(list::add);
         for (State s : from) {
-            if (!inTo.contains(s.query())) remove(list, s.query());
+            if (inTo.contains(s.query())) continue;
+            int at = find(list, s.query());
+            if (at >= 0) takenOut.put(s.query(), list.remove(at));
         }
         for (int i = 0; i < to.size(); i++) {
             State s = to.get(i);
@@ -100,10 +114,15 @@ final class SetQueriesCommand implements Command {
             State old = fromStates.get(q);
             if (old == null) {
                 // added (or, on undo, deleted by this command): after the query before it, else at its position
-                int at = previous == null ? 0 : indexOf(list, previous) + 1;
+                if (find(list, q) >= 0) { // a query with its uid is there already
+                    takenOut.remove(q);
+                    continue;
+                }
+                TAPNQuery back = takenOut.containsKey(q) ? takenOut.remove(q) : q;
+                int at = previous == null ? 0 : find(list, previous) + 1;
                 if (previous != null && at == 0) at = Math.min(i, list.size());
-                list.add(at, q);
-                s.applyChangesFrom(null);
+                list.add(at, back);
+                if (back == q) s.applyChangesFrom(null);
                 continue;
             }
             if (indexOf(list, q) < 0) continue; // the user removed or replaced it since
@@ -136,6 +155,16 @@ final class SetQueriesCommand implements Command {
     private static int indexOf(List<TAPNQuery> list, TAPNQuery q) {
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i) == q) return i;
+        }
+        return -1;
+    }
+
+    /** The index of {@code q} in {@code list}, else of the query with its uid (which replaced it), else -1. */
+    private static int find(List<TAPNQuery> list, TAPNQuery q) {
+        int i = indexOf(list, q);
+        if (i >= 0 || q.getUid() == null) return i;
+        for (int j = 0; j < list.size(); j++) {
+            if (q.getUid().equals(list.get(j).getUid())) return j;
         }
         return -1;
     }
