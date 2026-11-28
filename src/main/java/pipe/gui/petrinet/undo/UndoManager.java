@@ -43,6 +43,24 @@ public class UndoManager {
 
     private Reference<GuiFrameActions> app = new MutableReference<>();
 
+    /** Told, once per batch of changes and after the current event, that the history may have changed (undo, redo, a new step). */
+    private final List<Runnable> changeListeners = new ArrayList<>();
+    private boolean changeNoticePending = false;
+
+    /** Runs {@code listener} on the EDT after the undo history may have changed: a new step, an undo or a redo. */
+    public void addChangeListener(Runnable listener) {
+        changeListeners.add(listener);
+    }
+
+    private void changed() {
+        if (changeListeners.isEmpty() || changeNoticePending) return;
+        changeNoticePending = true;
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            changeNoticePending = false;
+            for (Runnable listener : List.copyOf(changeListeners)) listener.run();
+        });
+    }
+
     public void setApp(Reference<GuiFrameActions> app) {
         this.app = app;
 
@@ -131,6 +149,7 @@ public class UndoManager {
     }
 
     public void setUndoRedoStatus() {
+        changed();
         boolean canUndo = getSizeOfBuffer() != 0;
         app.ifPresent(a -> a.setUndoActionEnabled(canUndo));
         
@@ -258,6 +277,7 @@ public class UndoManager {
     public void addEdit(Command undoableEdit) {
         ArrayList<Command> compoundEdit = getEdits().get(currentIndex());
         compoundEdit.add(undoableEdit);
+        changed();
         // debug();
     }
 

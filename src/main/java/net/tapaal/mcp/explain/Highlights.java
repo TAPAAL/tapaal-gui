@@ -53,6 +53,13 @@ public final class Highlights {
 
     private Highlights(PetriNetTab tab) {
         this.tab = tab;
+        // The user's own edits (deleting a highlighted element, undo, redo) reach the panel and the badges at once,
+        // whether or not the canvas repaints.
+        if (tab.getUndoManager() != null) tab.getUndoManager().addChangeListener(() -> {
+            if (items.isEmpty()) return;
+            itemsMayHaveChanged();
+            if (overlay != null) overlay.repaint();
+        });
     }
 
     /** The tab's highlights, created empty if it has none. */

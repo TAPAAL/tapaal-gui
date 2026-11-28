@@ -203,6 +203,31 @@ class HighlightToolsTest {
     }
 
     @Test
+    void theUsersOwnUndoAndRedoReachThePanelWithoutAToolCall() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        int[] before = new int[1];
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            ok(registry, "highlight", "{\"items\": [{\"target\": \"P1\"}]}");
+            ok(registry, "editNet", "{\"operations\": [{\"op\": \"delete\", \"target\": \"P1\"}]}");
+            Highlights h = Highlights.existing(tab);
+            assertTrue(h.panel().entries().get(0).contains("(deleted)"));
+            before[0] = h.panel().rebuilds();
+            tab.getUndoManager().undo(); // as the user's Undo does: no tool call, no paint (headless)
+        });
+        TestTabs.runOnEdt(() -> {
+            Highlights h = Highlights.existing(tab);
+            assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+            assertTrue(h.panel().rebuilds() > before[0]);
+            tab.getUndoManager().redo();
+        });
+        TestTabs.runOnEdt(() -> {
+            Highlights h = Highlights.existing(tab);
+            assertTrue(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+        });
+    }
+
+    @Test
     void aSharedPlaceKeepsItsBadgeWhenTheUserUnsharesAndUndoes() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
