@@ -5,6 +5,7 @@ import net.tapaal.mcp.edit.EditNet;
 import net.tapaal.mcp.edit.EditQueries;
 import net.tapaal.mcp.edit.QueryOptionsTools;
 import net.tapaal.mcp.edit.ReplaceText;
+import net.tapaal.mcp.simulate.SimulatingTools;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
@@ -46,6 +47,7 @@ public final class ToolCatalog {
         for (Tool tool : VerifyingTools.all(workspace, new VerificationRunner(workspace))) registry.register(tool);
         registry.register(GetTraceTool.tool(workspace, traces));
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
+        for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
         return registry;
     }
 
@@ -62,7 +64,9 @@ public final class ToolCatalog {
             + "the user's own changes are theirs to undo. Every editing answer ends with the problems the net has "
             + "afterwards; fix them. To verify, choose options with getQueryOptions/setQueryOptions, run verifyQueries, fetch "
             + "longer runs with getVerificationResults and read traces with getTrace; a run verifies the net as it was when it "
-            + "started, and edits are refused while it runs. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "started, and edits are refused while it runs. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
+            + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
+            + "stopSimulation when done; edits are refused while simulating. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }

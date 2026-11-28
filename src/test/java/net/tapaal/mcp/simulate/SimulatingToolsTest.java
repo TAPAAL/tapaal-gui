@@ -1,0 +1,375 @@
+package net.tapaal.mcp.simulate;
+
+import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedToken;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep;
+import dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace;
+import dk.aau.cs.verification.VerifyTAPN.TraceType;
+import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.verify.QueryOutcome;
+import net.tapaal.mcp.verify.TraceSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import pipe.gui.petrinet.PetriNetTab;
+
+import java.awt.Dialog;
+import java.awt.Window;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** The simulating tools on real tabs of the example nets, headless (no engine needed). */
+class SimulatingToolsTest {
+    private static final List<Throwable> UNCAUGHT = Collections.synchronizedList(new ArrayList<>());
+    private Thread.UncaughtExceptionHandler previousHandler;
+
+    @BeforeEach
+    void catchUncaught() {
+        UNCAUGHT.clear();
+        previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> UNCAUGHT.add(e));
+    }
+
+    @AfterEach
+    void noDialogs() throws Exception {
+        TestTabs.runOnEdt(() -> { });
+        Thread.setDefaultUncaughtExceptionHandler(previousHandler);
+        assertEquals(List.of(), UNCAUGHT, "no exception (e.g. HeadlessException from a dialog) may escape on any thread");
+        for (Window w : Window.getWindows()) {
+            assertFalse(w instanceof Dialog && w.isVisible(), "no dialog may be shown: " + w);
+        }
+    }
+
+    /** The simulating tools on one tab, called as the server calls them (EDT tools on the EDT). */
+    static final class Sim {
+        final PetriNetTab tab;
+        final Map<String, Tool> tools = new HashMap<>();
+
+        Sim(PetriNetTab tab, TraceSource traces) {
+            this.tab = tab;
+            for (Tool t : SimulatingTools.all(TestTabs.workspace(tab), () -> traces)) tools.put(t.name(), t);
+        }
+
+        String ok(String tool, Map<String, Object> args) throws Exception {
+            ToolResult r = call(tool, args);
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().startsWith("Net: " + tab.getTabTitle() + "\n"), r.text());
+            return r.text();
+        }
+
+        String refused(String tool, Map<String, Object> args) throws Exception {
+            ToolException e = assertThrows(ToolException.class, () -> call(tool, args));
+            assertTrue(e.getMessage().startsWith("Net: " + tab.getTabTitle() + "\n"), e.getMessage());
+            return e.getMessage();
+        }
+
+        ToolResult call(String tool, Map<String, Object> args) throws Exception {
+            Tool t = tools.get(tool);
+            return switch (t.mark()) {
+                case EDT -> TestTabs.onEdt(() -> t.handler().call(args));
+                case ENGINE -> t.handler().call(args);
+            };
+        }
+
+        int step() throws Exception {
+            return TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex());
+        }
+
+        int steps() throws Exception {
+            return TestTabs.onEdt(() -> tab.getAnimator().getActionHistory().size());
+        }
+    }
+
+    private static Map<String, Object> args(Object... kv) {
+        Map<String, Object> m = new HashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
+        return m;
+    }
+
+    private static String uid(PetriNetTab tab, String transition) throws Exception {
+        return TestTabs.onEdt(() -> Ids.of(tab.network(), tab.network().activeTemplates().get(0).getTransitionByName(transition)));
+    }
+
+    @Test
+    void introExampleFireDelayUrgencyAndHistory() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        assertTrue(sim.refused("fire", args("transition", "T0")).endsWith(SimulatingTools.NOT_SIMULATING));
+        assertTrue(sim.refused("getSimulationState", Map.of()).endsWith(SimulatingTools.NOT_SIMULATING));
+
+        String started = sim.ok("startSimulation", Map.of());
+        assertTrue(TestTabs.onEdt(tab::isInAnimationMode));
+        assertTrue(started.contains("Entered simulation mode."), started);
+        assertTrue(started.contains("step 0 of 0, time 0. Token choice: oldest."), started);
+        assertTrue(started.contains("Marking: " + placeUid(tab, "Start") + " Start: 1 (age 0)"), started);
+        assertTrue(started.contains("Enabled now: none"), started);
+        assertTrue(started.contains(uid(tab, "T0") + " T0 after a delay in [2, 4]"), started);
+        assertTrue(started.contains("Time can pass without limit."), started);
+
+        String notYet = sim.refused("fire", args("transition", "T0"));
+        assertTrue(notYet.contains("T0 is not enabled now. It is enabled after a delay in [2, 4]; fire it with such a delay."), notYet);
+        assertEquals(0, sim.steps());
+
+        String fired = sim.ok("fire", args("transition", "T0", "delay", 2L));
+        assertTrue(fired.contains("Fired " + uid(tab, "T0") + " T0 after a delay of 2 (consumes " + placeUid(tab, "Start") + " Start (age 2)): now at step 2."), fired);
+        assertTrue(fired.contains("step 2 of 2, time 2."), fired);
+        assertTrue(fired.contains("P2: 1 (age 0)"), fired);
+        assertTrue(fired.contains("Time can pass by at most 5 (invariant of " + placeUid(tab, "P2") + " P2: <= 5)."), fired);
+
+        // the invariant of P2 forbids more than 5
+        String tooLong = sim.refused("delay", args("amount", 6L));
+        assertTrue(tooLong.contains("Time cannot pass by 6: the age invariant of " + placeUid(tab, "P2") + " P2 (<= 5) would be violated; "
+            + "time can pass by at most 5"), tooLong);
+        String tooLongFire = sim.refused("fire", args("transition", "T1", "delay", 5.5));
+        assertTrue(tooLongFire.contains("would be violated"), tooLongFire);
+        assertEquals(2, sim.steps());
+
+        sim.ok("delay", args("amount", 3L));
+        sim.ok("fire", args("transition", "T1"));
+        sim.ok("delay", args("amount", 1L));
+        // T3 moves the token of P1 (age 4) by a transport arc: it keeps its age
+        String transported = sim.ok("fire", args("transition", "T3"));
+        assertTrue(transported.contains("P6: 1 (age 4)"), transported);
+        sim.ok("delay", args("amount", 1L));
+        sim.ok("fire", args("transition", "T2"));
+
+        // T4 is urgent and enabled now
+        String urgent = sim.refused("delay", args("amount", 1L));
+        assertTrue(urgent.contains("urgent transition " + uid(tab, "T4") + " T4 is enabled"), urgent);
+        String state = sim.ok("getSimulationState", Map.of());
+        assertTrue(state.contains("Time cannot pass: urgent " + uid(tab, "T4") + " T4 is enabled."), state);
+        sim.ok("fire", args("transition", "T4"));
+        int end = sim.steps();
+        assertEquals(9, end); // 4 delays, 5 firings
+        state = sim.ok("getSimulationState", Map.of());
+        assertTrue(state.contains("Target: 1 (age 0)"), state);
+        assertTrue(state.contains("Deadlock") || state.contains("Enabled now: none"), state);
+
+        String back = sim.ok("goToStep", args("step", 2L));
+        assertEquals(2, sim.step());
+        assertTrue(back.contains("Steps 3-9 are ahead"), back);
+        assertTrue(back.contains("P2: 1 (age 0)"), back);
+        sim.ok("goToStep", args("step", 9L));
+        assertEquals(9, sim.step());
+        assertTrue(sim.refused("goToStep", args("step", 10L)).contains("There is no step 10: the history has steps 0-9"));
+        sim.ok("goToStep", args("step", 0L));
+        assertEquals(0, sim.step());
+        // a new step from the past replaces the steps ahead, without a dialog
+        sim.ok("delay", args("amount", 1L));
+        assertEquals(1, sim.steps());
+
+        String stopped = sim.ok("stopSimulation", Map.of());
+        assertTrue(stopped.contains("Left simulation mode"), stopped);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+        assertEquals(1, (int) TestTabs.onEdt(() -> tab.network().activeTemplates().get(0).getPlaceByName("Start").numberOfTokens()));
+    }
+
+    @Test
+    void randomStepsOnIntroExample() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", args("tokenChoice", "random"));
+        String text = sim.ok("randomSteps", args("count", 20L));
+        Matcher took = Pattern.compile("Took (\\d+) random steps?").matcher(text);
+        assertTrue(took.find(), text);
+        int n = Integer.parseInt(took.group(1));
+        assertTrue(n >= 1 && n <= 20, text);
+        // each step is a firing, maybe after a delay
+        assertTrue(sim.steps() >= n && sim.steps() <= 2 * n, text);
+        assertEquals(sim.steps(), sim.step());
+        assertTrue(text.contains("Token choice: random."), text);
+        if (n < 20) assertTrue(text.contains("Stopped early:"), text);
+        // the marking shown is the net's marking: the token of Start is consumed by the first firing (only T0 can fire first)
+        assertFalse(text.contains("Marking: " + placeUid(tab, "Start")), text);
+        assertTrue(text.contains("1. ") && text.contains("fire " + uid(tab, "T0") + " T0"), text);
+
+        String capped = sim.ok("startSimulation", Map.of()); // already simulating
+        assertTrue(capped.contains("Already in simulation mode; nothing else changed."), capped);
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void maxDelayLimitsRandomSteps() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        // T0 needs a delay of at least 2
+        String text = sim.ok("randomSteps", args("count", 5L, "maxDelay", 1L));
+        assertTrue(text.contains("Took 0 random steps."), text);
+        assertTrue(text.contains("Stopped early: no transition is enabled now or after a delay of at most 1."), text);
+        assertEquals(0, sim.steps());
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void transportArcsKeepAgeInAlternatingBitProtocol() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-transport.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", args("tokenChoice", "youngest"));
+        String text = sim.ok("randomSteps", args("count", 40L, "maxDelay", 3L));
+        assertTrue(text.contains("Took "), text);
+        assertEquals(sim.steps(), sim.step());
+        // replaying the history from the initial marking gives the marking shown: transport steps keep the token ages
+        TestTabs.runOnEdt(() -> {
+            var animator = tab.getAnimator();
+            var marking = animator.getInitialMarking();
+            for (var step : animator.getActionHistory()) {
+                if (step instanceof TAPNNetworkTimedTransitionStep f) marking = marking.fireTransition(f.getTransition(), f.getConsumedTokens());
+                else marking = step.performStepFrom(marking);
+            }
+            assertEquals(tab.network().marking().toString(), marking.toString());
+        });
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void gameNetWithSharedPlaces() throws Exception {
+        PetriNetTab tab = TestTabs.load("game-harddisk.tapn");
+        Sim sim = new Sim(tab, null);
+        String started = sim.ok("startSimulation", Map.of());
+        assertTrue(started.contains("Enabled now:"), started);
+        String text = sim.ok("randomSteps", args("count", 15L, "maxDelay", 2L));
+        assertTrue(text.contains("Took "), text);
+        assertEquals(sim.steps(), sim.step());
+        sim.ok("goToStep", args("step", 0L));
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void untimedNetHasNoDelays() throws Exception {
+        PetriNetTab tab = TestTabs.load("two-phase-locking.tapn");
+        Sim sim = new Sim(tab, null);
+        String started = sim.ok("startSimulation", Map.of());
+        assertFalse(started.contains("time"), started);
+        assertTrue(sim.refused("delay", args("amount", 1L)).contains("This net is untimed, so time does not pass in it."));
+        String enabled = TestTabs.onEdt(() -> {
+            for (TimedTransition t : tab.network().activeTemplates().get(0).transitions()) if (t.isEnabled()) return t.name();
+            return null;
+        });
+        assertNotNull(enabled);
+        assertTrue(sim.refused("fire", args("transition", enabled, "delay", 1L)).contains("This net is untimed"));
+        assertTrue(sim.refused("fire", args("transition", enabled, "binding", Map.of("x", "a"))).contains("binding is only for colored nets"));
+        sim.ok("fire", args("transition", enabled));
+        assertEquals(1, sim.steps());
+        String text = sim.ok("randomSteps", args("count", 10L));
+        assertFalse(text.contains("delay"), text);
+        assertEquals(sim.steps(), sim.step());
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void notEnabledListsTheEnabledTransitions() throws Exception {
+        PetriNetTab tab = TestTabs.load("ERK.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        String unknown = sim.refused("fire", args("transition", "NoSuchTransition"));
+        assertTrue(unknown.contains("NoSuchTransition"), unknown);
+        String disabled = TestTabs.onEdt(() -> {
+            for (TimedTransition t : tab.network().activeTemplates().get(0).transitions()) if (!t.isEnabled()) return t.name();
+            return null;
+        });
+        if (disabled != null) {
+            String refused = sim.refused("fire", args("transition", disabled));
+            assertTrue(refused.contains(disabled + " is not enabled now.") && refused.contains("Enabled now: "), refused);
+        }
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    /** A trace built on the user's net, loaded through a TraceSource as an agent run's outcome. */
+    @Test
+    void loadedTraceIsFollowedNotDiscarded() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        TimedTAPNNetworkTrace trace = TestTabs.onEdt(() -> {
+            TimedTransition t0 = tab.network().activeTemplates().get(0).getTransitionByName("T0");
+            TimedPlace start = t0.getInputArcs().get(0).source();
+            TimedTAPNNetworkTrace t = new TimedTAPNNetworkTrace(-1);
+            t.setTraceType(TraceType.NOT_EG);
+            t.add(new TAPNNetworkTimeDelayStep(new BigDecimal(2)));
+            t.add(new TAPNNetworkTimedTransitionStep(t0, List.of(new TimedToken(start, new BigDecimal(2), ColorType.COLORTYPE_DOT.getFirstColor()))));
+            t.add(new TAPNNetworkTimeDelayStep(new BigDecimal(3)));
+            return t;
+        });
+        QueryOutcome outcome = TestTabs.onEdt(() -> new QueryOutcome("r1", q, "Target Reachable", QueryOutcome.Status.FINISHED, "satisfied",
+            10, null, trace, tab.network(), tab.network().marking(), false, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return queryUid.equals(q) ? Optional.of(outcome) : Optional.empty(); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return runId.equals("r1") ? latestFor(queryUid) : Optional.empty(); }
+        };
+        Sim sim = new Sim(tab, source);
+        assertTrue(sim.refused("startSimulation", args("trace", "q9999")).contains("q9999"));
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode), "a refused start leaves the editor");
+        assertTrue(sim.refused("startSimulation", args("trace", q, "runId", "r7")).contains(q + " was not part of run r7"));
+
+        String loaded = sim.ok("startSimulation", args("trace", "Target Reachable"));
+        assertTrue(loaded.contains("Loaded the trace of " + q + " \"Target Reachable\" (run r1, satisfied): 3 steps"), loaded);
+        assertTrue(loaded.contains("A trace is loaded: steps 1-3 are its steps ahead"), loaded);
+        assertEquals(0, sim.step());
+        assertEquals(3, sim.steps());
+
+        // firing off the trace would make TAPAAL ask to discard it: refused, nothing changes
+        String off = sim.refused("fire", args("transition", "T0"));
+        assertTrue(off.contains("would leave the loaded trace (at step 0 of 3; its next step is 1. delay 2)"), off);
+        assertTrue(sim.refused("delay", args("amount", 1L)).contains("would leave the loaded trace"));
+        assertTrue(sim.refused("randomSteps", args("count", 3L)).contains("A trace is loaded"));
+        // the trace's own next steps are followed
+        String followed = sim.ok("fire", args("transition", "T0", "delay", 2L));
+        assertTrue(followed.contains("Followed the loaded trace to step 2."), followed);
+        sim.ok("delay", args("amount", 3L));
+        assertEquals(3, sim.step());
+        assertTrue(sim.refused("delay", args("amount", 1L)).contains("you are at its end"));
+        sim.ok("goToStep", args("step", 1L));
+        assertEquals(1, sim.step());
+        String state = sim.ok("getSimulationState", Map.of());
+        assertTrue(state.contains("1. delay 2 (time 2)  <- now"), state);
+        assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
+
+        sim.ok("stopSimulation", Map.of());
+        String fresh = sim.ok("startSimulation", Map.of());
+        assertFalse(fresh.contains("A trace is loaded"), fresh);
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void traceOnTheUnfoldedNetIsRefusedWithTheMappersReason() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        PetriNetTab unfolded = TestTabs.load("intro-example.tapn"); // stands for the unfolded copy a run verified
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        TimedTAPNNetworkTrace trace = new TimedTAPNNetworkTrace(-1);
+        trace.setTraceType(TraceType.NOT_EG);
+        trace.add(new TAPNNetworkTimeDelayStep(BigDecimal.ONE));
+        QueryOutcome outcome = TestTabs.onEdt(() -> new QueryOutcome("r2", q, "Target Reachable", QueryOutcome.Status.FINISHED, "satisfied",
+            10, null, trace, unfolded.network(), unfolded.network().marking(), true, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return Optional.of(outcome); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return Optional.of(outcome); }
+        };
+        Sim sim = new Sim(tab, source);
+        String refused = sim.refused("startSimulation", args("trace", q));
+        assertTrue(refused.contains("The trace of " + q + " (run r2) was made on the unfolded net"), refused);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+    }
+
+    private static String placeUid(PetriNetTab tab, String place) throws Exception {
+        return TestTabs.onEdt(() -> {
+            TimedPlace p = tab.network().activeTemplates().get(0).getPlaceByName(place);
+            return Ids.of(tab.network(), p);
+        });
+    }
+}

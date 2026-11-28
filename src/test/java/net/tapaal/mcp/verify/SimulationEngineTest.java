@@ -1,0 +1,247 @@
+package net.tapaal.mcp.verify;
+
+import dk.aau.cs.model.CPN.Color;
+import dk.aau.cs.model.CPN.Variable;
+import dk.aau.cs.model.tapn.TimedTransition;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.simulate.SimulatingTools;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import pipe.gui.petrinet.PetriNetTab;
+
+import java.awt.Dialog;
+import java.awt.Window;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * The simulating tools with the real engines (tag "engine"; a missing engine aborts the test): loading a trace of an
+ * agent verification run into the simulator, and simulating colored nets with TAPAAL's interactive engine.
+ */
+@Tag("engine")
+@Timeout(value = 3, unit = TimeUnit.MINUTES)
+class SimulationEngineTest {
+    private static final List<Throwable> UNCAUGHT = Collections.synchronizedList(new ArrayList<>());
+    private Thread.UncaughtExceptionHandler previousHandler;
+    private final List<PetriNetTab> simulating = new ArrayList<>();
+
+    @BeforeEach
+    void catchUncaught() {
+        UNCAUGHT.clear();
+        previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> UNCAUGHT.add(e));
+    }
+
+    @AfterEach
+    void noDialogs() throws Exception {
+        for (var run : VerificationRunner.active().stream().toList()) {
+            TestTabs.runOnEdt(() -> VerificationRunner.stop(run));
+            run.await(10_000);
+        }
+        for (PetriNetTab tab : simulating) { // stops the interactive engines
+            TestTabs.runOnEdt(() -> {
+                if (tab.isInAnimationMode()) tab.toggleAnimationMode();
+            });
+        }
+        TestTabs.runOnEdt(() -> { });
+        Thread.setDefaultUncaughtExceptionHandler(previousHandler);
+        assertEquals(List.of(), UNCAUGHT, "no exception (e.g. HeadlessException from a dialog) may escape on any thread");
+        for (Window w : Window.getWindows()) {
+            assertFalse(w instanceof Dialog && w.isVisible(), "no dialog may be shown: " + w);
+        }
+    }
+
+    /** The verifying and simulating tools on one tab, with the simulating tools reading the verifying tools' runs. */
+    private final class Tools {
+        final PetriNetTab tab;
+        final VerificationRunner runner;
+        final Map<String, Tool> tools = new HashMap<>();
+
+        Tools(PetriNetTab tab) {
+            this.tab = tab;
+            runner = new VerificationRunner(TestTabs.workspace(tab));
+            for (Tool t : VerifyingTools.all(TestTabs.workspace(tab), runner)) tools.put(t.name(), t);
+            for (Tool t : SimulatingTools.all(TestTabs.workspace(tab), () -> runner)) tools.put(t.name(), t);
+            simulating.add(tab);
+        }
+
+        ToolResult call(String tool, Map<String, Object> args) throws Exception {
+            Tool t = tools.get(tool);
+            return switch (t.mark()) {
+                case EDT -> TestTabs.onEdt(() -> t.handler().call(args));
+                case ENGINE -> t.handler().call(args);
+            };
+        }
+
+        String ok(String tool, Map<String, Object> args) throws Exception {
+            ToolResult r = call(tool, args);
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().startsWith("Net: " + tab.getTabTitle() + "\n"), r.text());
+            return r.text();
+        }
+
+        String refused(String tool, Map<String, Object> args) throws Exception {
+            ToolException e = assertThrows(ToolException.class, () -> call(tool, args));
+            assertTrue(e.getMessage().startsWith("Net: " + tab.getTabTitle() + "\n"), e.getMessage());
+            return e.getMessage();
+        }
+
+        /** Verifies the query to the end in an agent run; returns its uid. */
+        String verify(TAPNQuery query) throws Exception {
+            String q = TestTabs.onEdt(() -> Ids.of(tab.network(), query));
+            String text = ok("verifyQueries", Map.of("queries", List.of(q), "waitSeconds", 60L));
+            while (text.contains("Call getVerificationResults")) text = ok("getVerificationResults", Map.of("waitSeconds", 60L));
+            assertTrue(text.contains("trace available"), text);
+            return q;
+        }
+
+        int step() throws Exception {
+            return TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex());
+        }
+
+        int steps() throws Exception {
+            return TestTabs.onEdt(() -> tab.getAnimator().getActionHistory().size());
+        }
+    }
+
+    private static TAPNQuery query(PetriNetTab tab, String name) throws Exception {
+        return TestTabs.onEdt(() -> {
+            for (TAPNQuery q : tab.queries()) if (q.getName().equals(name)) return q;
+            throw new AssertionError("no query " + name);
+        });
+    }
+
+    @Test
+    void verifiedTraceIsLoadedAndWalked() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools tools = new Tools(tab);
+        String q = tools.verify(query(tab, "Target Reachable"));
+        int length = TestTabs.onEdt(() -> tools.runner.latestFor(q).orElseThrow().trace().length());
+
+        String loaded = tools.ok("startSimulation", Map.of("trace", q));
+        assertTrue(loaded.contains("Entered simulation mode."), loaded);
+        assertTrue(loaded.contains("Loaded the trace of " + q + " \"Target Reachable\" (run "), loaded);
+        assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
+        assertEquals(0, tools.step());
+        assertEquals(length, tools.steps());
+        // the simulator holds the user's own transitions
+        TestTabs.runOnEdt(() -> {
+            for (var step : tab.getAnimator().getActionHistory()) {
+                if (step instanceof dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep f) {
+                    assertSame(tab.network().activeTemplates().get(0), f.getTransition().model());
+                }
+            }
+        });
+
+        tools.ok("goToStep", Map.of("step", (long) length));
+        String end = tools.ok("getSimulationState", Map.of());
+        assertTrue(end.contains("A trace is loaded and you are at its end."), end);
+        assertTrue(end.contains("Target: 1"), end);
+        tools.ok("goToStep", Map.of("step", 1L));
+        assertEquals(1, tools.step());
+        String state = tools.ok("getSimulationState", Map.of());
+        assertTrue(state.contains("A trace is loaded: steps 2-" + length + " are its steps ahead"), state);
+        assertTrue(tools.refused("randomSteps", Map.of("count", 2L)).contains("A trace is loaded"));
+
+        // loading again while simulating, away from the initial marking: the trace starts from the initial marking
+        tools.ok("stopSimulation", Map.of());
+        tools.ok("startSimulation", Map.of());
+        tools.ok("fire", Map.of("transition", "T0", "delay", 3L));
+        String again = tools.ok("startSimulation", Map.of("trace", q));
+        assertTrue(again.contains("Already in simulation mode."), again);
+        assertEquals(0, tools.step());
+        assertEquals(length, tools.steps());
+        tools.ok("stopSimulation", Map.of());
+    }
+
+    /** One valid binding of an enabled transition as the agent writes it, with its transition's name. */
+    private static Map.Entry<String, Map<String, Object>> someBinding(PetriNetTab tab) throws Exception {
+        return TestTabs.onEdt(() -> {
+            for (var e : tab.getAnimator().getValidBindings().entrySet()) {
+                if (e.getValue() == null || e.getValue().isEmpty()) continue;
+                Map<String, Object> b = new HashMap<>();
+                for (Map.Entry<Variable, Color> v : e.getValue().get(0).entrySet()) b.put(v.getKey().getName(), v.getValue().toString());
+                TimedTransition t = e.getKey();
+                return Map.entry(t.isShared() ? t.sharedTransition().name() : t.model().name() + "." + t.name(), b);
+            }
+            throw new AssertionError("no transition is enabled");
+        });
+    }
+
+    @Test
+    void timedColoredNetWithTheInteractiveEngine() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("cpn-packet.tapn");
+        Tools tools = new Tools(tab);
+        String started = tools.ok("startSimulation", Map.of());
+        assertTrue(TestTabs.onEdt(() -> tab.getAnimator().isUsingInteractiveEngine()), started);
+        assertTrue(started.contains("Enabled now: ") && !started.contains("Enabled now: none"), started);
+
+        var some = someBinding(tab);
+        Map<String, Object> wrong = new HashMap<>();
+        for (String v : some.getValue().keySet()) wrong.put(v, "no_such_color");
+        if (!wrong.isEmpty()) {
+            String invalid = tools.refused("fire", Map.of("transition", some.getKey(), "binding", wrong));
+            assertTrue(invalid.contains("is not a valid binding of") && invalid.contains("Valid bindings"), invalid);
+            assertEquals(0, tools.steps());
+        }
+        assertTrue(tools.refused("delay", Map.of("amount", 0.5)).contains("whole time units"));
+
+        String fired = tools.ok("fire", Map.of("transition", some.getKey(), "binding", some.getValue()));
+        assertTrue(fired.contains("Fired "), fired);
+        assertEquals(1, tools.steps());
+        String random = tools.ok("randomSteps", Map.of("count", 5L, "maxDelay", 5L));
+        assertTrue(random.contains("Took "), random);
+        assertEquals(tools.steps(), tools.step());
+        tools.ok("goToStep", Map.of("step", 0L));
+        tools.ok("stopSimulation", Map.of());
+        assertFalse(TestTabs.onEdt(() -> tab.getAnimator().isUsingInteractiveEngine()));
+    }
+
+    @Test
+    void untimedColoredNetWithTheInteractiveEngine() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("referendum-colored.tapn");
+        Tools tools = new Tools(tab);
+        tools.ok("startSimulation", Map.of());
+        var some = someBinding(tab);
+        String fired = tools.ok("fire", Map.of("transition", some.getKey())); // TAPAAL's choice of binding
+        assertTrue(fired.contains("Fired "), fired);
+        assertTrue(tools.refused("delay", Map.of("amount", 1L)).contains("untimed"));
+        tools.ok("randomSteps", Map.of("count", 5L));
+        assertEquals(tools.steps(), tools.step());
+        tools.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void coloredTraceIsLoaded() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("cpn-packet.tapn");
+        Tools tools = new Tools(tab);
+        TAPNQuery first = TestTabs.onEdt(() -> tab.queries().iterator().next());
+        TestTabs.runOnEdt(() -> first.setTraceOption(TAPNQuery.TraceOption.SOME));
+        String q = tools.verify(first);
+        String loaded = tools.ok("startSimulation", Map.of("trace", q));
+        assertTrue(loaded.contains("Loaded the trace of " + q), loaded);
+        int length = tools.steps();
+        assertTrue(length > 0, loaded);
+        tools.ok("goToStep", Map.of("step", (long) length));
+        assertEquals(length, tools.step());
+        tools.ok("stopSimulation", Map.of());
+    }
+}

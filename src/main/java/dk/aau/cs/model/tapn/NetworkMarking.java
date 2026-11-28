@@ -72,7 +72,7 @@ public class NetworkMarking implements TimedMarking {
 
 	public boolean isDelayPossible(BigDecimal delay) {
 		for(Entry<TimedPlace, List<TimedToken>> entry: sharedPlacesTokens.entrySet()){
-			if(TAPAALGUI.getCurrentTab().network().isSharedPlaceUsedInTemplates((SharedPlace)entry.getKey())){
+			if(isUsedInTemplates((SharedPlace)entry.getKey())){
 				for(TimedToken token : entry.getValue()){
 					TimeInvariant invariant = token.place().invariantFor(token.color());
 					if (!invariant.isSatisfied(token.age().add(delay))) {
@@ -92,10 +92,17 @@ public class NetworkMarking implements TimedMarking {
 		return true;
 	}
 	
+	// Headless (no main window, so no current tab) the shared place's own network stands in for the selected tab's.
+	private static boolean isUsedInTemplates(SharedPlace place) {
+		var tab = TAPAALGUI.getCurrentTab();
+		TimedArcPetriNetNetwork network = tab != null ? tab.network() : place.network();
+		return network.isSharedPlaceUsedInTemplates(place);
+	}
+
 	public List<TimedPlace> getBlockingPlaces(BigDecimal delay){
 		List<TimedPlace> result = new ArrayList<TimedPlace>();
 		for(Entry<TimedPlace, List<TimedToken>> entry: sharedPlacesTokens.entrySet()){
-			if(TAPAALGUI.getCurrentTab().network().isSharedPlaceUsedInTemplates((SharedPlace)entry.getKey())){
+			if(isUsedInTemplates((SharedPlace)entry.getKey())){
 				for(TimedToken token : entry.getValue()){
 					TimeInvariant invariant = token.place().invariantFor(token.color());
 					if (!invariant.isSatisfied(token.age().add(delay))) {

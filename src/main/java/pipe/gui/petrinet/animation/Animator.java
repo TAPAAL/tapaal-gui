@@ -98,7 +98,15 @@ public class Animator {
     }
 
     public void initializeInteractiveEngine() {
-        if (!tab.getLens().isColored()) return;
+        String error = startInteractiveEngine();
+        if (error != null) {
+            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), error, "Engine Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Starts the interactive engine of a colored net without showing a dialog; returns why it failed, or null. */
+    public String startInteractiveEngine() {
+        if (!tab.getLens().isColored()) return null;
 
         integerDelaysOnly = tab.getLens().isTimed();
         tab.getAnimationController().setIntegerDelayInput(integerDelaysOnly);
@@ -119,15 +127,31 @@ public class Animator {
             interactiveEngine = new InteractiveHandle(tab.network(), composer, composedModel.value2());
             isUsingInteractiveEngine = interactiveEngine.startInteractiveMode(exportedModel.modelFile(), tab.getLens().isTimed());
             if (!isUsingInteractiveEngine) {
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), 
-                    "Failed to start interactive mode", 
-                    "Engine Error", JOptionPane.ERROR_MESSAGE);
+                return "Failed to start interactive mode";
             }
         } catch (Exception e) {
-            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), 
-            "Error initializing interactive engine: " + e.getMessage(), 
-            "Engine Error", JOptionPane.ERROR_MESSAGE);
+            return "Error initializing interactive engine: " + e.getMessage();
         }
+        return null;
+    }
+
+    public boolean isUsingInteractiveEngine() {
+        return isUsingInteractiveEngine;
+    }
+
+    /** Colored nets: the valid bindings of the transitions enabled now, from the interactive engine (null before it answered). */
+    public Map<TimedTransition, List<Map<Variable, Color>>> getValidBindings() {
+        return validBindingsMap;
+    }
+
+    /** Colored nets: the bindings of the transitions that become enabled after a delay. */
+    public Map<TimedTransition, List<Map<Variable, Color>>> getDelayEnabledBindings() {
+        return delayEnabledBindingsMap;
+    }
+
+    /** Colored timed nets: per transition and binding, the delay after which it becomes enabled. */
+    public Map<TimedTransition, Map<Map<Variable, Color>, BigDecimal>> getBindingDelays() {
+        return bindingDelayMap;
     }
 
     private NetworkMarking currentMarking() {
@@ -968,25 +992,42 @@ public class Animator {
                 }
             }
 
-            if (!clearStepsForward()) {
-                return;
-            }
-            
-            NetworkMarking newMarking;
-
-            newMarking = interactiveEngine.sendTransition(transition, bindings);
-            if (interactiveEngine.getLastBindingsResult() != null) {
-                validBindingsMap = interactiveEngine.getLastBindingsResult().validBindings;
-                delayEnabledBindingsMap = interactiveEngine.getLastBindingsResult().delayEnabledBindings;
-                bindingDelayMap = interactiveEngine.getLastBindingsResult().bindingDelayMap;
-            }
-            
-            addMarking(new TAPNNetworkColoredTransitionStep(transition, bindings, newMarking), newMarking);
-
-            updateColoredMarking();
-            refreshAnimation();
-            reportBlockingPlaces();
+            fireWithBindings(transition, bindings);
         }
+    }
+
+    /**
+     * Fires a colored transition enabled now with the given binding, without asking for one; with a loaded trace this
+     * asks whether to discard it, like firing in the simulator does.
+     */
+    public void fireColoredTransition(TimedTransition transition, Map<Variable, Color> bindings) {
+        if (isUsingInteractiveEngine) fireWithBindings(transition, bindings);
+    }
+
+    private void fireWithBindings(TimedTransition transition, Map<Variable, Color> bindings) {
+        if (!clearStepsForward()) {
+            return;
+        }
+
+        NetworkMarking newMarking;
+
+        newMarking = interactiveEngine.sendTransition(transition, bindings);
+        if (interactiveEngine.getLastBindingsResult() != null) {
+            validBindingsMap = interactiveEngine.getLastBindingsResult().validBindings;
+            delayEnabledBindingsMap = interactiveEngine.getLastBindingsResult().delayEnabledBindings;
+            bindingDelayMap = interactiveEngine.getLastBindingsResult().bindingDelayMap;
+        }
+
+        addMarking(new TAPNNetworkColoredTransitionStep(transition, bindings, newMarking), newMarking);
+
+        updateColoredMarking();
+        refreshAnimation();
+        reportBlockingPlaces();
+    }
+
+    /** Fires a transition enabled now (not a colored one), with the firing mode's tokens and without a delay first. */
+    public void fireTransitionNow(TimedTransition transition) {
+        fireTransition(transition);
     }
 
     // TODO: Clean up this method
@@ -1354,6 +1395,10 @@ public class Animator {
             SimulationControl.stopSimulation();
         }
         return answer;
+    }
+
+    public boolean isDisplayingUntimedTrace() {
+        return isDisplayingUntimedTrace;
     }
 
     private boolean isShowingTrace(){

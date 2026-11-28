@@ -15,6 +15,7 @@ import javax.swing.ToolTipManager;
 
 import net.tapaal.gui.petrinet.Template;
 import pipe.gui.TAPAALGUI;
+import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.Transition;
 
 import dk.aau.cs.verification.VerifyTAPN.TraceType;
@@ -178,7 +179,10 @@ public class AnimationHistoryList extends JList<String> {
 			return;
 		}
         
-		for (Template t : TAPAALGUI.getCurrentTab().activeTemplates()){
+		PetriNetTab tab = TAPAALGUI.getCurrentTab();
+		if (tab == null) return; // headless: no main window, no selected tab
+
+		for (Template t : tab.activeTemplates()){
 			for(Transition trans : t.guiModel().getTransitions()){
 				if(trans.isTransitionEnabled() || trans.isDelayEnabled()){
 					return;

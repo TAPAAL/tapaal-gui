@@ -744,6 +744,15 @@ public final class VerificationRunner implements TraceSource {
         return null;
     }
 
+    /**
+     * Why the engine TAPAAL's simulator runs for a colored net (verifydtapn when timed, else verifypn) cannot be used,
+     * or null; finds it like {@link #locate}. Runs the engine, so call off the EDT.
+     */
+    public static String interactiveEngineProblem(boolean timed) {
+        AgentMessenger messenger = new AgentMessenger();
+        return locate(newEngine(timed ? ReductionOption.VerifyDTAPN : ReductionOption.VerifyPN, messenger), messenger);
+    }
+
     private static void savePath(ModelChecker engine, String path) {
         Preferences prefs = Preferences.getInstance();
         if (engine instanceof VerifyDTAPN) prefs.setVerifydtapnLocation(path);
