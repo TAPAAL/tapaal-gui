@@ -98,7 +98,7 @@ class VerifyingToolsTest {
     }
 
     /** Points TAPAAL at the engines (test preferences and the engines' current locations); aborts when one is missing. */
-    private static void useEngines() throws Exception {
+    static void useEngines() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String tapn = engine("verifytapn"), dtapn = engine("verifydtapn"), pn = engine("verifypn");
         prefs.setVerifytapnLocation(tapn);
