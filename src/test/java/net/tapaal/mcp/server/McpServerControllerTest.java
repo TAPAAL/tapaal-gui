@@ -12,6 +12,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.Map;
 
+import net.tapaal.Preferences;
 import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
@@ -20,6 +21,7 @@ import net.tapaal.mcp.tools.ToolResult;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,6 +88,55 @@ class McpServerControllerTest {
             assertFalse(c.isStopped());
         } finally {
             c.stop();
+        }
+    }
+
+    private static int status(String url, String token) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+            .header("Authorization", "Bearer " + token)
+            .POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"))
+            .build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+
+    @Test
+    void regeneratedTokenIsSavedAndLocksOutTheOldOneOnTheSamePort() throws Exception {
+        Preferences prefs = Preferences.getInstance();
+        String old = prefs.getAgentToken();
+        McpServerController c = new McpServerController();
+        c.start(0, old, registry(), "");
+        try {
+            int port = c.port();
+            assertEquals(200, status(c.url(), old));
+            String fresh = c.regenerateToken();
+            assertNotEquals(old, fresh);
+            assertEquals(fresh, prefs.getAgentToken(), "the new token is saved");
+            assertTrue(c.isRunning());
+            assertEquals(port, c.port(), "restarted on the same port");
+            assertEquals(401, status(c.url(), old));
+            assertEquals(200, status(c.url(), fresh));
+        } finally {
+            c.stop();
+        }
+    }
+
+    @Test
+    void activityAndStopSurviveRestartsAndStopNotifies() throws Exception {
+        McpServerController c = new McpServerController();
+        int[] changes = {0};
+        c.activity().addListener(() -> changes[0]++);
+        c.start(0, TOKEN, registry(), "");
+        try {
+            assertTrue(changes[0] > 0, "starting is shown");
+            assertEquals("hello", callHello(c.url()));
+            assertEquals("hello", c.activity().recent().get(0).result());
+            assertTrue(c.activity().connected(System.currentTimeMillis()));
+            c.start(0, TOKEN, registry(), "");
+            assertEquals(1, c.activity().recent().size(), "the log is kept across a restart");
+        } finally {
+            int before = changes[0];
+            c.stop();
+            assertTrue(changes[0] > before, "stopping is shown");
         }
     }
 }

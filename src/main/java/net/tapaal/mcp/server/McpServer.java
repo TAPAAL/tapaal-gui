@@ -70,14 +70,22 @@ public final class McpServer {
     private final HttpServer http;
     private final ExecutorService executor;
     private final ReentrantLock callLock = new ReentrantLock(true);
-    private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private final AgentActivity activity;
+    private final String token;
+    /** The activity of the tool call running on this thread, for {@link #stopRequested()}. */
+    private static final ThreadLocal<AgentActivity> CALLING = new ThreadLocal<>();
     private volatile long busyWaitMillis = DEFAULT_BUSY_WAIT_MILLIS;
     /** Returns the title of a visible modal dialog, or null when there is none. Replaceable for tests. */
     volatile Supplier<String> modalDialogProbe = McpServer::visibleModalDialogTitle;
 
     /** Binds 127.0.0.1:{@code port} (0 picks a free port). Call {@link #start()} to begin serving. */
     public McpServer(int port, String token, ToolRegistry registry, String instructions) throws IOException {
-        this(LOOPBACK, port, token, registry, instructions);
+        this(LOOPBACK, port, token, registry, instructions, new AgentActivity());
+    }
+
+    /** Like {@link #McpServer(int, String, ToolRegistry, String)}, recording the calls in {@code activity}. */
+    public McpServer(int port, String token, ToolRegistry registry, String instructions, AgentActivity activity) throws IOException {
+        this(LOOPBACK, port, token, registry, instructions, activity);
     }
 
     /**
@@ -87,6 +95,11 @@ public final class McpServer {
      * @throws java.net.BindException   if the port is in use
      */
     public McpServer(InetAddress bindAddress, int port, String token, ToolRegistry registry, String instructions) throws IOException {
+        this(bindAddress, port, token, registry, instructions, new AgentActivity());
+    }
+
+    private McpServer(InetAddress bindAddress, int port, String token, ToolRegistry registry, String instructions,
+                      AgentActivity activity) throws IOException {
         if (!LOOPBACK.equals(bindAddress)) {
             throw new IllegalArgumentException("The agent endpoint only listens on 127.0.0.1; refusing to bind to "
                 + (bindAddress == null ? "null" : bindAddress.getHostAddress()) + ".");
@@ -95,6 +108,8 @@ public final class McpServer {
             throw new IllegalArgumentException("The agent endpoint needs a non-empty token.");
         }
         this.registry = registry;
+        this.activity = activity;
+        this.token = token;
         this.expectedAuthorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
         this.instructions = instructions == null ? "" : instructions;
         this.http = HttpServer.create(new InetSocketAddress(bindAddress, port), 16);
@@ -124,7 +139,21 @@ public final class McpServer {
 
     /** While set, every tools/call answers {@link #STOPPED_MESSAGE} without running anything. */
     public AtomicBoolean stopped() {
-        return stopped;
+        return activity.stoppedFlag();
+    }
+
+    /** The calls this endpoint answered, the call running now, and the stop flag. */
+    public AgentActivity activity() {
+        return activity;
+    }
+
+    /**
+     * Whether the user stopped the agent while the tool call running on this thread goes on; a long tool (randomSteps)
+     * checks it between its steps. False outside a tool call.
+     */
+    public static boolean stopRequested() {
+        AgentActivity a = CALLING.get();
+        return a != null && a.isStopped();
     }
 
     /** How long a tools/call waits for the running one to finish before answering {@link #BUSY_MESSAGE}. */
@@ -292,6 +321,9 @@ public final class McpServer {
             return error(200, id, -32602, "Invalid params: \"params\" must be an object.");
         }
         Map<?, ?> p = params == null ? Map.of() : (Map<?, ?>) params;
+        if (!"initialize".equals(method) || !isConnectionTest(p)) {
+            activity.contact("initialize".equals(method) ? clientName(p) : null);
+        }
         switch ((String) method) {
             case "initialize":
                 return result(id, initialize(p));
@@ -375,10 +407,72 @@ public final class McpServer {
         return new Reply(status, Json.write(response));
     }
 
+    /** The client name an initialize request gives, or null. */
+    private static String clientName(Map<?, ?> params) {
+        Object info = params.get("clientInfo");
+        Object name = info instanceof Map ? ((Map<?, ?>) info).get("name") : null;
+        return name instanceof String ? (String) name : null;
+    }
+
+    /** The Connect an agent dialog's Test connection, which must not show as an agent having connected. */
+    private static boolean isConnectionTest(Map<?, ?> params) {
+        return CONNECTION_TEST_CLIENT.equals(clientName(params));
+    }
+
+    /** The client name of the Connect an agent dialog's Test connection. */
+    public static final String CONNECTION_TEST_CLIENT = "tapaal-connection-test";
+
     // ---- Tool calls ----
 
+    /** Runs the tool call and records it in the activity log (with no token in what is recorded). */
     ToolResult callTool(String name, Object arguments) {
-        if (stopped.get()) {
+        long startedAt = System.currentTimeMillis();
+        long start = System.nanoTime();
+        activity.begin(name);
+        AgentActivity outer = CALLING.get();
+        CALLING.set(activity);
+        ToolResult result = null;
+        try {
+            result = runTool(name, arguments);
+            return result;
+        } finally {
+            if (outer == null) CALLING.remove(); else CALLING.set(outer);
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            String text = result == null ? "The call failed unexpectedly." : result.text() == null ? "" : result.text();
+            String net = "";
+            List<String> lines = text.lines().collect(Collectors.toList());
+            int first = 0;
+            if (!lines.isEmpty() && lines.get(0).startsWith("Net: ")) {
+                net = lines.get(0).substring("Net: ".length());
+                first = 1;
+            }
+            String line = lines.stream().skip(first).filter(l -> !l.isBlank()).findFirst().orElse("");
+            activity.end(new AgentActivity.Call(startedAt, name, redact(net), summary(arguments),
+                millis, redact(shorten(line, AgentActivity.RESULT_CHARS)), result == null || result.isError()));
+        }
+    }
+
+    /** The arguments as one line of JSON, shortened, without the token. */
+    private String summary(Object arguments) {
+        String json;
+        try {
+            json = arguments == null ? "{}" : Json.write(arguments);
+        } catch (RuntimeException e) {
+            json = String.valueOf(arguments);
+        }
+        return shorten(redact(json.replaceAll("\\s+", " ")), AgentActivity.ARGUMENTS_CHARS);
+    }
+
+    private String redact(String text) {
+        return text.replace(token, "••••");
+    }
+
+    private static String shorten(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max - 1) + "…";
+    }
+
+    private ToolResult runTool(String name, Object arguments) {
+        if (stopped().get()) {
             return ToolResult.ok(STOPPED_MESSAGE);
         }
         Tool tool = registry.get(name);
@@ -408,7 +502,7 @@ public final class McpServer {
             return ToolResult.error(BUSY_MESSAGE);
         }
         try {
-            if (stopped.get()) {
+            if (stopped().get()) {
                 return ToolResult.ok(STOPPED_MESSAGE);
             }
             if (tool.mark() == ThreadMark.EDT) {

@@ -14,8 +14,10 @@ import net.tapaal.mcp.verify.VerificationRunner;
 public final class McpServerController {
     private static final McpServerController INSTANCE = new McpServerController();
 
+    private final AgentActivity activity = new AgentActivity();
     private McpServer server;
-    private volatile boolean stopped;
+    private ToolRegistry registry;
+    private String instructions;
 
     McpServerController() {
     }
@@ -36,13 +38,15 @@ public final class McpServerController {
         }
         McpServer s;
         try {
-            s = new McpServer(port, token, registry, instructions);
+            s = new McpServer(port, token, registry, instructions, activity);
         } catch (BindException e) {
             throw new IOException("Port " + port + " is already in use by another program. Choose a different port and try again.", e);
         }
-        s.stopped().set(stopped);
         s.start();
         server = s;
+        this.registry = registry;
+        this.instructions = instructions;
+        activity.changed();
     }
 
     /** Starts the endpoint with the saved port and token and the full tool catalog. */
@@ -58,6 +62,22 @@ public final class McpServerController {
     public synchronized void stop() {
         stopServer();
         VerificationRunner.active().ifPresent(VerificationRunner::stop);
+        activity.changed();
+    }
+
+    /**
+     * Replaces the saved token with a new one and, when the endpoint runs, restarts it on the same port with the new
+     * token, so clients using the old one get 401.
+     *
+     * @return the new token
+     * @throws IOException when the endpoint could not be started again
+     */
+    public synchronized String regenerateToken() throws IOException {
+        String token = Preferences.getInstance().regenerateAgentToken();
+        if (server != null) {
+            start(server.port(), token, registry, instructions);
+        }
+        return token;
     }
 
     private void stopServer() {
@@ -84,14 +104,16 @@ public final class McpServerController {
     /**
      * Sets the stop flag: while set, every tool call tells the agent the user stopped it. Kept across restarts.
      */
-    public synchronized void setStopped(boolean value) {
-        stopped = value;
-        if (server != null) {
-            server.stopped().set(value);
-        }
+    public void setStopped(boolean value) {
+        activity.setStopped(value);
     }
 
     public boolean isStopped() {
-        return stopped;
+        return activity.isStopped();
+    }
+
+    /** The agent's recent calls and the stop flag; the same object across restarts of the endpoint. */
+    public AgentActivity activity() {
+        return activity;
     }
 }

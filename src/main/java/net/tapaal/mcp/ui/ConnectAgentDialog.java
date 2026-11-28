@@ -7,6 +7,15 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import java.util.Map;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -14,18 +23,31 @@ import javax.swing.JCheckBox;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 
 import net.tapaal.Preferences;
+import net.tapaal.mcp.json.Json;
+import net.tapaal.mcp.server.McpServer;
 import net.tapaal.mcp.server.McpServerController;
 import pipe.gui.TAPAALGUI;
 
 /**
- * Tools &gt; Connect an agent: turns the agent endpoint on or off and shows the command that connects Claude Code to it.
+ * Tools &gt; Connect an agent: turns the agent endpoint on or off, sets its port, shows the command that connects Claude
+ * Code to it (token masked unless Show is on; Copy copies the real one), makes a new token, and tests the connection.
+ * Non-modal.
  */
 public final class ConnectAgentDialog extends JDialog {
-    private static final String MASK = "••••••••";
+    public static final String MASK = "••••••••";
+    public static final String PORT_ERROR = "The port must be a number from 1 to 65535.";
+    private static final String HOW_TO = "<html><b>How to connect</b><br>"
+        + "Claude Code: run the command above in a terminal, then start <code>claude</code> and ask it about the net "
+        + "open in TAPAAL.<br>"
+        + "Other MCP clients: add an HTTP (streamable) MCP server with the URL shown in Status and the header "
+        + "<code>Authorization: Bearer &lt;token&gt;</code> (copy the command to get the token).<br>"
+        + "The endpoint only accepts connections from this computer.</html>";
     private static ConnectAgentDialog instance;
 
     private final JCheckBox enableBox = new JCheckBox("Let AI agents connect");
@@ -33,6 +55,7 @@ public final class ConnectAgentDialog extends JDialog {
     private final JLabel statusLabel = new JLabel();
     private final JTextField commandField = new JTextField(60);
     private final JCheckBox showTokenBox = new JCheckBox("Show");
+    private final JLabel testLabel = new JLabel(" ");
     private String lastError;
 
     /** Shows the dialog, creating it on first use. Call on the EDT. */
@@ -59,6 +82,67 @@ public final class ConnectAgentDialog extends JDialog {
         return "claude mcp add --transport http tapaal http://127.0.0.1:" + port + "/mcp --header \"Authorization: Bearer " + token + "\"";
     }
 
+    /** The command as the dialog shows it while Show is off: the token replaced by {@link #MASK}. */
+    public static String maskedCommand(int port) {
+        return claudeCommand(port, MASK);
+    }
+
+    /** The port in {@code text}, or -1 when it is not a number from 1 to 65535. */
+    public static int parsePort(String text) {
+        try {
+            int port = Integer.parseInt(text.trim());
+            return port >= 1 && port <= 65535 ? port : -1;
+        } catch (NumberFormatException | NullPointerException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Calls initialize on the endpoint at 127.0.0.1:{@code port} with {@code token}, as an agent would, and says how it
+     * went: "OK: ..." or "Error: ...". Never contains the token. Blocks for up to a few seconds; call off the EDT.
+     */
+    public static String testConnection(int port, String token) {
+        String url = "http://127.0.0.1:" + port + McpServer.PATH;
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\""
+            + McpServer.PROTOCOL_VERSIONS.get(0) + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\""
+            + McpServer.CONNECTION_TEST_CLIENT + "\",\"version\":\"1\"}}}";
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 401) {
+                return "Error: the endpoint at " + url + " refused the token (401). Turn the endpoint off and on again.";
+            }
+            if (response.statusCode() != 200) {
+                String first = response.body().lines().findFirst().orElse("");
+                return "Error: the endpoint at " + url + " answered HTTP " + response.statusCode()
+                    + (first.isEmpty() ? "." : ": " + first.replace(token, MASK));
+            }
+            Object parsed = Json.parse(response.body());
+            Object result = parsed instanceof Map ? ((Map<?, ?>) parsed).get("result") : null;
+            Object info = result instanceof Map ? ((Map<?, ?>) result).get("serverInfo") : null;
+            if (info instanceof Map && "tapaal".equals(((Map<?, ?>) info).get("name"))) {
+                return "OK: TAPAAL " + ((Map<?, ?>) info).get("version") + " answered at " + url + ".";
+            }
+            return "Error: something other than TAPAAL answered at " + url + ".";
+        } catch (ConnectException e) {
+            return "Error: nothing answers at " + url + ". Is the endpoint on?";
+        } catch (HttpTimeoutException e) {
+            return "Error: no answer from " + url + " within 5 seconds. TAPAAL may be busy; try again.";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "Error: the test was interrupted.";
+        } catch (IOException | Json.ParseException | IllegalArgumentException e) {
+            return "Error: " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ".";
+        }
+    }
+
     private ConnectAgentDialog(JFrame owner) {
         super(owner, "Connect an agent", false);
         setDefaultCloseOperation(HIDE_ON_CLOSE);
@@ -79,7 +163,12 @@ public final class ConnectAgentDialog extends JDialog {
         content.add(new JLabel("Port:"), c);
         c.gridx = 1;
         c.gridwidth = 2;
-        content.add(portField, c);
+        JPanel portRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JButton applyButton = new JButton("Apply");
+        applyButton.setToolTipText("Save the port; a running endpoint restarts on it");
+        portRow.add(portField);
+        portRow.add(applyButton);
+        content.add(portRow, c);
 
         c.gridx = 0;
         c.gridy = 2;
@@ -106,7 +195,24 @@ public final class ConnectAgentDialog extends JDialog {
         content.add(showTokenBox, c);
         c.gridx = 2;
         JButton copyButton = new JButton("Copy");
+        copyButton.setToolTipText("Copy the command with the real token");
         content.add(copyButton, c);
+
+        c.gridx = 0;
+        c.gridy = 5;
+        c.gridwidth = 3;
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JButton regenerateButton = new JButton("Regenerate token…");
+        regenerateButton.setToolTipText("Make a new token; agents using the old one are refused");
+        JButton testButton = new JButton("Test connection");
+        testButton.setToolTipText("Call the endpoint as an agent would");
+        actions.add(regenerateButton);
+        actions.add(testButton);
+        actions.add(testLabel);
+        content.add(actions, c);
+
+        c.gridy = 6;
+        content.add(new JLabel(HOW_TO), c);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         JButton closeButton = new JButton("Close");
@@ -117,9 +223,13 @@ public final class ConnectAgentDialog extends JDialog {
         getContentPane().add(buttons, BorderLayout.SOUTH);
 
         enableBox.addActionListener(e -> toggleEndpoint());
+        applyButton.addActionListener(e -> applyPort());
+        portField.addActionListener(e -> applyPort());
         showTokenBox.addActionListener(e -> refresh());
         copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
             .setContents(new StringSelection(claudeCommand(currentPort(), Preferences.getInstance().getAgentToken())), null));
+        regenerateButton.addActionListener(e -> regenerateToken());
+        testButton.addActionListener(e -> testConnection(testButton));
         closeButton.addActionListener(e -> setVisible(false));
 
         portField.setText(String.valueOf(Preferences.getInstance().getAgentPort()));
@@ -132,18 +242,12 @@ public final class ConnectAgentDialog extends JDialog {
         McpServerController controller = McpServerController.getInstance();
         lastError = null;
         if (enableBox.isSelected()) {
-            int port = parsePort();
+            int port = parsePort(portField.getText());
             if (port < 0) {
-                lastError = "The port must be a number from 1 to 65535.";
+                lastError = PORT_ERROR;
             } else {
                 prefs.setAgentPort(port);
-                try {
-                    controller.startFromPreferences();
-                    prefs.setAgentEndpointEnabled(true);
-                } catch (Exception ex) {
-                    lastError = ex.getMessage();
-                    prefs.setAgentEndpointEnabled(false);
-                }
+                startFromPreferences();
             }
         } else {
             controller.stop();
@@ -152,21 +256,87 @@ public final class ConnectAgentDialog extends JDialog {
         refresh();
     }
 
+    /** Saves the port and restarts a running endpoint on it. */
+    private void applyPort() {
+        lastError = null;
+        int port = parsePort(portField.getText());
+        if (port < 0) {
+            lastError = PORT_ERROR;
+        } else {
+            Preferences.getInstance().setAgentPort(port);
+            if (McpServerController.getInstance().isRunning() && McpServerController.getInstance().port() != port) {
+                startFromPreferences();
+            }
+        }
+        refresh();
+    }
+
+    private void startFromPreferences() {
+        Preferences prefs = Preferences.getInstance();
+        try {
+            McpServerController.getInstance().startFromPreferences();
+            prefs.setAgentEndpointEnabled(true);
+        } catch (Exception ex) {
+            lastError = ex.getMessage();
+            prefs.setAgentEndpointEnabled(false);
+        }
+    }
+
+    private void regenerateToken() {
+        int answer = JOptionPane.showConfirmDialog(this,
+            "Make a new token? Agents connected with the current one are refused until they are connected again with the new command.",
+            "Regenerate token", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer != JOptionPane.OK_OPTION) return;
+        lastError = null;
+        try {
+            McpServerController.getInstance().regenerateToken();
+        } catch (IOException ex) {
+            lastError = ex.getMessage();
+            Preferences.getInstance().setAgentEndpointEnabled(false);
+        }
+        testLabel.setText("A new token was made; copy the command again.");
+        refresh();
+    }
+
+    private void testConnection(JButton testButton) {
+        McpServerController controller = McpServerController.getInstance();
+        if (!controller.isRunning()) {
+            testLabel.setText("Error: the endpoint is off; turn on \"Let AI agents connect\" first.");
+            pack();
+            return;
+        }
+        int port = controller.port();
+        String token = Preferences.getInstance().getAgentToken();
+        testButton.setEnabled(false);
+        testLabel.setText("Testing…");
+        Thread thread = new Thread(() -> {
+            String outcome = testConnection(port, token);
+            SwingUtilities.invokeLater(() -> {
+                testButton.setEnabled(true);
+                testLabel.setText(outcome);
+                pack();
+            });
+        }, "tapaal-agent-connection-test");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private void refresh() {
         McpServerController controller = McpServerController.getInstance();
         boolean running = controller.isRunning();
         enableBox.setSelected(running);
-        portField.setEnabled(!running);
-        if (running) {
+        if (running && lastError == null) {
             portField.setText(String.valueOf(controller.port()));
+        }
+        if (lastError != null) {
+            statusLabel.setText("Error: " + lastError + (running ? " (still running at " + controller.url() + ")" : ""));
+        } else if (running) {
             statusLabel.setText("Running at " + controller.url());
-        } else if (lastError != null) {
-            statusLabel.setText("Error: " + lastError);
         } else {
             statusLabel.setText("Stopped");
         }
-        String token = showTokenBox.isSelected() ? Preferences.getInstance().getAgentToken() : MASK;
-        commandField.setText(claudeCommand(currentPort(), token));
+        int port = currentPort();
+        commandField.setText(showTokenBox.isSelected() ? claudeCommand(port, Preferences.getInstance().getAgentToken()) : maskedCommand(port));
         pack();
     }
 
@@ -175,17 +345,7 @@ public final class ConnectAgentDialog extends JDialog {
         if (controller.isRunning()) {
             return controller.port();
         }
-        int port = parsePort();
+        int port = parsePort(portField.getText());
         return port < 0 ? Preferences.getInstance().getAgentPort() : port;
-    }
-
-    /** The port typed in the field, or -1 when it is not a valid port. */
-    private int parsePort() {
-        try {
-            int port = Integer.parseInt(portField.getText().trim());
-            return port >= 1 && port <= 65535 ? port : -1;
-        } catch (NumberFormatException e) {
-            return -1;
-        }
     }
 }

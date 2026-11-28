@@ -733,6 +733,8 @@ public final class SimulatingTools {
         int at;
         int size;
         String stop;
+        /** The user stopped the agent (Stop agent in TAPAAL) during the run. */
+        boolean stoppedByUser;
 
         RandomRun(PetriNetTab tab) {
             this.tab = tab;
@@ -766,6 +768,11 @@ public final class SimulatingTools {
         int count = ((Number) args.get("count")).intValue();
         BigDecimal maxDelay = args.get("maxDelay") == null ? null : decimal(args.get("maxDelay"));
         for (int i = 0; i < count && run.stop == null; i++) {
+            if (McpServer.stopRequested()) {
+                run.stop = "the user stopped the agent.";
+                run.stoppedByUser = true;
+                break;
+            }
             onEdt(() -> {
                 randomStep(workspace, run, maxDelay);
                 return null;
@@ -883,8 +890,12 @@ public final class SimulatingTools {
             out.append("  ").append(lines.get(i)).append('\n');
         }
         if (run.stop != null) out.append("Stopped early: ").append(run.stop).append('\n');
-        if (!run.tab.isInAnimationMode()) return out.toString();
-        return out.append(new SimulationText(run.tab).state()).toString();
+        if (run.tab.isInAnimationMode()) out.append(new SimulationText(run.tab).state());
+        if (run.stoppedByUser) {
+            if (out.charAt(out.length() - 1) != '\n') out.append('\n');
+            out.append(McpServer.STOPPED_MESSAGE);
+        }
+        return out.toString();
     }
 
     /** Transitions (not colored) that can fire now or after a delay within {@code maxDelay}, with the delay window. */

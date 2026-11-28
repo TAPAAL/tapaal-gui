@@ -1,5 +1,6 @@
 package pipe.gui;
 
+import net.tapaal.mcp.ui.AgentActivityIndicator;
 import net.tapaal.mcp.ui.ConnectAgentDialog;
 
 import java.awt.event.ActionEvent;
@@ -580,6 +581,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         JPanel statusPanel = new JPanel(new BorderLayout());
         statusPanel.add(statusBar, BorderLayout.CENTER);
         statusPanel.add(agentStatusSlot, BorderLayout.EAST);
+        AgentActivityIndicator.install(agentStatusSlot);
 
         JPanel bottomPanel = new JPanel();
         bottomPanel.setLayout(new GridLayout(1, 2));

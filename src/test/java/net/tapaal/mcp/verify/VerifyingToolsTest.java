@@ -9,6 +9,7 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.edit.EditTransaction;
 import net.tapaal.mcp.edit.TestTabs;
 import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.server.AgentActivity;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
@@ -343,6 +344,32 @@ class VerifyingToolsTest {
         assertFalse(TestTabs.onEdt(() -> EditTransaction.run(tab, tx -> tx.changed("nothing"))).isError());
         ToolException none = assertThrows(ToolException.class, () -> tools.call("stopVerification"));
         assertTrue(none.getMessage().contains("No verification is running; the latest run, " + id + ", has finished."), none.getMessage());
+    }
+
+    @Test
+    @Tag("engine")
+    void stopAgentStopsTheAgentsVerificationAndItsEngine() throws Exception {
+        useEngines();
+        PetriNetTab tab = slowNet(30);
+        Tools tools = new Tools(tab);
+        String q = uid(tab, query(tab, "Hard"));
+        String first = tools.call("verifyQueries", "waitSeconds", 2L).text();
+        assertTrue(first.contains(q + " \"Hard\": still running"), first);
+        String id = runId(first);
+        VerificationRunner.Run run = VerificationRunner.active().orElseThrow();
+
+        AgentActivity activity = new AgentActivity();
+        TestTabs.runOnEdt(activity::stopAgent); // the user's Stop agent
+        assertTrue(activity.isStopped());
+        assertTrue(run.await(10_000), "the run ends");
+        assertEquals(QueryOutcome.Status.STOPPED, tools.runner.find(id, q).orElseThrow().status());
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!engineProcesses().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(100);
+        assertEquals(List.of(), engineProcesses(), "the engine process is killed");
+        assertFalse(VerificationRunner.isRunningOn(tab));
+
+        activity.letContinue();
+        assertFalse(activity.isStopped());
     }
 
     @Test

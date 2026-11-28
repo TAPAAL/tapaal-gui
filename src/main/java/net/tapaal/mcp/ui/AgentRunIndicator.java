@@ -7,15 +7,18 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.Timer;
+import java.awt.FlowLayout;
 
 /**
  * The non-modal indicator of an agent's verification run, next to TAPAAL's status bar text: "Agent verifying q30 (2 of 3)
- * [Stop]" while it runs, then a short summary that disappears by itself. Does nothing without a main window (headless).
- * Call on the EDT.
+ * [Stop]" while it runs, then a short summary that disappears by itself. It sits in the status bar's agent slot, left
+ * of the {@link AgentActivityIndicator}. Does nothing without a main window (headless). Call on the EDT.
  */
 public final class AgentRunIndicator {
     private static final int SUMMARY_MILLIS = 15_000;
 
+    /** The indicator's own part of the status bar's agent slot; empty while nothing is shown. */
+    static final JPanel PANEL = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
     private static final JLabel LABEL = new JLabel();
     private static final JButton STOP = new JButton("Stop");
     private static Runnable onStop = () -> { };
@@ -48,7 +51,7 @@ public final class AgentRunIndicator {
         LABEL.setText(text);
         install(slot, false);
         hideTimer = new Timer(SUMMARY_MILLIS, e -> {
-            slot.removeAll();
+            PANEL.removeAll();
             slot.revalidate();
             slot.repaint();
         });
@@ -57,9 +60,10 @@ public final class AgentRunIndicator {
     }
 
     private static void install(JPanel slot, boolean withStop) {
-        slot.removeAll();
-        slot.add(LABEL);
-        if (withStop) slot.add(STOP);
+        if (PANEL.getParent() != slot) slot.add(PANEL, 0);
+        PANEL.removeAll();
+        PANEL.add(LABEL);
+        if (withStop) PANEL.add(STOP);
         slot.revalidate();
         slot.repaint();
     }
