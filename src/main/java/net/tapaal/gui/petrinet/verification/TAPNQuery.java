@@ -2,6 +2,7 @@ package net.tapaal.gui.petrinet.verification;
 
 import dk.aau.cs.TCTL.*;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
+import dk.aau.cs.model.tapn.HasUid;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.QueryType;
 import dk.aau.cs.verification.SMCSettings;
@@ -9,7 +10,7 @@ import dk.aau.cs.verification.SMCTraceType;
 
 import java.util.ArrayList;
 
-public class TAPNQuery {
+public class TAPNQuery implements HasUid {
     
 	public enum TraceOption {
 		FASTEST, SOME, NONE
@@ -44,6 +45,7 @@ public class TAPNQuery {
 	}
 
 	private String name;
+	private String uid;
 	private int capacity;
 	private Integer oldCapacity = null;
 	private TraceOption traceOption;
@@ -161,6 +163,14 @@ public class TAPNQuery {
 
 	public String getName() {
 		return name;
+	}
+
+	public String getUid() {
+		return uid;
+	}
+
+	public void setUid(String uid) {
+		this.uid = uid;
 	}
 	
 	public boolean isOverApproximationEnabled() {

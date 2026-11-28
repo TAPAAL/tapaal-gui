@@ -2099,13 +2099,14 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 				network().setMarking(getAnimator().getInitialMarking());
 			}
 
-			NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
+			TimedArcPetriNetNetworkWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
 					network(),
 					allTemplates(),
 					queriesOverwrite,
 					network().constants(),
                     lens
 			);
+			tapnWriter.setWriteUids(true);
 
 			tapnWriter.savePNML(outFile);
 

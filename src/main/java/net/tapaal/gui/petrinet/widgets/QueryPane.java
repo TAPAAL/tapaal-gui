@@ -373,6 +373,7 @@ public class QueryPane extends JPanel implements SidePane {
 
 	private void updateQuery(TAPNQuery oldQuery, TAPNQuery newQuery) {
 		newQuery.setActive(oldQuery.isActive());
+		newQuery.setUid(oldQuery.getUid());
 		listModel.set(listModel.indexOf(oldQuery), newQuery);
 	}
 

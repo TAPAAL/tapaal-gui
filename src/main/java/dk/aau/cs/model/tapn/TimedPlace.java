@@ -14,7 +14,7 @@ import dk.aau.cs.model.tapn.event.TimedPlaceListener;
 import dk.aau.cs.util.Require;
 import dk.aau.cs.util.Tuple;
 
-public abstract class TimedPlace {
+public abstract class TimedPlace implements HasUid {
     protected static final Pattern namePattern = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_]*$");
     protected final List<TimedPlaceListener> listeners = new ArrayList<TimedPlaceListener>();
     protected Tuple<PlaceType, Integer> extrapolation = new Tuple<PlaceType, Integer>(PlaceType.Dead, -2);
@@ -29,6 +29,15 @@ public abstract class TimedPlace {
     private final List<TimedInhibitorArc> inhibitorArcs = new ArrayList<TimedInhibitorArc>();
 
     protected int numberOfTokens = 0;
+    private String uid;
+
+    public String getUid() {
+        return uid;
+    }
+
+    public void setUid(String uid) {
+        this.uid = uid;
+    }
 
     public enum PlaceType{
 		Standard, Invariant, Dead

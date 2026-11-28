@@ -185,6 +185,7 @@ public class TAPNQueryLoader extends QueryLoader{
 		if (query != null) {
 			TAPNQuery parsedQuery = new TAPNQuery(comment, capacity, query, traceOption, searchOption, reductionOption, symmetry, gcd, timeDarts, pTrie, overApproximation, reduction, hashTableSize, extrapolationOption, inclusionPlaces, isOverApproximationEnabled, isUnderApproximationEnabled, approximationDenominator, partitioning, colorFixpoint, symmetricVars, isColored, coloredReduction);
 			parsedQuery.setActive(active);
+			parsedQuery.setUid(queryElement.getAttribute("uid").isEmpty() ? null : queryElement.getAttribute("uid"));
 			parsedQuery.setDiscreteInclusion(discreteInclusion);
 			parsedQuery.setCategory(detectCategory(query, isCTL, isLTL, isHyperLTL, isSmc));
 			parsedQuery.setUseSiphontrap(siphontrap);

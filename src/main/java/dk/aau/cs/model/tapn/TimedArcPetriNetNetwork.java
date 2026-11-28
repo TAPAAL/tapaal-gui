@@ -36,7 +36,9 @@ public class TimedArcPetriNetNetwork {
 	private final List<ConstantsListener> constantsListeners = new ArrayList<ConstantsListener>();
 	
 	private boolean paintNet = true;
-	
+
+	private int nextUid = 1;
+
 	public TimedArcPetriNetNetwork() {
 		this(new ConstantStore(), List.of(ColorType.COLORTYPE_DOT));
 	}
@@ -47,6 +49,24 @@ public class TimedArcPetriNetNetwork {
         buildConstraints();
 	}
 	
+	/** The number the next assigned uid gets; uid numbers below it are taken. */
+	public int nextUid() {
+		return nextUid;
+	}
+
+	/** Raises the uid counter to {@code nextUid}; the counter never decreases, so uids are never reused. */
+	public void setNextUid(int nextUid) {
+		this.nextUid = Math.max(this.nextUid, nextUid);
+	}
+
+	/** The uid of {@code element}, first assigning it {@code kind} followed by the next counter value if it has none. */
+	public String uidOf(HasUid element, char kind) {
+		if (element.getUid() == null) {
+			element.setUid(kind + Integer.toString(nextUid++));
+		}
+		return element.getUid();
+	}
+
 	public void addConstantsListener(ConstantsListener listener){
 		constantsListeners.add(listener);
 	}

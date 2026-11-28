@@ -120,6 +120,7 @@ public class TapnEngineXmlLoader {
                 messages.add(message);
             }
         }
+		TapnXmlLoader.repairUids(network, loadedQueries != null ? loadedQueries.getQueries() : List.of(), doc);
 		network.buildConstraints();
 		network.setDefaultBound(3); // Ignores k-bounds in .tapn files
 
