@@ -1,0 +1,269 @@
+package net.tapaal.mcp.explain;
+
+import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedInhibitorArc;
+import dk.aau.cs.model.tapn.TimedInputArc;
+import dk.aau.cs.model.tapn.TimedOutputArc;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.gui.petrinet.widgets.QueryPane;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.tools.reading.GuiWorkspace;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import pipe.gui.canvas.DrawingSurfaceImpl;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The agent's highlights in one tab: numbered items pointing at elements, components, queries or passages of a
+ * query's text, each with an optional note. They live on the tab (a client property), so they go when the tab closes
+ * and stay when another component is shown. They are not part of the net, its file, its undo history or the change
+ * tracking: items refer to the model objects, and an item whose object was deleted is kept but shown as deleted.
+ * The canvas badges ({@link HighlightOverlay}), the notes panel ({@link HighlightNotesPanel}) and the query list marks
+ * follow the items. Call on the EDT.
+ */
+public final class Highlights {
+    /**
+     * @param number    the badge number, 1, 2, ...
+     * @param target    a place, transition, shared transition, arc, component (TimedArcPetriNet) or query (TAPNQuery)
+     * @param component the component a place, transition or arc was found in; null for shared elements, components and queries
+     * @param passage   for a query, the passage of its text that is meant, or null for the whole query
+     * @param note      the agent's note, or null
+     * @param label     how the item was named when it was highlighted, like "p12 Buffer" (used once it is deleted)
+     */
+    public record Item(int number, Object target, TimedArcPetriNet component, String passage, String note, String label) {
+    }
+
+    private static final String KEY = "net.tapaal.mcp.explain.Highlights";
+
+    private final PetriNetTab tab;
+    private final List<Item> items = new ArrayList<>();
+    private HighlightOverlay overlay;
+    private HighlightNotesPanel panel;
+
+    private Highlights(PetriNetTab tab) {
+        this.tab = tab;
+    }
+
+    /** The tab's highlights, created empty if it has none. */
+    public static Highlights of(PetriNetTab tab) {
+        Highlights existing = existing(tab);
+        if (existing != null) return existing;
+        Highlights created = new Highlights(tab);
+        tab.putClientProperty(KEY, created);
+        return created;
+    }
+
+    /** The tab's highlights, or null if it never had any. */
+    public static Highlights existing(PetriNetTab tab) {
+        return tab.getClientProperty(KEY) instanceof Highlights h ? h : null;
+    }
+
+    public PetriNetTab tab() {
+        return tab;
+    }
+
+    public List<Item> items() {
+        return List.copyOf(items);
+    }
+
+    /** The number the next added item gets. */
+    int nextNumber() {
+        return items.isEmpty() ? 1 : items.get(items.size() - 1).number() + 1;
+    }
+
+    /** Replaces the items, or adds to them, and updates what the user sees. */
+    void set(List<Item> newItems, boolean add) {
+        if (!add) items.clear();
+        items.addAll(newItems);
+        refresh();
+    }
+
+    /** Removes every item and everything shown for them. */
+    public void clear() {
+        items.clear();
+        refresh();
+    }
+
+    /** Whether the item's object is still in the net. */
+    public boolean exists(Item item) {
+        Object target = item.target();
+        if (target instanceof TAPNQuery q) {
+            for (TAPNQuery other : tab.queries()) if (other == q) return true;
+            return false;
+        }
+        if (target instanceof TimedArcPetriNet c) return isComponent(c);
+        if (target instanceof SharedPlace p) return tab.network().sharedPlaces().stream().anyMatch(o -> o == p);
+        if (target instanceof SharedTransition t) return tab.network().sharedTransitions().stream().anyMatch(o -> o == t);
+        TimedArcPetriNet c = item.component();
+        if (c == null || !isComponent(c)) return false;
+        if (target instanceof TimedPlace p) return c.places().stream().anyMatch(o -> o == p);
+        if (target instanceof TimedTransition t) return c.transitions().stream().anyMatch(o -> o == t);
+        if (target instanceof TransportArc) return contains(c.transportArcs(), target);
+        if (target instanceof TimedInhibitorArc) return contains(c.inhibitorArcs(), target);
+        if (target instanceof TimedInputArc) return contains(c.inputArcs(), target);
+        if (target instanceof TimedOutputArc) return contains(c.outputArcs(), target);
+        return false;
+    }
+
+    private static boolean contains(Iterable<?> objects, Object target) {
+        for (Object o : objects) if (o == target) return true;
+        return false;
+    }
+
+    private boolean isComponent(TimedArcPetriNet c) {
+        for (Template t : tab.allTemplates()) if (t.model() == c) return true;
+        return false;
+    }
+
+    /** The components the item is drawn in: none for a query or a deleted item; every component sharing a shared element. */
+    public List<TimedArcPetriNet> componentsOf(Item item) {
+        List<TimedArcPetriNet> result = new ArrayList<>();
+        if (!exists(item) || item.target() instanceof TAPNQuery) return result;
+        Object target = item.target();
+        for (Template t : tab.allTemplates()) {
+            TimedArcPetriNet c = t.model();
+            boolean in;
+            if (target instanceof TimedArcPetriNet) in = c == target;
+            else if (target instanceof SharedPlace p) in = c.places().stream().anyMatch(o -> o == p);
+            else if (target instanceof SharedTransition s) in = c.transitions().stream().anyMatch(o -> o.isShared() && o.sharedTransition() == s);
+            else in = c == item.component();
+            if (in) result.add(c);
+        }
+        return result;
+    }
+
+    /** The item as listed: "p12 Buffer", or with " (deleted)" once its object is gone. Uses the current names. */
+    public String label(Item item) {
+        if (!exists(item)) return item.label() + " (deleted)";
+        return describe(item.target(), item.passage(), IdSource.forNetwork(tab.network()));
+    }
+
+    /** "1 · p12 Buffer — the note". */
+    public String entryText(Item item) {
+        return item.number() + " · " + label(item) + (item.note() == null ? "" : " — " + item.note());
+    }
+
+    static String describe(Object target, String passage, IdSource ids) {
+        if (target instanceof TAPNQuery q) {
+            String uid = ids.ofQuery(q);
+            return passage == null ? uid + " \"" + q.getName() + "\"" : uid + " (passage \"" + passage + "\")";
+        }
+        return ReadingTools.describe(target, ids);
+    }
+
+    /** Whether a drawn object shows the item's target. */
+    static boolean shows(PetriNetObject o, Object target) {
+        Object underlying = GuiWorkspace.underlying(o);
+        if (underlying == null) return false;
+        if (underlying == target) return true;
+        return target instanceof SharedTransition s && underlying instanceof TimedTransition t && t.isShared() && t.sharedTransition() == s;
+    }
+
+    /** The query list mark of a query: its badges and passages, or null if no item points at it. */
+    QueryPane.AgentMark queryMark(TAPNQuery query) {
+        List<String> badges = new ArrayList<>();
+        List<String> passages = new ArrayList<>();
+        for (Item item : items) {
+            if (item.target() != query) continue;
+            badges.add(String.valueOf(item.number()));
+            if (item.passage() != null) passages.add(item.passage());
+        }
+        return badges.isEmpty() ? null : new QueryPane.AgentMark(String.join(", ", badges), passages);
+    }
+
+    /** The overlay drawing the badges on the canvas, or null while there are no items. */
+    public HighlightOverlay overlay() {
+        return items.isEmpty() ? null : overlay;
+    }
+
+    /** The notes panel, or null while there are no items. */
+    public HighlightNotesPanel panel() {
+        return items.isEmpty() ? null : panel;
+    }
+
+    /** Puts the badges, the notes panel and the query list marks in line with the items. */
+    void refresh() {
+        DrawingSurfaceImpl surface = tab.drawingSurface();
+        if (items.isEmpty()) {
+            if (surface != null && overlay != null && surface.getOverlay() == overlay) surface.setOverlay(null);
+            if (overlay != null) overlay.stopWatching();
+            if (panel != null && tab.getAgentSidePanel() == panel) tab.setAgentSidePanel(null);
+            if (tab.getQueryPane() != null) tab.getQueryPane().setAgentMarks(null);
+            return;
+        }
+        if (overlay == null) overlay = new HighlightOverlay(this);
+        if (surface != null) {
+            if (surface.getOverlay() != overlay) surface.setOverlay(overlay);
+            else overlay.repaint();
+        }
+        if (panel == null) panel = new HighlightNotesPanel(this);
+        panel.update();
+        tab.setAgentSidePanel(panel);
+        if (tab.getQueryPane() != null) tab.getQueryPane().setAgentMarks(this::queryMark);
+    }
+
+    /** Called when the canvas is painted and an item's state may have changed (e.g. it was deleted): the panel follows. */
+    void itemsMayHaveChanged() {
+        if (panel != null) panel.repaint();
+    }
+
+    /**
+     * Shows the component on the canvas, as the user would by choosing it in the component list.
+     *
+     * @return whether the canvas changed to it
+     */
+    static boolean showComponent(PetriNetTab tab, TimedArcPetriNet component) {
+        Template now = tab.currentTemplate();
+        if (now != null && now.model() == component) return false;
+        if (tab.isInAnimationMode()) {
+            // The simulator lists only the active components; step through its list.
+            for (int i = 0; i < tab.numberOfActiveTemplates(); i++) {
+                tab.nextComponent();
+                Template shown = tab.currentTemplate();
+                if (shown != null && shown.model() == component) return true;
+            }
+            return false;
+        }
+        for (Template t : tab.allTemplates()) {
+            if (t.model() != component) continue;
+            tab.selectTemplate(t);
+            Template shown = tab.currentTemplate();
+            if (shown == null || shown.model() != component || tab.drawingSurface().getGuiModel() != t.guiModel()) {
+                tab.getTemplateExplorer().openSelectedTemplate();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Shows what the item points at, as the user asked by clicking its entry: its component, then selects it. */
+    public void show(Item item) {
+        if (!exists(item)) return;
+        if (item.target() instanceof TAPNQuery q) {
+            if (tab.getQueryPane() != null) tab.getQueryPane().getJList().setSelectedValue(q, true);
+            return;
+        }
+        List<TimedArcPetriNet> components = componentsOf(item);
+        if (components.isEmpty()) return;
+        Template now = tab.currentTemplate();
+        if (now == null || !components.contains(now.model())) showComponent(tab, components.get(0));
+        if (item.target() instanceof TimedArcPetriNet) return;
+        DrawingSurfaceImpl surface = tab.drawingSurface();
+        for (PetriNetObject o : surface.getGuiModel().getPetriNetObjects()) {
+            if (!shows(o, item.target())) continue;
+            surface.getSelectionObject().clearSelection();
+            o.select();
+            if (surface.getParent() instanceof javax.swing.JViewport) surface.scrollToCenter(o);
+            return;
+        }
+    }
+}

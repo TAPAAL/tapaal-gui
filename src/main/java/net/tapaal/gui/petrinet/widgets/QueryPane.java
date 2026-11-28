@@ -408,13 +408,27 @@ public class QueryPane extends JPanel implements SidePane {
 		agentResultNote = note == null ? query -> null : note;
 	}
 
-	private static class QueryCellRenderer extends DefaultListCellRenderer {
+	/** An agent's highlight of a query: its badge numbers (like "2" or "2, 5") and the passages of its text to emphasise. */
+	public record AgentMark(String badges, List<String> passages) {
+	}
+
+	/** The agent's highlight of a query, or null. Set by the agent tools; call on the EDT. */
+	private java.util.function.Function<TAPNQuery, AgentMark> agentMarks = query -> null;
+
+	public void setAgentMarks(java.util.function.Function<TAPNQuery, AgentMark> marks) {
+		agentMarks = marks == null ? query -> null : marks;
+		queryList.repaint();
+	}
+
+	private class QueryCellRenderer extends DefaultListCellRenderer {
 
 		@Override
 		public Component getListCellRendererComponent(JList list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
 			Component superRenderer = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+			AgentMark mark = value instanceof TAPNQuery ? agentMarks.apply((TAPNQuery)value) : null;
 			if(value instanceof TAPNQuery)
-				setText(((TAPNQuery)value).getName());
+				setText(mark == null ? ((TAPNQuery)value).getName()
+				    : "<html><b>[" + escapeHtml(mark.badges()) + "]</b> " + escapeHtml(((TAPNQuery)value).getName()) + "</html>");
 			else
 				setText("");
 			if (isSelected) {
@@ -431,6 +445,13 @@ public class QueryPane extends JPanel implements SidePane {
                 setToolTipText("This query is disabled because it contains propositions involving places from a deactivated component");
             } else {
 			    String queryToolTipString = getFormattedQueryToolTipString(((TAPNQuery)value).getQuery());
+			    if (mark != null && !mark.passages().isEmpty()) {
+			        String text = escapeHtml(((TAPNQuery)value).getQuery());
+			        for (String passage : mark.passages()) {
+			            text = text.replace(escapeHtml(passage), "<b><u>" + escapeHtml(passage) + "</u></b>");
+			        }
+			        queryToolTipString = "<html>" + text + "</html>";
+			    }
 			    String note = agentResultNote.apply((TAPNQuery)value);
 			    if (note != null) {
 			        String query = queryToolTipString.startsWith("<html>")

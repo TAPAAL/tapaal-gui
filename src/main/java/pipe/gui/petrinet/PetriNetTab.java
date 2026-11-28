@@ -72,6 +72,7 @@ import javax.swing.*;
 import javax.swing.border.BevelBorder;
 import javax.swing.event.ChangeListener;
 
+import java.awt.BorderLayout;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
@@ -1066,6 +1067,36 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public QueryPane getQueryPane() {
         return queries;
+    }
+
+    /** Shown to the right of the canvas (an agent's highlight notes), or null. Not part of the net. */
+    private JComponent agentSidePanel;
+    /** The right component {@link #agentSidePanel} was put beside. */
+    private Component agentSideCanvas;
+
+    /** Shows {@code panel} to the right of the canvas, replacing the one shown there; null removes it. */
+    public void setAgentSidePanel(JComponent panel) {
+        if (panel == agentSidePanel) return;
+        int divider = getDividerLocation();
+        if (agentSidePanel != null) {
+            setRightComponent(agentSideCanvas);
+            agentSidePanel = null;
+            agentSideCanvas = null;
+        }
+        if (panel != null) {
+            Component canvas = getRightComponent();
+            JPanel holder = new JPanel(new BorderLayout());
+            setRightComponent(holder);
+            holder.add(canvas, BorderLayout.CENTER);
+            holder.add(panel, BorderLayout.EAST);
+            agentSidePanel = panel;
+            agentSideCanvas = canvas;
+        }
+        setDividerLocation(divider);
+    }
+
+    public JComponent getAgentSidePanel() {
+        return agentSidePanel;
     }
 
     public void removeQuery(TAPNQuery queryToRemove) {
@@ -3476,7 +3507,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     @Override
     public boolean isDrawingSurfaceEmpty() {
-        return drawingSurface() == null || drawingSurface().getComponentCount() == 0;
+        return drawingSurface() == null || drawingSurface().getComponentCount() == (drawingSurface().getOverlay() == null ? 0 : 1);
     }
 
     @Override

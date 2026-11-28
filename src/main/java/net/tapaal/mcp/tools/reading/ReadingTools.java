@@ -117,7 +117,7 @@ public final class ReadingTools {
     }
 
     /** "p3 Start", "t5 T0", "a8 (Start -> T0)". */
-    static String describe(Object element, IdSource ids) {
+    public static String describe(Object element, IdSource ids) {
         String uid = ids.of(element);
         if (element instanceof TimedPlace p) return uid + " " + p.name();
         if (element instanceof TimedTransition t) return uid + " " + t.name();

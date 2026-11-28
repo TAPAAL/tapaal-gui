@@ -58,7 +58,8 @@ public final class GuiWorkspace implements Workspace {
         return result;
     }
 
-    private static Object underlying(PetriNetObject o) {
+    /** The model object a drawn place, transition or arc shows, or null for anything else. */
+    public static Object underlying(PetriNetObject o) {
         if (o instanceof TimedPlaceComponent p) return p.underlyingPlace();
         if (o instanceof TimedTransitionComponent t) return t.underlyingTransition();
         if (o instanceof TimedTransportArcComponent a) return a.underlyingTransportArc();

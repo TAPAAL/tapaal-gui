@@ -5,6 +5,7 @@ import net.tapaal.mcp.edit.EditNet;
 import net.tapaal.mcp.edit.EditQueries;
 import net.tapaal.mcp.edit.QueryOptionsTools;
 import net.tapaal.mcp.edit.ReplaceText;
+import net.tapaal.mcp.explain.HighlightTools;
 import net.tapaal.mcp.simulate.SimulatingTools;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
@@ -48,6 +49,7 @@ public final class ToolCatalog {
         registry.register(GetTraceTool.tool(workspace, traces));
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
+        for (Tool tool : HighlightTools.all(workspace)) registry.register(tool);
         return registry;
     }
 
@@ -66,7 +68,9 @@ public final class ToolCatalog {
             + "longer runs with getVerificationResults and read traces with getTrace; a run verifies the net as it was when it "
             + "started, and edits are refused while it runs. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
             + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
-            + "stopSimulation when done; edits are refused while simulating, and stopping a simulation discards it, so ask the user before stopping one you did not start for them. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "stopSimulation when done; edits are refused while simulating, and stopping a simulation discards it, so ask the user before stopping one you did not start for them. "
+            + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
+            + "queries and passages of query text) instead of only naming it in text. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }
