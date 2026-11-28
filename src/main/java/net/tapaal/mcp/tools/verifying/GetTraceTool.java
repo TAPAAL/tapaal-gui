@@ -1,0 +1,108 @@
+package net.tapaal.mcp.tools.verifying;
+
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.model.ElementResolver;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.verify.QueryOutcome;
+import net.tapaal.mcp.verify.TraceSource;
+import net.tapaal.mcp.verify.TraceText;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+
+/** getTrace: a query's verification trace as text, a page at a time (see {@link TraceText}). */
+public final class GetTraceTool {
+    private static final Pattern QUERY_UID = Pattern.compile("^q[0-9]+$");
+
+    private static final String DESCRIPTION = "Shows the trace TAPAAL found when verifyQueries verified a query in this session: "
+        + "the witness or counterexample, a page of steps at a time. Each step is a delay (with the time reached) or a firing "
+        + "(the transition, the tokens it consumed with their ages or the color binding, and the places it changed). "
+        + "Each page starts with the full marking; full=true shows the full marking after every step. "
+        + "Without runId it uses the query's latest finished run.";
+
+    private static final String SCHEMA = "{\"type\": \"object\", \"properties\": {"
+        + "\"query\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name.\"}, "
+        + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) whose trace to show; default: the query's latest finished run.\"}, "
+        + "\"page\": {\"type\": \"integer\", \"minimum\": 0, \"default\": 0, \"description\": \"0-based page.\"}, "
+        + "\"pageSize\": {\"type\": \"integer\", \"minimum\": 1, \"maximum\": " + TraceText.MAX_PAGE_SIZE + ", \"default\": "
+        + TraceText.DEFAULT_PAGE_SIZE + ", \"description\": \"Steps per page.\"}, "
+        + "\"full\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Show the full marking after every step, "
+        + "not only the places that changed.\"}}, "
+        + "\"required\": [\"query\"], \"additionalProperties\": false}";
+
+    private GetTraceTool() {}
+
+    /** @param traces where outcomes are found; asked on every call, so it may change while the server runs */
+    public static Tool tool(Workspace workspace, Supplier<TraceSource> traces) {
+        return new Tool("getTrace", "verifying", DESCRIPTION, SCHEMA, ThreadMark.EDT, args -> {
+            NetDocument doc = workspace.selected();
+            return ToolResult.ok("Net: " + doc.name() + "\n" + getTrace(doc, workspace.ids(doc), traces.get(), args));
+        });
+    }
+
+    static String getTrace(NetDocument doc, IdSource ids, TraceSource traces, Map<String, Object> args) throws ToolException {
+        String ref = (String) args.get("query");
+        String runId = (String) args.get("runId");
+        int page = args.get("page") == null ? 0 : ((Number) args.get("page")).intValue();
+        int pageSize = args.get("pageSize") == null ? TraceText.DEFAULT_PAGE_SIZE : ((Number) args.get("pageSize")).intValue();
+        boolean full = Boolean.TRUE.equals(args.get("full"));
+
+        TAPNQuery query = null;
+        String uid;
+        try {
+            ElementResolver.Resolved resolved = new ElementResolver(doc, ids).resolve(ref, ElementResolver.Kind.QUERY);
+            query = (TAPNQuery) resolved.element();
+            uid = resolved.uid();
+        } catch (ToolException e) {
+            // A query deleted since its run still has its outcome.
+            if (!QUERY_UID.matcher(ref).matches()) throw e;
+            uid = ref;
+        }
+
+        Optional<QueryOutcome> found = traces == null ? Optional.empty()
+            : runId == null ? traces.latestFor(uid) : traces.find(runId, uid);
+        if (found.isEmpty()) {
+            if (runId != null) {
+                throw new ToolException(uid + " was not part of run " + runId + "; call getTrace without runId for its latest run, "
+                    + "or run verifyQueries.");
+            }
+            throw new ToolException(uid + " has not been verified by an agent in this session; run verifyQueries first.");
+        }
+        QueryOutcome outcome = found.get();
+        switch (outcome.status()) {
+            case QUEUED, RUNNING -> throw new ToolException(uid + " is still being verified in run " + outcome.runId()
+                + "; wait for it with getVerificationResults, then call getTrace again.");
+            case STOPPED -> throw new ToolException("The verification of " + uid + " in run " + outcome.runId()
+                + " was stopped before it finished, so there is no trace; run verifyQueries again.");
+            case ERROR -> throw new ToolException("The verification of " + uid + " in run " + outcome.runId() + " failed, so there is no trace"
+                + (outcome.error() == null ? "." : ": " + outcome.error()));
+            default -> {
+            }
+        }
+        if (outcome.trace() == null) throw new ToolException(noTrace(uid, outcome, query));
+
+        IdSource traceIds = !outcome.traceOnUnfoldedNet() && outcome.traceNetwork() == doc.network() ? ids : null;
+        return TraceText.render(outcome, traceIds, page, pageSize, full);
+    }
+
+    /** Why a finished verification has no trace. */
+    private static String noTrace(String uid, QueryOutcome outcome, TAPNQuery query) {
+        String result = outcome.result() == null ? "finished" : outcome.result();
+        if (query != null && query.getTraceOption() == TAPNQuery.TraceOption.NONE) {
+            return uid + " is " + result + " (run " + outcome.runId() + ") and has no trace: its trace option is none. "
+                + "Set the trace option to some with setQueryOptions and verify again.";
+        }
+        return uid + " is " + result + " (run " + outcome.runId() + ") and has no trace. TAPAAL gives a trace only when the query's "
+            + "trace option is some or fastest, and only as a witness or a counterexample: a satisfied EF or EG query (or an "
+            + "LTL query with E) has a witness, an AG or AF query (or an LTL query with A) that is not satisfied has a counterexample. "
+            + "Other results have no trace; with trace option none, set it to some with setQueryOptions and verify again.";
+    }
+}
