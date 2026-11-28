@@ -330,45 +330,70 @@ public class InteractiveHandle {
         }
     }
 
-    private void registerShutdownHook() {
+    private Thread shutdownHook;
+
+    private synchronized void registerShutdownHook() {
         if (!isShutdownHookRegistered) {
-            Runtime.getRuntime().addShutdownHook(new Thread(this::stopInteractiveMode));
+            shutdownHook = new Thread(this::stopInteractiveMode);
+            Runtime.getRuntime().addShutdownHook(shutdownHook);
             isShutdownHookRegistered = true;
         }
     }
 
+    /**
+     * Stops the engine and closes its streams. Safe to call more than once and from several threads at the same
+     * time: only the first caller does the work. The process is destroyed before the streams are closed, so a
+     * thread blocked reading the engine's output is released instead of keeping the close waiting.
+     */
     public void stopInteractiveMode() {
+        Process process;
+        BufferedWriter oldWriter;
+        BufferedReader oldReader;
+        BufferedReader oldErrorReader;
+        Thread hook;
+        synchronized (this) {
+            process = engineProcess;
+            oldWriter = writer;
+            oldReader = reader;
+            oldErrorReader = errorReader;
+            hook = shutdownHook;
+            engineProcess = null;
+            writer = null;
+            reader = null;
+            errorReader = null;
+            shutdownHook = null;
+            isShutdownHookRegistered = false;
+        }
+
+        if (process != null) {
+            process.destroy();
+            try {
+                process.waitFor(3, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+
+        closeQuietly(oldWriter);
+        closeQuietly(oldReader);
+        closeQuietly(oldErrorReader);
+
+        if (hook != null && hook != Thread.currentThread()) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ignored) {
+                // The JVM is already shutting down; the hook runs or has run.
+            }
+        }
+    }
+
+    private static void closeQuietly(java.io.Closeable closeable) {
+        if (closeable == null) return;
         try {
-            if (writer != null) {
-                writer.close();
-                writer = null;
-            }
-
-            if (reader != null) {
-                reader.close();
-                reader = null;
-            }
-
-            if (errorReader != null) {
-                errorReader.close();
-                errorReader = null;
-            }
-
-            if (engineProcess != null) {
-                engineProcess.destroy();
-
-                try {
-                    engineProcess.waitFor(3, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-
-                if (engineProcess.isAlive()) {
-                    engineProcess.destroyForcibly();
-                }
-
-                engineProcess = null;
-            }
+            closeable.close();
         } catch (IOException e) {
             e.printStackTrace();
         }

@@ -328,7 +328,8 @@ public final class VerificationRunner implements TraceSource {
             interactive = run.interactive;
         }
         if (worker != null) worker.stop();
-        if (interactive != null) interactive.stopInteractiveMode();
+        // Off the EDT: stopping waits up to a few seconds for the engine to exit.
+        if (interactive != null) new Thread(interactive::stopInteractiveMode, "agent-stop-interactive-" + run.id).start();
     }
 
     /** "Run r3 is still verifying q30 (2 of 3) in <net>. ..." */
