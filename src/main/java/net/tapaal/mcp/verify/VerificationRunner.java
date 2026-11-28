@@ -621,8 +621,14 @@ public final class VerificationRunner implements TraceSource {
                 }
             }
         } catch (RuntimeException e) {
-            System.err.println("Computing the markings of a colored trace of agent run " + run.id + " failed:");
-            e.printStackTrace();
+            boolean stopped;
+            synchronized (run) {
+                stopped = run.stopRequested;
+            }
+            if (!stopped) {
+                System.err.println("Computing the markings of a colored trace of agent run " + run.id + " failed:");
+                e.printStackTrace();
+            }
         } finally {
             synchronized (run) {
                 run.interactive = null;
