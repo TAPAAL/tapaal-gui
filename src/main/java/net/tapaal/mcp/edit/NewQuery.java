@@ -8,6 +8,7 @@ import dk.aau.cs.TCTL.TCTLEGNode;
 import dk.aau.cs.TCTL.visitors.BooleanResult;
 import dk.aau.cs.TCTL.visitors.ContainsPlaceWithDisabledTemplateVisitor;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
+import dk.aau.cs.TCTL.visitors.HyperLTLTraceNameVisitor;
 import dk.aau.cs.TCTL.visitors.PlaceNodeCollectorVisitor;
 import dk.aau.cs.io.queries.TAPNQueryLoader;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
@@ -47,7 +48,7 @@ final class NewQuery {
     private NewQuery() {}
 
     /**
-     * @param category CTL or LTL for untimed nets (ignored for timed nets, where the dialog has no query types)
+     * @param category CTL, LTL or HyperLTL for untimed nets (ignored for timed nets, where the dialog has no query types)
      * @throws ToolException when no engine supports the query on this net (the dialog refuses to save it then)
      */
     static TAPNQuery create(String name, TCTLAbstractProperty property, TAPNQuery.QueryCategory category,
@@ -72,12 +73,20 @@ final class NewQuery {
             TAPNQuery query = new TAPNQuery(name, DEFAULT_CAPACITY, property, TAPNQuery.TraceOption.NONE, search, engine,
                 false, false, false, false, false, !lens.isGame(), null, null, new InclusionPlaces(), false, false, 0,
                 colored, colored, colored, colored, colored && !lens.isGame(), false, "");
-            query.setCategory(category == TAPNQuery.QueryCategory.LTL ? TAPNQuery.QueryCategory.LTL : TAPNQuery.QueryCategory.CTL);
+            boolean hyper = category == TAPNQuery.QueryCategory.HyperLTL;
+            if (hyper) {
+                // the dialog disables every search but depth first and unchecks tarjan for HyperLTL (updateSearchStrategies, refreshTarjan)
+                query.setSearchOption(TAPNQuery.SearchOption.DFS);
+                query.setCategory(TAPNQuery.QueryCategory.HyperLTL);
+                query.setTraceList(traces(List.of(), property));
+            } else {
+                query.setCategory(category == TAPNQuery.QueryCategory.LTL ? TAPNQuery.QueryCategory.LTL : TAPNQuery.QueryCategory.CTL);
+            }
             query.setUseSiphontrap(false);
             query.setUseQueryReduction(true);
             query.setUseStubbornReduction(true);
             query.setUseTarOption(false);
-            query.setUseTarjan(true);
+            query.setUseTarjan(!hyper);
             query.setUseExplicitSearch(explicitSearch);
             query.setTraceInOriginalNet(colored && supports(engine, EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET));
             return loadedDefaults(query);
@@ -115,6 +124,19 @@ final class NewQuery {
             query.setCategory(TAPNQueryLoader.detectCategory(property, false, false, false, false));
         }
         return loadedDefaults(query);
+    }
+
+    /**
+     * A HyperLTL query's trace list after its text changed to {@code property}: the traces it had, then the traces the
+     * new formula quantifies that are not among them (the query dialog adds a manually typed query's new traces to its
+     * trace list and keeps the others).
+     */
+    static ArrayList<String> traces(List<String> old, TCTLAbstractProperty property) {
+        ArrayList<String> traces = new ArrayList<>(old == null ? List.of() : old);
+        for (String trace : new HyperLTLTraceNameVisitor().getTraceContext(property).getTraceNames()) {
+            if (!traces.contains(trace)) traces.add(trace);
+        }
+        return traces;
     }
 
     /**
@@ -209,7 +231,8 @@ final class NewQuery {
 
         if (!lens.isTimed()) {
             boolean ltl = category == TAPNQuery.QueryCategory.LTL;
-            if (!reachability && !ltl) trace = TAPNQuery.TraceOption.NONE;
+            boolean hyper = category == TAPNQuery.QueryCategory.HyperLTL;
+            if (!reachability && !ltl && !hyper) trace = TAPNQuery.TraceOption.NONE;
             if (trace == TAPNQuery.TraceOption.FASTEST) trace = TAPNQuery.TraceOption.SOME;
             boolean explicitSearch = current.explicitSearch() && supports(ReductionOption.VerifyPN, EngineFeature.EXPLICIT_SEARCH)
                 && (text.contains("AG") || text.contains("EF")) && !property.hasNestedPathQuantifiers();
@@ -220,7 +243,9 @@ final class NewQuery {
                 : search == TAPNQuery.SearchOption.BFS ? bfs
                 : search == TAPNQuery.SearchOption.DFS || search == TAPNQuery.SearchOption.RANDOM;
             if (!enabled) heuristicSelected = heuristic;
-            if (heuristicSelected) {
+            if (hyper) {
+                search = TAPNQuery.SearchOption.DFS; // the dialog's only enabled search for HyperLTL
+            } else if (heuristicSelected) {
                 search = !lens.isGame() && reachability && !explicitSearch ? TAPNQuery.SearchOption.RANDOMHEURISTIC : TAPNQuery.SearchOption.HEURISTIC;
             } else if (!enabled) {
                 search = TAPNQuery.SearchOption.DFS;

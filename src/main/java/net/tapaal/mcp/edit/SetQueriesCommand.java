@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -137,8 +138,13 @@ final class SetQueriesCommand implements Command {
         }
     }
 
-    /** A query with the fields this command sets. */
-    record State(TAPNQuery query, String name, TCTLAbstractProperty property, boolean active, Options options) {
+    /** A query with the fields this command sets; {@code traces} is a HyperLTL query's trace list (else null). */
+    record State(TAPNQuery query, String name, TCTLAbstractProperty property, boolean active, Options options, List<String> traces) {
+        /** A state whose trace list is the query's current one. */
+        State(TAPNQuery query, String name, TCTLAbstractProperty property, boolean active, Options options) {
+            this(query, name, property, active, options, query.getTraceList() == null ? null : List.copyOf(query.getTraceList()));
+        }
+
         static State of(TAPNQuery query) {
             return new State(query, query.getName(), query.getProperty(), query.isActive(), Options.of(query));
         }
@@ -149,6 +155,7 @@ final class SetQueriesCommand implements Command {
             if (from == null || property != from.property) query.setProperty(property);
             if (from == null || active != from.active) query.setActive(active);
             if (from == null || !options.equals(from.options)) options.applyTo(query);
+            if (from == null || !Objects.equals(traces, from.traces)) query.setTraceList(traces == null ? null : new ArrayList<>(traces));
         }
     }
 

@@ -161,9 +161,6 @@ public final class ReplaceText {
         String text = q.getQuery();
         String what = "query " + uid + "'s text";
         String newText = substitute(text, old, replacement, what);
-        if (q.getCategory() == TAPNQuery.QueryCategory.HyperLTL) {
-            throw new ToolException("query " + uid + " is a HyperLTL query; change its text in TAPAAL's query dialog.");
-        }
         TCTLAbstractProperty property;
         try {
             property = ProblemCollector.parseQuery(doc.lens(), q.getCategory(), newText);
@@ -177,11 +174,13 @@ public final class ReplaceText {
         SetQueriesCommand.Options oldOptions = SetQueriesCommand.Options.of(q);
         SetQueriesCommand.Options options = NewQuery.rederive(oldOptions, q.getProperty(), property, q, network, doc.lens());
         boolean active = NewQuery.derivedActive(property, network);
+        List<String> traces = q.getCategory() == TAPNQuery.QueryCategory.HyperLTL ? NewQuery.traces(q.getTraceList(), property) : q.getTraceList();
         List<SetQueriesCommand.State> before = new ArrayList<>();
         List<SetQueriesCommand.State> after = new ArrayList<>();
         for (TAPNQuery each : doc.queries()) {
             before.add(SetQueriesCommand.State.of(each));
-            after.add(each == q ? new SetQueriesCommand.State(q, q.getName(), property, active, options) : SetQueriesCommand.State.of(each));
+            after.add(each == q ? new SetQueriesCommand.State(q, q.getName(), property, active, options, traces == null ? null : List.copyOf(traces))
+                : SetQueriesCommand.State.of(each));
         }
         execute(new SetQueriesCommand(tab, before, after));
         List<String> adjusted = EditQueries.optionChanges(oldOptions, options);

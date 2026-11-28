@@ -15,6 +15,7 @@ import dk.aau.cs.TCTL.Parsing.TAPAALQueryParser;
 import dk.aau.cs.TCTL.SMCParsing.TAPAALSMCQueryParser;
 import dk.aau.cs.TCTL.visitors.FixAbbrivPlaceNames;
 import dk.aau.cs.TCTL.visitors.FixAbbrivTransitionNames;
+import dk.aau.cs.TCTL.visitors.HyperLTLTraceNameVisitor;
 import dk.aau.cs.TCTL.visitors.PlaceNodeCollectorVisitor;
 import dk.aau.cs.TCTL.visitors.VerifyPlaceNamesVisitor;
 import dk.aau.cs.TCTL.visitors.VerifyTransitionNamesVisitor;
@@ -311,7 +312,10 @@ public final class ProblemCollector {
     public static List<String> queryTextErrors(NetDocument doc, TCTLAbstractProperty parsed, TAPNQuery.QueryCategory category) {
         List<String> errors = new ArrayList<>();
         TAPNLens lens = doc.lens();
-        if (category != TAPNQuery.QueryCategory.HyperLTL) {
+        String traceError = category == TAPNQuery.QueryCategory.HyperLTL ? hyperLtlTraceError(parsed) : null;
+        if (traceError != null) {
+            errors.add(traceError);
+        } else {
             List<String> missing = new ArrayList<>(placeContext(doc, parsed).getIncorrectPlaceNames());
             if (!lens.isTimed()) missing.addAll(transitionContext(doc, parsed).getIncorrectTransitionNames());
             if (!missing.isEmpty()) {
@@ -330,6 +334,23 @@ public final class ProblemCollector {
             errors.add("EF and EG queries are not supported for games");
         }
         return errors;
+    }
+
+    /**
+     * Why a HyperLTL query's trace quantifiers are not as TAPAAL supports them, or null when they are (as
+     * QueryDialog.checkTraceNamesForManuallyParsedQuery).
+     */
+    private static String hyperLtlTraceError(TCTLAbstractProperty parsed) {
+        HyperLTLTraceNameVisitor.Context c = new HyperLTLTraceNameVisitor().getTraceContext(parsed);
+        if (c.getResult()) return null;
+        String prefix = "it does not conform with the syntax supported for HyperLTL in TAPAAL: ";
+        if (c.getPathNodes().isEmpty()) return prefix + "it must quantify at least one trace, like A T1 (...) or E T1 (...)";
+        if (c.hasEmptyQuantifierTrace()) return prefix + "every quantifier must name a trace, like A T1 (...)";
+        if (c.hasNestedQuantifiers()) return prefix + "the quantifiers (A T1, E T2) must all come at the beginning of the formula";
+        if (c.hasAlternatingQuantifiers()) return prefix + "the quantifiers cannot alternate between A and E; use only A or only E";
+        if (c.hasDuplicateTraces()) return prefix + "each quantifier needs its own trace name (E T1 (E T2 (...)), not E T1 (E T1 (...)))";
+        if (c.hasMissingTraces()) return prefix + "every place and transition must start with a quantified trace name, like T1.Component.Place";
+        return prefix + "it uses a trace that no quantifier (A or E) introduces";
     }
 
     private static VerifyPlaceNamesVisitor.Context placeContext(NetDocument doc, TCTLAbstractProperty query) {

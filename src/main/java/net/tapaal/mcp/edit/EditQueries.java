@@ -40,12 +40,13 @@ public final class EditQueries {
 
     static final String DESCRIPTION = "Adds, changes, deletes and reorders the queries of the selected net: runs a list of "
         + "operations in order, all or none, as ONE undo step for the user. Operations (op): add {text, name?, as?, "
-        + "category? (untimed nets only: CTL (default) or LTL)}; update {query, text?, name?}; "
+        + "category? (untimed nets only: CTL (default), LTL or HyperLTL)}; update {query, text?, name?}; "
         + "delete {query}; move {query, and one of: to (0-based position in the list), before (a query), after (a query)}. "
         + "Refer to queries by id (q3) or name; a new query's \"as\" name works in later operations of the same call. Query "
         + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !deadlock, "
         + "or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
-        + "the net may stand alone. Text is parsed and checked like in the query dialog: a parse error or an unknown place "
+        + "the net may stand alone. HyperLTL (untimed nets, not games) quantifies named traces at the start, all A or "
+        + "all E, and prefixes every place and transition with its trace: A T1 (A T2 (G (T1.Sender.Buf = T2.Sender.Buf))). Text is parsed and checked like in the query dialog: a parse error or an unknown place "
         + "or transition refuses the whole call. New queries get the verification options TAPAAL's query dialog gives a new "
         + "query; a changed text adjusts the options it rules out, as the dialog does. Whether a query is active follows "
         + "from whether its components are active. Answer: \"Net: name\", one line per change (\"Added query q31 \\\"Buffer bound\\\": AG Sender.Buf <= 2.\"), "
@@ -59,7 +60,7 @@ public final class EditQueries {
         + "\"text\": {\"type\": \"string\", \"description\": \"The query in TAPAAL's syntax, e.g. EF Sender.Buf >= 2.\"}, "
         + "\"name\": {\"type\": \"string\", \"description\": \"The query's name (the new name in update).\"}, "
         + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new query.\"}, "
-        + "\"category\": {\"type\": \"string\", \"enum\": [\"CTL\", \"LTL\"], \"description\": \"Query type for untimed nets.\"}, "
+        + "\"category\": {\"type\": \"string\", \"enum\": [\"CTL\", \"LTL\", \"HyperLTL\"],\"description\": \"Query type for untimed nets.\"}, "
         + "\"to\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"New 0-based position in the query list.\"}, "
         + "\"before\": {\"type\": \"string\", \"description\": \"Move the query just before this query.\"}, "
         + "\"after\": {\"type\": \"string\", \"description\": \"Move the query just after this query.\"}}, "
@@ -82,6 +83,8 @@ public final class EditQueries {
         TCTLAbstractProperty property;
         boolean active;
         SetQueriesCommand.Options options;
+        /** A HyperLTL query's trace list, else null. */
+        List<String> traces;
         boolean deleted;
 
         Item(TAPNQuery query, boolean isNew) {
@@ -91,6 +94,7 @@ public final class EditQueries {
             this.property = query.getProperty();
             this.active = query.isActive();
             this.options = SetQueriesCommand.Options.of(query);
+            this.traces = query.getTraceList() == null ? null : List.copyOf(query.getTraceList());
         }
     }
 
@@ -133,7 +137,7 @@ public final class EditQueries {
         for (TAPNQuery q : doc.queries()) before.add(SetQueriesCommand.State.of(q));
         List<SetQueriesCommand.State> after = new ArrayList<>();
         for (Item item : items) {
-            if (!item.deleted) after.add(new SetQueriesCommand.State(item.query, item.name, item.property, item.active, item.options));
+            if (!item.deleted) after.add(new SetQueriesCommand.State(item.query, item.name, item.property, item.active, item.options, item.traces));
         }
         SetQueriesCommand command = new SetQueriesCommand(tab, before, after);
         tx.execute(command);
@@ -171,7 +175,7 @@ public final class EditQueries {
         defineAs(op, item);
         items.add(item);
         named.add(item);
-        String line = " \"" + name + "\": " + property + "." + (category == TAPNQuery.QueryCategory.LTL ? " (LTL)" : "")
+        String line = " \"" + name + "\": " + property + "." + (category == TAPNQuery.QueryCategory.LTL || category == TAPNQuery.QueryCategory.HyperLTL ? " (" + category + ")" : "")
             + (item.active ? "" : " (inactive: it names a place of an inactive component)");
         report.add(() -> item.deleted ? "Added query" + line : "Added query " + uid(item) + line);
     }
@@ -187,12 +191,11 @@ public final class EditQueries {
         String oldText = item.property.toString();
         boolean oldActive = item.active;
         SetQueriesCommand.Options oldOptions = item.options;
+        List<String> oldTraces = item.traces;
         if (text != null) {
-            if (item.query.getCategory() == TAPNQuery.QueryCategory.HyperLTL) {
-                throw new ToolException("query " + uid(item) + " is a HyperLTL query; change its text in TAPAAL's query dialog.");
-            }
             TCTLAbstractProperty oldProperty = item.property;
             item.property = parse(text, item.query.getCategory());
+            if (item.query.getCategory() == TAPNQuery.QueryCategory.HyperLTL) item.traces = NewQuery.traces(item.traces, item.property);
             item.options = NewQuery.rederive(item.options, oldProperty, item.property, item.query, doc.network(), doc.lens());
             item.active = NewQuery.derivedActive(item.property, doc.network());
         }
@@ -206,6 +209,7 @@ public final class EditQueries {
         if (!item.name.equals(oldName)) changes.add("name \"" + oldName + "\" → \"" + item.name + "\"");
         String newText = item.property.toString();
         if (!newText.equals(oldText)) changes.add("text " + oldText + " → " + newText);
+        if (item.traces != null && !item.traces.equals(oldTraces)) changes.add("traces " + String.join(", ", item.traces));
         if (item.active != oldActive) changes.add(item.active ? "now active" : "now inactive");
         changes.addAll(optionChanges(oldOptions, item.options));
         String label = "\"" + item.name + "\"";
@@ -343,12 +347,16 @@ public final class EditQueries {
         TAPNLens lens = doc.lens();
         if (category == null) return lens.isTimed() ? TAPNQuery.QueryCategory.Default : TAPNQuery.QueryCategory.CTL;
         if (lens.isTimed()) {
-            throw new ToolException("`category` is only for untimed nets (CTL or LTL); this net is timed, and its queries have no category.");
+            throw new ToolException("`category` is only for untimed nets (CTL, LTL or HyperLTL); this net is timed, and its queries have no category.");
         }
         return switch (category) {
             case "CTL" -> TAPNQuery.QueryCategory.CTL;
             case "LTL" -> TAPNQuery.QueryCategory.LTL;
-            default -> throw new ToolException("`category` must be CTL or LTL.");
+            case "HyperLTL" -> {
+                if (lens.isGame()) throw new ToolException("HyperLTL queries are not for games; TAPAAL's query dialog offers only CTL for them.");
+                yield TAPNQuery.QueryCategory.HyperLTL;
+            }
+            default -> throw new ToolException("`category` must be CTL, LTL or HyperLTL.");
         };
     }
 
