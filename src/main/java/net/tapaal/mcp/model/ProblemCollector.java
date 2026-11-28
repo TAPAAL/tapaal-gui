@@ -279,45 +279,56 @@ public final class ProblemCollector {
     private void checkQuery(TAPNQuery q) {
         String uid = ids.ofQuery(q);
         String name = "\"" + q.getName() + "\"";
-        TAPNLens lens = doc.lens();
         String text = q.getQuery();
         TCTLAbstractProperty parsed;
         try {
-            parsed = parse(q, text);
+            parsed = parseQuery(doc.lens(), q.getCategory(), text);
         } catch (Throwable e) {
             problems.add(Problem.error("query text does not parse: " + firstLine(e), uid, name, null));
             return;
         }
-
-        if (q.getCategory() != TAPNQuery.QueryCategory.HyperLTL) {
-            List<String> missing = new ArrayList<>(placeContext(parsed).getIncorrectPlaceNames());
-            if (!lens.isTimed()) missing.addAll(transitionContext(parsed).getIncorrectTransitionNames());
-            if (!missing.isEmpty()) {
-                String what = lens.isTimed() ? "places" : "places or transitions";
-                problems.add(Problem.error("uses " + what + " that are not in the net (or are in inactive components): " + String.join(", ", missing), uid, name, null));
-            }
-            List<String> invalidColors = invalidColors(parsed);
-            if (!invalidColors.isEmpty()) {
-                problems.add(Problem.error("uses colors that are not declared for their places: " + String.join(", ", invalidColors), uid, name, null));
-            }
-        }
-        if (lens.isGame() && (parsed.hasNestedPathQuantifiers() || parsed instanceof TCTLNotNode)) {
-            problems.add(Problem.error("the query does not conform with the syntax supported for games in TAPAAL", uid, name, null));
+        for (String message : queryTextErrors(doc, parsed, q.getCategory())) {
+            problems.add(Problem.error(message, uid, name, null));
         }
         checkEngine(q, uid, name);
     }
 
-    /** The parser the query dialog uses for the lens and query type. */
-    private TCTLAbstractProperty parse(TAPNQuery q, String text) throws Exception {
-        TAPNLens lens = doc.lens();
+    /** Parses query text with the parser the query dialog uses for the lens and query category. */
+    public static TCTLAbstractProperty parseQuery(TAPNLens lens, TAPNQuery.QueryCategory category, String text) throws Exception {
         if (lens.isStochastic()) return TAPAALSMCQueryParser.parse(text);
         if (lens.isTimed()) return TAPAALQueryParser.parse(text);
-        if (q.getCategory() == TAPNQuery.QueryCategory.LTL) return TAPAALLTLQueryParser.parse(text);
-        if (q.getCategory() == TAPNQuery.QueryCategory.HyperLTL) return TAPAALHyperLTLQueryParser.parse(text);
+        if (category == TAPNQuery.QueryCategory.LTL) return TAPAALLTLQueryParser.parse(text);
+        if (category == TAPNQuery.QueryCategory.HyperLTL) return TAPAALHyperLTLQueryParser.parse(text);
         return TAPAALCTLQueryParser.parse(text);
     }
 
-    private VerifyPlaceNamesVisitor.Context placeContext(TCTLAbstractProperty query) {
+    /**
+     * What the query dialog refuses in a parsed query (as in its check of a manually edited query): places or
+     * transitions that are not in the net, colors not declared for their places, and syntax games do not support.
+     * Like the dialog, it completes abbreviated place and transition names in {@code parsed}.
+     */
+    public static List<String> queryTextErrors(NetDocument doc, TCTLAbstractProperty parsed, TAPNQuery.QueryCategory category) {
+        List<String> errors = new ArrayList<>();
+        TAPNLens lens = doc.lens();
+        if (category != TAPNQuery.QueryCategory.HyperLTL) {
+            List<String> missing = new ArrayList<>(placeContext(doc, parsed).getIncorrectPlaceNames());
+            if (!lens.isTimed()) missing.addAll(transitionContext(doc, parsed).getIncorrectTransitionNames());
+            if (!missing.isEmpty()) {
+                String what = lens.isTimed() ? "places" : "places or transitions";
+                errors.add("uses " + what + " that are not in the net (or are in inactive components): " + String.join(", ", missing));
+            }
+            List<String> invalidColors = invalidColors(doc, parsed);
+            if (!invalidColors.isEmpty()) {
+                errors.add("uses colors that are not declared for their places: " + String.join(", ", invalidColors));
+            }
+        }
+        if (lens.isGame() && (parsed.hasNestedPathQuantifiers() || parsed instanceof TCTLNotNode)) {
+            errors.add("the query does not conform with the syntax supported for games in TAPAAL");
+        }
+        return errors;
+    }
+
+    private static VerifyPlaceNamesVisitor.Context placeContext(NetDocument doc, TCTLAbstractProperty query) {
         boolean timed = doc.lens().isTimed();
         ArrayList<Tuple<String, String>> names = new ArrayList<>();
         for (TimedArcPetriNet tapn : doc.network().activeTemplates()) {
@@ -330,7 +341,7 @@ public final class ProblemCollector {
         return new VerifyPlaceNamesVisitor(names).verifyPlaceNames(query);
     }
 
-    private VerifyTransitionNamesVisitor.Context transitionContext(TCTLAbstractProperty query) {
+    private static VerifyTransitionNamesVisitor.Context transitionContext(NetDocument doc, TCTLAbstractProperty query) {
         boolean timed = doc.lens().isTimed();
         ArrayList<Tuple<String, String>> names = new ArrayList<>();
         for (TimedArcPetriNet tapn : doc.network().activeTemplates()) {
@@ -343,7 +354,7 @@ public final class ProblemCollector {
         return new VerifyTransitionNamesVisitor(names).verifyTransitionNames(query);
     }
 
-    private List<String> invalidColors(TCTLAbstractProperty query) {
+    private static List<String> invalidColors(NetDocument doc, TCTLAbstractProperty query) {
         TimedArcPetriNetNetwork network = doc.network();
         List<String> invalid = new ArrayList<>();
         for (TCTLPlaceNode node : PlaceNodeCollectorVisitor.collect(query)) {
