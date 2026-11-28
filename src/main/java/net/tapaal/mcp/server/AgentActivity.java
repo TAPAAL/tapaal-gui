@@ -34,7 +34,8 @@ public final class AgentActivity {
     private final ArrayDeque<Call> calls = new ArrayDeque<>();
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-    private volatile String running;
+    /** The calls running now, oldest first (a call that is turned away busy never counts as running). */
+    private final List<String> running = new ArrayList<>();
     private volatile long lastContact;
     private volatile String clientName;
 
@@ -67,18 +68,29 @@ public final class AgentActivity {
         changed();
     }
 
+    /** A call got to run (it holds the server's call lock). */
     void begin(String tool) {
-        running = tool;
+        synchronized (running) {
+            running.add(tool);
+        }
         lastContact = System.currentTimeMillis();
         changed();
     }
 
-    void end(Call call) {
+    /**
+     * A call ended. {@code began} says whether it got to run ({@link #begin}); a call turned away before (busy,
+     * stopped, an unknown tool) is only logged.
+     */
+    void end(Call call, boolean began) {
         synchronized (calls) {
             calls.addFirst(call);
             while (calls.size() > CAPACITY) calls.removeLast();
         }
-        running = null;
+        if (began) {
+            synchronized (running) {
+                running.remove(running.lastIndexOf(call.tool()));
+            }
+        }
         changed();
     }
 
@@ -98,9 +110,11 @@ public final class AgentActivity {
         changed();
     }
 
-    /** The tool running now, or null. */
+    /** The tool running now (the oldest, if calls are nested), or null. */
     public String running() {
-        return running;
+        synchronized (running) {
+            return running.isEmpty() ? null : running.get(0);
+        }
     }
 
     /** The client name the agent gave at initialize, or null. */
@@ -116,7 +130,7 @@ public final class AgentActivity {
     /** The indicator's text: "Agent: stopped by you", "Agent: working — editNet", "Agent: connected" or "Agent: idle". */
     public String status(long nowMillis) {
         if (stopped.get()) return "Agent: stopped by you";
-        String tool = running;
+        String tool = running();
         if (tool != null) return "Agent: working — " + tool;
         return connected(nowMillis) ? "Agent: connected" : "Agent: idle";
     }

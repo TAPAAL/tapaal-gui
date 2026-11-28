@@ -63,6 +63,9 @@ import java.util.regex.Pattern;
 public final class SimulatingTools {
     public static final String GROUP = "simulating";
     public static final String NOT_SIMULATING = "The net is not in simulation mode; call startSimulation first.";
+    /** Who stops a simulation: said in stopSimulation's description and the server's instructions. */
+    public static final String STOP_RULE = "Stop a simulation you started when you are done; ask the user before stopping one they "
+        + "started (stopping discards the run).";
     public static final String ENGINE_STOPPED = "TAPAAL's simulation engine stopped; call stopSimulation and startSimulation again.";
     public static final String MANUAL_TOKEN_CHOICE = "The token choice is manual (chosen by the user in TAPAAL), which makes TAPAAL "
         + "ask the user which tokens to consume; call startSimulation with tokenChoice oldest, youngest or random first.";
@@ -83,7 +86,7 @@ public final class SimulatingTools {
                     + "itself. Optionally loads the trace of a query the agent verified (trace: the query; runId: which run, default "
                     + "its latest), which then can be followed with goToStep. tokenChoice sets which tokens firings consume "
                     + "(default oldest). In simulation mode already, it only sets tokenChoice and loads the trace if given. "
-                    + "Answers with the state (see getSimulationState). Edits are refused while simulating; call stopSimulation when done.",
+                    + "Answers with the state (see getSimulationState). Edits are refused while simulating. " + STOP_RULE,
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"trace\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name whose verification trace to load.\"}, "
                     + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) whose trace to load; default: the query's latest finished run.\"}, "
@@ -92,7 +95,7 @@ public final class SimulatingTools {
                 ThreadMark.ENGINE, args -> startSimulation(workspace, traces, args)),
             new Tool("stopSimulation", GROUP,
                 "Leaves simulation mode as the user's Simulator button does: the net shows its initial marking again and can be edited. "
-                    + "This discards the current simulation run, so call it only when the user asked for it or agreed.",
+                    + STOP_RULE,
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
                 ThreadMark.EDT, args -> onTab(workspace, SimulatingTools::stopSimulation)),
             new Tool("fire", GROUP,
@@ -266,6 +269,7 @@ public final class SimulatingTools {
                 animator.reportBlockingPlaces();
             }
             animator.setFiringmode(choice == null ? "Oldest" : capitalized(choice));
+            tab.setSimulationStartedByAgent(true);
             out.append("Entered simulation mode.\n");
         } else {
             if (choice != null) animator.setFiringmode(capitalized(choice));
@@ -772,6 +776,10 @@ public final class SimulatingTools {
                 run.stop = "the user stopped the agent.";
                 run.stoppedByUser = true;
                 break;
+            }
+            if (Thread.currentThread().isInterrupted()) {
+                // The endpoint was restarted (port or token changed), which cancels the call: no step after it.
+                throw new ToolException("The call was cancelled: TAPAAL's agent endpoint restarted. getSimulationState shows the steps taken.");
             }
             onEdt(() -> {
                 randomStep(workspace, run, maxDelay);

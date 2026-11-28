@@ -275,7 +275,7 @@ public final class VerificationRunner implements TraceSource {
             if (active != null) throw new ToolException(busyMessage(active));
         }
         if (tab.isInAnimationMode()) {
-            throw new ToolException("The net is in simulation mode. Ask the user whether to stop the simulation before verifying: stopping (stopSimulation) discards the current simulation run.");
+            throw new ToolException(EditTransaction.inSimulation(tab));
         }
         String dialog = McpServer.visibleModalDialogTitle();
         if (dialog != null) {

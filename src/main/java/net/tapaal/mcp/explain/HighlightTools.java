@@ -42,7 +42,8 @@ public final class HighlightTools {
                     + "Component.Name), a component (c1 or its name), a query (q2 or its name), or a passage of a query's "
                     + "text as {\"query\": \"q2\", \"text\": \"EF\"}. mode=replace (default) removes your earlier highlights, "
                     + "add appends with the next numbers. The canvas shows the component of the first item. Highlights are "
-                    + "not part of the net: no undo step, nothing saved. Remove them with clearHighlights.",
+                    + "not part of the net: no undo step, nothing saved. Remove them with clearHighlights; replaceModel and "
+                    + "replaceComponent clear them, since they replace the elements.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"items\": {\"type\": \"array\", \"minItems\": 1, \"maxItems\": " + MAX_ITEMS + ", \"items\": "
                     + "{\"type\": \"object\", \"properties\": {"

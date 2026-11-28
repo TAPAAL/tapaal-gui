@@ -33,7 +33,13 @@ import java.util.function.Predicate;
  * The committed undo step is remembered with its change lines, so the undo tool can take back agent edits only.
  */
 public final class EditTransaction {
-    public static final String IN_SIMULATION = "The net is in simulation mode. Ask the user whether to stop the simulation before editing: stopping (stopSimulation) discards the current simulation run.";
+    public static final String IN_SIMULATION_BY_AGENT = "The net is in simulation mode, which you started: call stopSimulation first (it discards the run).";
+    public static final String IN_SIMULATION_BY_USER = "The net is in simulation mode, which the user started: ask the user whether to stop the simulation; stopping discards the run.";
+
+    /** Why the tab, in simulation mode, refuses edits and verification: who started the simulation decides who stops it. */
+    public static String inSimulation(PetriNetTab tab) {
+        return tab.simulationStartedByAgent() ? IN_SIMULATION_BY_AGENT : IN_SIMULATION_BY_USER;
+    }
     public static final String VERIFYING = "An agent verification run is going on in this net; wait for it with getVerificationResults, "
         + "or stop it with stopVerification, before editing.";
     public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net; finish or cancel it in TAPAAL and try again.";
@@ -61,7 +67,7 @@ public final class EditTransaction {
 
     /**
      * Runs {@code body} as one undo step on {@code tab}.
-     * Refuses (ToolException, nothing run) when the tab is in simulation mode ({@link #IN_SIMULATION}) or a verification
+     * Refuses (ToolException, nothing run) when the tab is in simulation mode ({@link #inSimulation}) or a verification
      * is running on it ({@link #VERIFYING}); see {@link #checkEditable}.
      */
     public static ToolResult run(PetriNetTab tab, Body body) throws ToolException {
@@ -105,7 +111,7 @@ public final class EditTransaction {
      * is then refused and nothing else changes: the user draws it again.
      */
     static void checkEditable(PetriNetTab tab) throws ToolException {
-        if (tab.isInAnimationMode()) throw new ToolException(header(tab) + IN_SIMULATION);
+        if (tab.isInAnimationMode()) throw new ToolException(header(tab) + inSimulation(tab));
         if (verificationRunning.test(tab)) throw new ToolException(header(tab) + VERIFYING);
         if (tab.guiModelManager.inTransaction()) throw new ToolException(header(tab) + UNFINISHED_EDIT);
         tab.cancelPendingGesture();

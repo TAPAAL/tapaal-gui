@@ -325,6 +325,13 @@ class McpServerTest {
             Object[] r = call("engineTool", "{}");
             assertEquals(true, r[1]);
             assertEquals("TAPAAL is busy with another tool call; try again in a moment.", r[0]);
+            // The turned-away call is logged with no duration and does not take over the indicator.
+            AgentActivity.Call busy = server.activity().recent().get(0);
+            assertEquals("engineTool", busy.tool());
+            assertEquals(0, busy.durationMillis());
+            assertTrue(busy.error());
+            assertEquals("slowTool", server.activity().running());
+            assertEquals("Agent: working — slowTool", server.activity().status(System.currentTimeMillis()));
             // Calls that do not take the lock still work.
             assertEquals(Map.of(), rpc("ping", null).get("result"));
         } finally {
@@ -332,6 +339,7 @@ class McpServerTest {
         }
         Object[] r = toolResult((Map<?, ?>) Json.parse(first.get(10, TimeUnit.SECONDS).body()));
         assertEquals("slow done", r[0]);
+        assertEquals(null, server.activity().running());
         assertEquals("edt=false", call("engineTool", "{}")[0]);
     }
 

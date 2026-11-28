@@ -427,17 +427,17 @@ public final class McpServer {
     /** Runs the tool call and records it in the activity log (with no token in what is recorded). */
     ToolResult callTool(String name, Object arguments) {
         long startedAt = System.currentTimeMillis();
-        long start = System.nanoTime();
-        activity.begin(name);
+        long[] began = {0};
         AgentActivity outer = CALLING.get();
         CALLING.set(activity);
         ToolResult result = null;
         try {
-            result = runTool(name, arguments);
+            result = runTool(name, arguments, began);
             return result;
         } finally {
             if (outer == null) CALLING.remove(); else CALLING.set(outer);
-            long millis = (System.nanoTime() - start) / 1_000_000;
+            // A call turned away before it ran (busy, stopped, unknown) is logged with no duration.
+            long millis = began[0] == 0 ? 0 : (System.nanoTime() - began[0]) / 1_000_000;
             String text = result == null ? "The call failed unexpectedly." : result.text() == null ? "" : result.text();
             String net = "";
             List<String> lines = text.lines().collect(Collectors.toList());
@@ -448,7 +448,7 @@ public final class McpServer {
             }
             String line = lines.stream().skip(first).filter(l -> !l.isBlank()).findFirst().orElse("");
             activity.end(new AgentActivity.Call(startedAt, name, redact(net), summary(arguments),
-                millis, redact(shorten(line, AgentActivity.RESULT_CHARS)), result == null || result.isError()));
+                millis, redact(shorten(line, AgentActivity.RESULT_CHARS)), result == null || result.isError()), began[0] != 0);
         }
     }
 
@@ -471,7 +471,8 @@ public final class McpServer {
         return text.length() <= max ? text : text.substring(0, max - 1) + "…";
     }
 
-    private ToolResult runTool(String name, Object arguments) {
+    /** Runs the call; {@code began[0]} is set to its start (nanoTime) once it holds the call lock and runs. */
+    private ToolResult runTool(String name, Object arguments, long[] began) {
         if (stopped().get()) {
             return ToolResult.ok(STOPPED_MESSAGE);
         }
@@ -505,6 +506,8 @@ public final class McpServer {
             if (stopped().get()) {
                 return ToolResult.ok(STOPPED_MESSAGE);
             }
+            began[0] = System.nanoTime();
+            activity.begin(name);
             if (tool.mark() == ThreadMark.EDT) {
                 return runOnEdt(tool, args);
             }

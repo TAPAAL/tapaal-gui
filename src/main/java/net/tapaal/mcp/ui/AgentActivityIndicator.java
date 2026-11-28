@@ -27,6 +27,8 @@ public final class AgentActivityIndicator {
     private static final JLabel LABEL = new JLabel();
     private static final AtomicBoolean PENDING = new AtomicBoolean();
     private static boolean installed;
+    /** Runs only while the endpoint is on. */
+    private static final Timer TIMER = new Timer(REFRESH_MILLIS, e -> refresh());
 
     private AgentActivityIndicator() {}
 
@@ -61,7 +63,6 @@ public final class AgentActivityIndicator {
                 });
             }
         });
-        new Timer(REFRESH_MILLIS, e -> refresh()).start();
         refresh();
     }
 
@@ -71,14 +72,17 @@ public final class AgentActivityIndicator {
 
     private static void refresh() {
         boolean on = McpServerController.getInstance().isRunning();
+        if (on != TIMER.isRunning()) {
+            if (on) TIMER.start(); else TIMER.stop();
+        }
         AgentActivity a = activity();
-        LABEL.setText(a.status(System.currentTimeMillis()));
+        String text = a.status(System.currentTimeMillis());
         String client = a.clientName();
         LABEL.setToolTipText((client == null ? "" : "Connected client: " + client + ". ")
             + "Click for the agent's recent calls; right-click to stop the agent");
-        if (LABEL.isVisible() != on) {
-            LABEL.setVisible(on);
-        }
+        if (text.equals(LABEL.getText()) && LABEL.isVisible() == on) return;
+        LABEL.setText(text);
+        LABEL.setVisible(on);
         if (LABEL.getParent() != null) {
             LABEL.getParent().revalidate();
             LABEL.getParent().repaint();

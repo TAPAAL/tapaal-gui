@@ -565,7 +565,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         this.setOrientation(HORIZONTAL_SPLIT);
         this.setLeftComponent(editorSplitPaneScroller);
-        this.setRightComponent(drawingSurfaceScroller);
+        this.setRightComponent(canvasHolder);
+        setCanvas(drawingSurfaceScroller);
 
         this.setContinuousLayout(true);
         this.setOneTouchExpandable(true);
@@ -584,9 +585,9 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         network.assignMissingUids(tapnqueries);
 
         if (network.paintNet()) {
-            this.setRightComponent(drawingSurfaceScroller);
+            setCanvas(drawingSurfaceScroller);
         } else {
-            this.setRightComponent(drawingSurfaceDummy);
+            setCanvas(drawingSurfaceDummy);
         }
         this.queries.setQueries(tapnqueries);
     }
@@ -1069,30 +1070,32 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         return queries;
     }
 
+    /**
+     * The split pane's right component for the tab's lifetime: the canvas (or the too-big dummy) in the center and an
+     * agent's side panel east, so showing or removing the side panel never reparents the canvas.
+     */
+    private final JPanel canvasHolder = new JPanel(new BorderLayout());
     /** Shown to the right of the canvas (an agent's highlight notes), or null. Not part of the net. */
     private JComponent agentSidePanel;
-    /** The right component {@link #agentSidePanel} was put beside. */
-    private Component agentSideCanvas;
+
+    /** Shows {@code canvas} (the drawing surface's scroller or the too-big dummy) in the right part of the tab. */
+    private void setCanvas(Component canvas) {
+        Component old = ((BorderLayout) canvasHolder.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        if (old == canvas) return;
+        if (old != null) canvasHolder.remove(old);
+        canvasHolder.add(canvas, BorderLayout.CENTER);
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
+    }
 
     /** Shows {@code panel} to the right of the canvas, replacing the one shown there; null removes it. */
     public void setAgentSidePanel(JComponent panel) {
         if (panel == agentSidePanel) return;
-        int divider = getDividerLocation();
-        if (agentSidePanel != null) {
-            setRightComponent(agentSideCanvas);
-            agentSidePanel = null;
-            agentSideCanvas = null;
-        }
-        if (panel != null) {
-            Component canvas = getRightComponent();
-            JPanel holder = new JPanel(new BorderLayout());
-            setRightComponent(holder);
-            holder.add(canvas, BorderLayout.CENTER);
-            holder.add(panel, BorderLayout.EAST);
-            agentSidePanel = panel;
-            agentSideCanvas = canvas;
-        }
-        setDividerLocation(divider);
+        if (agentSidePanel != null) canvasHolder.remove(agentSidePanel);
+        if (panel != null) canvasHolder.add(panel, BorderLayout.EAST);
+        agentSidePanel = panel;
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
     }
 
     public JComponent getAgentSidePanel() {
@@ -1513,6 +1516,18 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         }
     }
 
+	/** Whether an agent's startSimulation entered the current simulation mode; false once simulation mode ends. */
+	private boolean simulationStartedByAgent = false;
+
+	public boolean simulationStartedByAgent() {
+		return animationmode && simulationStartedByAgent;
+	}
+
+	/** Records that an agent entered the current simulation mode (startSimulation). */
+	public void setSimulationStartedByAgent(boolean value) {
+		simulationStartedByAgent = value;
+	}
+
 	public void setAnimationMode(boolean on) {
 	    setAnimationMode(on, false);
     }
@@ -1589,6 +1604,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
 			// Undo/Redo is enabled based on undo/redo manager
 			animationmode = false;
+			simulationStartedByAgent = false;
 			getUndoManager().setUndoRedoStatus();
             setMode(DrawTool.SELECT);
             app.ifPresent(o->o.setStatusBarText(textforDrawing));

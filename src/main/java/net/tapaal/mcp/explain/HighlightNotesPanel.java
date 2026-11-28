@@ -67,10 +67,18 @@ public final class HighlightNotesPanel extends JPanel {
         setPreferredSize(new Dimension(WIDTH, 200));
     }
 
-    /** Lists the current items. */
+    /** The entries last listed, so an update that changes nothing keeps the list (and its selection) as it is. */
+    private java.util.List<String> listed = java.util.List.of();
+
+    /** Lists the current items; the list measures its entries again, since an entry's text may have grown. */
     void update() {
+        java.util.List<Highlights.Item> items = highlights.items();
+        java.util.List<String> texts = new java.util.ArrayList<>();
+        for (Highlights.Item item : items) texts.add(highlights.entryText(item));
+        if (texts.equals(listed) && items.equals(java.util.Collections.list(model.elements()))) return;
+        listed = texts;
         model.clear();
-        for (Highlights.Item item : highlights.items()) model.addElement(item);
+        for (Highlights.Item item : items) model.addElement(item);
     }
 
     /** The entries as listed, for tests. */

@@ -234,8 +234,8 @@ class AgentUndoTest {
             mode.setAccessible(true);
             mode.setBoolean(tab, true);
             try {
-                assertEquals(EditTransaction.IN_SIMULATION, refused(tab, "undo"));
-                assertEquals(EditTransaction.IN_SIMULATION, refused(tab, "redo"));
+                assertEquals(EditTransaction.IN_SIMULATION_BY_USER, refused(tab, "undo"));
+                assertEquals(EditTransaction.IN_SIMULATION_BY_USER, refused(tab, "redo"));
             } finally {
                 mode.setBoolean(tab, false);
             }

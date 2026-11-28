@@ -182,6 +182,38 @@ class SimulatingToolsTest {
     }
 
     @Test
+    void theRefusalInSimulationModeSaysWhoStopsTheSimulation() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        // the user started it: ask the user
+        TestTabs.runOnEdt(() -> tab.toggleAnimationMode());
+        try {
+            assertFalse(TestTabs.onEdt(tab::simulationStartedByAgent));
+            assertEquals(net.tapaal.mcp.edit.EditTransaction.IN_SIMULATION_BY_USER,
+                TestTabs.onEdt(() -> net.tapaal.mcp.edit.EditTransaction.inSimulation(tab)));
+            // startSimulation in simulation mode already does not make it the agent's
+            sim.ok("startSimulation", Map.of());
+            assertFalse(TestTabs.onEdt(tab::simulationStartedByAgent));
+        } finally {
+            TestTabs.runOnEdt(() -> tab.toggleAnimationMode());
+        }
+        // the agent started it: stop it first
+        sim.ok("startSimulation", Map.of());
+        assertTrue(TestTabs.onEdt(tab::simulationStartedByAgent));
+        assertEquals(net.tapaal.mcp.edit.EditTransaction.IN_SIMULATION_BY_AGENT,
+            TestTabs.onEdt(() -> net.tapaal.mcp.edit.EditTransaction.inSimulation(tab)));
+        // the user leaves simulation mode and enters it again: it is the user's now
+        TestTabs.runOnEdt(() -> tab.toggleAnimationMode());
+        TestTabs.runOnEdt(() -> tab.toggleAnimationMode());
+        try {
+            assertFalse(TestTabs.onEdt(tab::simulationStartedByAgent));
+        } finally {
+            TestTabs.runOnEdt(() -> tab.toggleAnimationMode());
+        }
+        assertTrue(SimulatingTools.STOP_RULE.contains("ask the user before stopping one they started"));
+    }
+
+    @Test
     void randomStepsOnIntroExample() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         Sim sim = new Sim(tab, null);

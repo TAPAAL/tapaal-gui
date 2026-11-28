@@ -8,6 +8,7 @@ import net.tapaal.gui.petrinet.Template;
 import net.tapaal.mcp.edit.EditTransaction;
 import net.tapaal.mcp.edit.LayeredLayout;
 import net.tapaal.mcp.edit.NetReplacer;
+import net.tapaal.mcp.explain.Highlights;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ThreadMark;
@@ -70,7 +71,7 @@ public final class LayoutAndReplaceTools {
                 ThreadMark.EDT,
                 args -> {
                     PetriNetTab tab = ws.selectedTab();
-                    return EditTransaction.run(tab, tx -> NetReplacer.replaceComponent(tx, (String) args.get("component"), (String) args.get("xml")));
+                    return clearingHighlights(tab, EditTransaction.run(tab, tx -> NetReplacer.replaceComponent(tx, (String) args.get("component"), (String) args.get("xml"))));
                 }),
             new Tool("replaceModel", GROUP,
                 "Replaces the whole selected net (components, shared places and transitions, constants, color types, "
@@ -87,9 +88,19 @@ public final class LayoutAndReplaceTools {
                 ThreadMark.EDT,
                 args -> {
                     PetriNetTab tab = ws.selectedTab();
-                    return EditTransaction.run(tab, tx -> NetReplacer.replaceModel(tx, (String) args.get("xml")));
+                    return clearingHighlights(tab, EditTransaction.run(tab, tx -> NetReplacer.replaceModel(tx, (String) args.get("xml"))));
                 })
         );
+    }
+
+    public static final String HIGHLIGHTS_CLEARED = "Cleared the highlights, since their elements were replaced.";
+
+    /** After a replacement the highlights point at objects that are gone: they are cleared, and the answer says so. */
+    private static ToolResult clearingHighlights(PetriNetTab tab, ToolResult result) {
+        Highlights highlights = Highlights.existing(tab);
+        if (result.isError() || highlights == null || highlights.items().isEmpty()) return result;
+        highlights.clear();
+        return ToolResult.ok(result.text() + "\n" + HIGHLIGHTS_CLEARED);
     }
 
     private static List<String> strings(Object value) {

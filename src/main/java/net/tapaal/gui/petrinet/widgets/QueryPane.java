@@ -420,6 +420,39 @@ public class QueryPane extends JPanel implements SidePane {
 		queryList.repaint();
 	}
 
+	/**
+	 * The query as HTML (without the html tags) with every occurrence of the passages in bold and underlined, wrapped
+	 * like TAPAAL's query tooltip (a line break at the first space after every 100 characters). The passages are found
+	 * in the raw text and overlapping ones merged, so a passage never matches the markup or splits an entity.
+	 */
+	static String markedQueryHtml(String query, List<String> passages) {
+		boolean[] marked = new boolean[query.length()];
+		for (String passage : passages) {
+			if (passage == null || passage.isEmpty()) continue;
+			for (int at = query.indexOf(passage); at >= 0; at = query.indexOf(passage, at + 1)) {
+				java.util.Arrays.fill(marked, at, at + passage.length(), true);
+			}
+		}
+		java.util.Set<Integer> breaks = new java.util.HashSet<>();
+		for (int i = 1; i <= query.length() / 100; i++) {
+			int at = query.indexOf(' ', 100 * i);
+			if (at > 0) breaks.add(at);
+		}
+		StringBuilder html = new StringBuilder();
+		boolean open = false;
+		for (int i = 0; i < query.length(); i++) {
+			if (marked[i] != open) {
+				html.append(open ? "</u></b>" : "<b><u>");
+				open = marked[i];
+			}
+			if (breaks.contains(i)) html.append("<br>");
+			char c = query.charAt(i);
+			html.append(c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : String.valueOf(c));
+		}
+		if (open) html.append("</u></b>");
+		return html.toString();
+	}
+
 	private class QueryCellRenderer extends DefaultListCellRenderer {
 
 		@Override
@@ -446,11 +479,7 @@ public class QueryPane extends JPanel implements SidePane {
             } else {
 			    String queryToolTipString = getFormattedQueryToolTipString(((TAPNQuery)value).getQuery());
 			    if (mark != null && !mark.passages().isEmpty()) {
-			        String text = escapeHtml(((TAPNQuery)value).getQuery());
-			        for (String passage : mark.passages()) {
-			            text = text.replace(escapeHtml(passage), "<b><u>" + escapeHtml(passage) + "</u></b>");
-			        }
-			        queryToolTipString = "<html>" + text + "</html>";
+			        queryToolTipString = "<html>" + markedQueryHtml(((TAPNQuery)value).getQuery(), mark.passages()) + "</html>";
 			    }
 			    String note = agentResultNote.apply((TAPNQuery)value);
 			    if (note != null) {

@@ -284,7 +284,8 @@ public final class ConnectAgentDialog extends JDialog {
 
     private void regenerateToken() {
         int answer = JOptionPane.showConfirmDialog(this,
-            "Make a new token? Agents connected with the current one are refused until they are connected again with the new command.",
+            "Make a new token? Agents connected with the current one are refused until they are connected again with the new command, "
+                + "and a tool call running now is cancelled.",
             "Regenerate token", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer != JOptionPane.OK_OPTION) return;
         lastError = null;

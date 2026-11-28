@@ -13,8 +13,10 @@ import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.widgets.QueryPane;
 import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
 import pipe.gui.canvas.DrawingSurfaceImpl;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
@@ -82,7 +84,10 @@ public final class Highlights {
 
     /** Replaces the items, or adds to them, and updates what the user sees. */
     void set(List<Item> newItems, boolean add) {
-        if (!add) items.clear();
+        if (!add) {
+            items.clear();
+            if (overlay != null) overlay.stopWatching();
+        }
         items.addAll(newItems);
         refresh();
     }
@@ -201,6 +206,7 @@ public final class Highlights {
             return;
         }
         if (overlay == null) overlay = new HighlightOverlay(this);
+        overlay.itemsChanged();
         if (surface != null) {
             if (surface.getOverlay() != overlay) surface.setOverlay(overlay);
             else overlay.repaint();
@@ -211,9 +217,23 @@ public final class Highlights {
         if (tab.getQueryPane() != null) tab.getQueryPane().setAgentMarks(this::queryMark);
     }
 
-    /** Called when the canvas is painted and an item's state may have changed (e.g. it was deleted): the panel follows. */
+    /**
+     * Called when an item's state may have changed (e.g. its object was deleted or renamed): when the canvas is painted
+     * and around every agent tool call. The panel follows.
+     */
     void itemsMayHaveChanged() {
-        if (panel != null) panel.repaint();
+        if (panel != null) panel.update();
+    }
+
+    /** {@link #itemsMayHaveChanged} for the selected tab's highlights, if any. Call on the EDT. */
+    public static void itemsMayHaveChanged(Workspace ws) {
+        try {
+            PetriNetTab tab = ws.selectedTab();
+            Highlights h = tab == null ? null : existing(tab);
+            if (h != null) h.itemsMayHaveChanged();
+        } catch (ToolException noTab) {
+            // no tab open: nothing is shown
+        }
     }
 
     /**
@@ -225,11 +245,19 @@ public final class Highlights {
         Template now = tab.currentTemplate();
         if (now != null && now.model() == component) return false;
         if (tab.isInAnimationMode()) {
-            // The simulator lists only the active components; step through its list.
-            for (int i = 0; i < tab.numberOfActiveTemplates(); i++) {
+            // The simulator lists only the active components; step through its (cyclic) list.
+            if (!component.isActive()) return false;
+            int count = tab.numberOfActiveTemplates();
+            for (int i = 0; i < count; i++) {
                 tab.nextComponent();
                 Template shown = tab.currentTemplate();
                 if (shown != null && shown.model() == component) return true;
+            }
+            // Not found: go back to the component the user had.
+            for (int i = 0; i < count && now != null; i++) {
+                Template shown = tab.currentTemplate();
+                if (shown != null && shown.model() == now.model()) break;
+                tab.nextComponent();
             }
             return false;
         }
