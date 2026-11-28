@@ -200,6 +200,12 @@ public final class ProblemCollector {
                     problems.add(Problem.error("custom distribution `" + custom.getName() + "` is not defined or has no values",
                         ids.of(t), t.name(), c.name()));
                 }
+                boolean nonFinite = doc.network().userDefinedDistributions().stream()
+                    .anyMatch(d -> d.getName().equals(custom.getName()) && d.getValues().stream().anyMatch(v -> !Double.isFinite(v)));
+                if (nonFinite) {
+                    problems.add(Problem.error("custom distribution `" + custom.getName() + "` has a value that is not a finite number"
+                        + " (Infinity or NaN), which is no delay to sample", ids.of(t), t.name(), c.name()));
+                }
             }
         }
         for (TimedInputArc a : c.inputArcs()) {

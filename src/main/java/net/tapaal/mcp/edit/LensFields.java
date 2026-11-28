@@ -15,6 +15,7 @@ import dk.aau.cs.model.CPN.Expressions.NumberOfExpression;
 import dk.aau.cs.model.CPN.Expressions.OrExpression;
 import dk.aau.cs.model.CPN.GuardExpressionParser.GuardExpressionParser;
 import dk.aau.cs.model.CPN.Variable;
+import dk.aau.cs.model.tapn.Bound;
 import dk.aau.cs.model.tapn.ConstantProbability;
 import dk.aau.cs.model.tapn.DoubleProbability;
 import dk.aau.cs.model.tapn.LocalTimedPlace;
@@ -79,6 +80,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Vector;
+import java.util.regex.Pattern;
 
 /**
  * The editNet fields that only some kinds of nets have: color type, colored marking, guard and arc expression (colored
@@ -205,7 +207,8 @@ final class LensFields {
     /**
      * Sets `type`, `marking` and `colorInvariants` of a place, as the place editor does: a new type resets the
      * expressions of the place's arcs to the first color and clears its marking and color invariants (unless given).
-     * Returns the changes made.
+     * Given color invariants replace the list but keep its '*' entries (the default of shared places and loaded places'
+     * inscription), which the place editor keeps too, unless the type changes. Returns the changes made.
      */
     List<String> placeColors(Map<?, ?> op, TimedPlace place) throws ToolException {
         List<String> changes = new ArrayList<>();
@@ -214,6 +217,11 @@ final class LensFields {
         boolean newType = !ct.equals(place.getColorType());
         List<ColoredTimeInvariant> ctiList = op.get("colorInvariants") != null ? colorInvariants(op.get("colorInvariants"), ct, place)
             : newType ? new ArrayList<>() : new ArrayList<>(place.getCtiList());
+        if (op.get("colorInvariants") != null && !newType) {
+            for (ColoredTimeInvariant cti : place.getCtiList()) {
+                if (Color.STAR_COLOR.equals(cti.getColor())) ctiList.add(cti);
+            }
+        }
         String markingText = op.get("marking") == null ? null : op.get("marking").toString().strip();
         if (markingText != null && isDot(ct) && !markingText.isEmpty()) {
             throw new ToolException("the place has the dot type; give its number of tokens as tokens, or give it a color type with type.");
@@ -277,10 +285,13 @@ final class LensFields {
         return result;
     }
 
-    /** "<= 4 for red, < 3 for (a, 1)", or "none". */
+    /** "<= 4 for red, < 3 for (a, 1)", or "none"; a '*' entry "< inf" is left out, as getModel does. */
     private static String ctiText(List<ColoredTimeInvariant> ctis) {
         List<String> parts = new ArrayList<>();
-        for (ColoredTimeInvariant cti : ctis) parts.add(cti.getInvariantString(true) + " for " + cti.getColor());
+        for (ColoredTimeInvariant cti : ctis) {
+            if (Color.STAR_COLOR.equals(cti.getColor()) && cti.upperBound() instanceof Bound.InfBound && !cti.isUpperNonstrict()) continue;
+            parts.add(cti.getInvariantString(true) + " for " + cti.getColor());
+        }
         return parts.isEmpty() ? "none" : String.join(", ", parts);
     }
 
@@ -329,9 +340,13 @@ final class LensFields {
         if (isDot(ct)) {
             throw new ToolException(owner + " has the dot type, so it has no colors; use " + (field.equals("invariant") ? "invariant" : "interval") + ".");
         }
+        String example = field.equals("invariant") ? "[{\"color\": \"red\", \"invariant\": \"<= 4\"}]" : "[{\"color\": \"red\", \"interval\": \"[0,5]\"}]";
+        if (!(value instanceof List<?> list)) throw new ToolException("`" + what + "` must be a list like " + example + ".");
         List<Map.Entry<Color, String>> entries = new ArrayList<>();
-        for (Object item : (List<?>) value) {
-            Map<?, ?> map = (Map<?, ?>) item;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map) || map.get("color") == null || map.get(field) == null) {
+                throw new ToolException("each entry of `" + what + "` needs color and " + field + ", like " + example + ".");
+            }
             String colorText = String.valueOf(map.get("color"));
             Color color = color(colorText, ct);
             for (Map.Entry<Color, String> e : entries) {
@@ -347,6 +362,7 @@ final class LensFields {
         List<ColoredTimeInvariant> result = new ArrayList<>();
         for (Map.Entry<Color, String> e : colorEntries(value, "colorInvariants", "invariant", ct, edit.describe(place))) {
             TimeInvariant invariant = edit.invariant(e.getValue());
+            edit.checkUrgentTransportInto(place, invariant, " for color " + e.getKey());
             result.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), e.getKey()));
         }
         return result;
@@ -728,7 +744,9 @@ final class LensFields {
         if (name.isEmpty()) {
             throw new ToolException("a custom distribution needs `name`, like {\"type\": \"custom\", \"parameters\": {\"name\": \"Service\", \"values\": [1.5, 2, 4]}}.");
         }
-        if (name.matches(".*[<>&\"'].*")) throw new ToolException("custom distribution name `" + name + "` must not contain < > & \" or '.");
+        if (Pattern.compile("[<>&\"'\r\n]").matcher(name).find()) {
+            throw new ToolException("custom distribution name `" + name + "` must not contain < > & \" ' or a line break.");
+        }
         Object rawStart = given.get("randomStart");
         if (rawStart != null && !(rawStart instanceof Boolean)) throw new ToolException("randomStart must be true or false.");
         SMCUserDefinedDistribution old = null;

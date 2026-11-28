@@ -105,6 +105,34 @@ class CustomDistributionTest {
     }
 
     @Test
+    void nonFiniteValuesFromTapaalAreShownReportedAndReplaced() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            // TAPAAL's Manage distributions dialog and its loader accept Infinity and NaN
+            tab.network().add(new SMCUserDefinedDistribution("Odd", List.of(1.0, Double.POSITIVE_INFINITY, Double.NaN)));
+            assertTrue(summary(tab).contains("Custom distributions: Odd = 3 values: 1, Infinity, NaN\n"), summary(tab));
+            String answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": "
+                + "{\"type\": \"custom\", \"parameters\": {\"name\": \"Odd\"}}}]}");
+            assertTrue(answer.contains("custom distribution `Odd` has a value that is not a finite number"), answer);
+            answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": "
+                + "{\"type\": \"custom\", \"parameters\": {\"name\": \"Odd\", \"values\": [2]}}}]}");
+            assertTrue(answer.contains("custom distribution Odd = 1 value: 2 (was 3 values: 1, Infinity, NaN)"), answer);
+            assertTrue(answer.endsWith("No problems.\n"), answer);
+        });
+    }
+
+    @Test
+    void aNameWithALineBreakIsRefused() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            String op = "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": {\"type\": \"custom\", \"parameters\": %s}}]}";
+            assertTrue(refused(tab, op.formatted("{\"name\": \"Ser\\nvice\", \"values\": [1]}")).contains("must not contain"));
+            assertTrue(refused(tab, op.formatted("{\"name\": \"Ser\\rvice\", \"values\": [1]}")).contains("or a line break"));
+            assertTrue(refused(tab, op.formatted("{\"name\": \"a<b\", \"values\": [1]}")).contains("must not contain"));
+        });
+    }
+
+    @Test
     void aCustomDistributionSurvivesSavingAndLoading() throws Exception {
         PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
         TestTabs.runOnEdt(() -> {

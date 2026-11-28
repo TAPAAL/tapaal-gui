@@ -2,17 +2,21 @@ package net.tapaal.mcp.edit;
 
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.TapnXmlLoader;
+import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
+import dk.aau.cs.model.tapn.IntBound;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TransportArc;
+import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.Ids;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.model.NetSummary;
+import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolResult;
 import org.junit.jupiter.api.Test;
 import pipe.gui.petrinet.PetriNetTab;
@@ -23,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static net.tapaal.mcp.edit.EditQueriesTest.call;
 import static org.junit.jupiter.api.Assertions.*;
@@ -179,6 +184,89 @@ class ColorTimeConstraintsTest {
         TestTabs.runOnEdt(() -> {
             String error = refused(untimed, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"colorInvariants\": []}]}");
             assertTrue(error.contains("only for timed colored nets"), error);
+        });
+    }
+
+    @Test
+    void replacingColorInvariantsKeepsTheStarEntryUnlessTheTypeChanges() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            // a '*' entry, as TAPAAL's loader makes from a place's inscription (and shared places have by default)
+            TimedPlace voting = tab.network().getTAPNByName("Referendum_timed_colored").getPlaceByName("voting");
+            List<ColoredTimeInvariant> ctis = new ArrayList<>(voting.getCtiList());
+            ctis.add(new ColoredTimeInvariant(true, new IntBound(3), Color.STAR_COLOR));
+            voting.setCtiList(ctis);
+            // age 2.5 breaks the place's <= 2 but not the kept '*' entry's <= 3 (TimedPlace.invariantFor)
+            String answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"marking\": \"1'Voters1@2.5\", "
+                + "\"colorInvariants\": [{\"color\": \"Voters2\", \"invariant\": \"<= 5\"}]}]}");
+            assertTrue(answer.contains("color invariants <= 4 for Voters1, <= 3 for * -> <= 5 for Voters2, <= 3 for *"), answer);
+            assertTrue(voting.getCtiList().stream().anyMatch(c -> Color.STAR_COLOR.equals(c.getColor())), voting.getCtiList().toString());
+            String error = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"colorInvariants\": "
+                + "[{\"color\": \"Voters1\", \"invariant\": \"<= 1\"}]}]}");
+            assertTrue(error.contains("a token of color Voters1 has age 2.5, which breaks the invariant <= 1"), error);
+
+            // a new type clears the list, '*' entries too, as the place editor does
+            oneStep(tab, "{\"operations\": [{\"op\": \"addColorType\", \"name\": \"Pair\", \"product\": [\"Voters\", \"Voters\"]}, "
+                + "{\"op\": \"update\", \"target\": \"voting\", \"type\": \"Pair\", "
+                + "\"colorInvariants\": [{\"color\": \"(Voters1, Voters2)\", \"invariant\": \"<= 7\"}]}]}");
+            assertEquals(1, voting.getCtiList().size(), voting.getCtiList().toString());
+            assertFalse(Color.STAR_COLOR.equals(voting.getCtiList().get(0).getColor()));
+        });
+    }
+
+    @Test
+    void noInvariantAtTheDestinationOfATransportArcThroughAnUrgentTransition() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            assertFalse(call(tab, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"From\", \"type\": \"Voters\"}, "
+                + "{\"op\": \"addPlace\", \"name\": \"To\", \"type\": \"Voters\"}, {\"op\": \"addTransition\", \"name\": \"Now\", \"urgent\": true}, "
+                + "{\"op\": \"addArc\", \"kind\": \"transport\", \"from\": \"From\", \"via\": \"Now\", \"to\": \"To\", "
+                + "\"expression\": \"1'Voters1 -> 1'Voters1\"}]}").isError());
+            String reason = "transport arcs going through urgent transitions cannot have an invariant at the destination (transition Now";
+            String error = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"To\", \"colorInvariants\": "
+                + "[{\"color\": \"Voters1\", \"invariant\": \"<= 3\"}]}]}");
+            assertTrue(error.contains("cannot have the invariant <= 3 for color Voters1: " + reason), error);
+            error = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"To\", \"invariant\": \"<= 3\"}]}");
+            assertTrue(error.contains("cannot have the invariant <= 3: " + reason), error);
+            // "< inf" is no invariant, as the dialogs' inf checkbox; the source place is not concerned
+            oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"To\", \"colorInvariants\": "
+                + "[{\"color\": \"Voters1\", \"invariant\": \"< inf\"}]}]}");
+            oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"From\", \"invariant\": \"<= 3\", \"colorInvariants\": "
+                + "[{\"color\": \"Voters1\", \"invariant\": \"<= 3\"}]}]}");
+        });
+    }
+
+    /** As refused, but without the schema check, as from a client that does not keep to the schema. */
+    @SuppressWarnings("unchecked")
+    private static String refusedUnchecked(PetriNetTab tab, String argumentsJson) throws Exception {
+        String before = full(tab);
+        int steps = tab.getUndoManager().undoableCount();
+        Map<String, Object> args = (Map<String, Object>) Json.parse(argumentsJson);
+        ToolResult result = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet").handler().call(args);
+        assertTrue(result.isError(), result.text());
+        assertTrue(result.text().contains("Nothing was changed: "), result.text());
+        assertEquals(before, full(tab));
+        assertEquals(steps, tab.getUndoManager().undoableCount());
+        return result.text();
+    }
+
+    @Test
+    void malformedColorConstraintListsAreRefusedWithTheExpectedShape() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            String inv = "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"colorInvariants\": %s}]}";
+            String listShape = "`colorInvariants` must be a list like [{\"color\": \"red\", \"invariant\": \"<= 4\"}]";
+            String entryShape = "each entry of `colorInvariants` needs color and invariant";
+            assertTrue(refusedUnchecked(tab, inv.formatted("\"Voters1 <= 4\"")).contains(listShape));
+            assertTrue(refusedUnchecked(tab, inv.formatted("{\"color\": \"Voters1\", \"invariant\": \"<= 4\"}")).contains(listShape));
+            assertTrue(refusedUnchecked(tab, inv.formatted("[\"Voters1\"]")).contains(entryShape));
+            assertTrue(refusedUnchecked(tab, inv.formatted("[{\"color\": \"Voters1\"}]")).contains(entryShape));
+            assertTrue(refusedUnchecked(tab, inv.formatted("[{\"invariant\": \"<= 4\"}]")).contains(entryShape));
+
+            String arc = "{\"operations\": [{\"op\": \"update\", \"target\": \"" + arc(tab, "voting", false) + "\", \"colorIntervals\": %s}]}";
+            assertTrue(refusedUnchecked(tab, arc.formatted("7")).contains("`colorIntervals` must be a list like [{\"color\": \"red\", \"interval\": \"[0,5]\"}]"));
+            assertTrue(refusedUnchecked(tab, arc.formatted("[{\"color\": \"Voters1\", \"invariant\": \"[0,5]\"}]"))
+                .contains("each entry of `colorIntervals` needs color and interval"));
         });
     }
 

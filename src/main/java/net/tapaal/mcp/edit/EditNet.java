@@ -6,6 +6,7 @@ import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
 import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
+import dk.aau.cs.model.tapn.Bound;
 import dk.aau.cs.model.tapn.ConstantStore;
 import dk.aau.cs.model.tapn.ConstantWeight;
 import dk.aau.cs.model.tapn.IntWeight;
@@ -448,6 +449,22 @@ public final class EditNet {
         List<String> names = new ArrayList<>();
         for (TimedArcPetriNet c : components) names.add(uid(c) + " " + c.name());
         throw new ToolException("the net has several components and none is shown; give `component`, one of " + String.join(", ", names) + ".");
+    }
+
+    /**
+     * Refuses an invariant (any but "< inf") at {@code place} when a transport arc through an urgent transition ends there,
+     * as TAPAAL's place editor and color invariant dialog do (isUrgencyOK).
+     */
+    void checkUrgentTransportInto(TimedPlace place, TimeInvariant invariant, String forColor) throws ToolException {
+        if (invariant.upperBound() instanceof Bound.InfBound) return;
+        for (TimedArcPetriNet c : network.allTemplates()) {
+            for (TransportArc arc : c.transportArcs()) {
+                if (arc.destination().equals(place) && arc.transition().isUrgent()) {
+                    throw new ToolException(describe(place) + " cannot have the invariant " + invariant.toString(true) + forColor + ": transport arcs going through "
+                        + "urgent transitions cannot have an invariant at the destination (transition " + arc.transition().name() + where(c) + ").");
+                }
+            }
+        }
     }
 
     /** "place p3 Buf", "transition t5 Send in Sender", "arc a7 (P1 -> T1)", "component c2 Medium". */
@@ -1043,6 +1060,7 @@ public final class EditNet {
         }
         if (op.get("invariant") != null) {
             TimeInvariant invariant = invariant(string(op, "invariant"));
+            checkUrgentTransportInto(place, invariant, "");
             if (!invariant.equals(place.invariant())) {
                 changes.add("invariant " + place.invariant() + " -> " + invariant);
                 execute(new ChangedInvariantCommand(place, place.invariant(), invariant));

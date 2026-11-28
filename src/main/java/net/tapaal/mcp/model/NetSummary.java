@@ -413,7 +413,8 @@ public final class NetSummary {
     /** "D1 = 3 values: 1.5, 2, 3.25 (random start)", the values capped. */
     public static String customDistributionText(SMCUserDefinedDistribution d) {
         List<String> values = new ArrayList<>();
-        for (Double v : d.getValues()) values.add(BigDecimal.valueOf(v).stripTrailingZeros().toPlainString());
+        // TAPAAL's dialog and loader accept Infinity and NaN, which BigDecimal cannot hold
+        for (Double v : d.getValues()) values.add(Double.isFinite(v) ? BigDecimal.valueOf(v).stripTrailingZeros().toPlainString() : Double.toString(v));
         return d.getName() + " = " + plural(values.size(), "value") + (values.isEmpty() ? "" : ": " + joinCapped(values, MAX_LISTED_VALUES))
             + (d.isRandomStart() ? " (random start)" : "");
     }

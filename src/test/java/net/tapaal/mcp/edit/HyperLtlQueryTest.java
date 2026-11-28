@@ -120,6 +120,26 @@ class HyperLtlQueryTest {
     }
 
     @Test
+    void hyperLtlNamesAreNeverShortenedAndParseErrorsSaySo() throws Exception {
+        assertTrue(EditQueries.DESCRIPTION.contains("names are never shortened: every place is Trace.Component.Place and every "
+            + "transition Trace.Component.Transition"), EditQueries.DESCRIPTION);
+        PetriNetTab tab = TestTabs.load("ERK.tapn");
+        TestTabs.runOnEdt(() -> {
+            String hint = "in HyperLTL names are never shortened";
+            // a short name (unique in the net) works in CTL, but HyperLTL's grammar needs Trace.Component.Place
+            String error = assertRefused(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"category\": \"HyperLTL\", "
+                + "\"text\": \"A T1 (G (T1.RKIP = 1))\"}]}");
+            assertTrue(error.contains("does not parse") && error.contains(hint), error);
+            error = assertRefused(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"text\": \"EF (RKIP >\"}]}");
+            assertTrue(error.contains("does not parse") && !error.contains(hint), error);
+
+            ok(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"Hyper\", \"category\": \"HyperLTL\", \"text\": \"" + TEXT + "\"}]}");
+            error = assertRefused(tab, "replaceText", "{\"target\": \"Hyper\", \"old\": \"T2.comp1.RKIP\", \"new\": \"T2.RKIP\"}");
+            assertTrue(error.contains("does not parse") && error.contains(hint), error);
+        });
+    }
+
+    @Test
     void aHyperLtlQuerySurvivesSavingAndLoading() throws Exception {
         PetriNetTab tab = TestTabs.load("ERK.tapn");
         TestTabs.runOnEdt(() -> {

@@ -38,6 +38,10 @@ public final class EditQueries {
         FIELDS.put("move", List.of("query", "to", "before", "after"));
     }
 
+    /** HyperLTL's grammar has no short names (TAPAALHyperLTLQueryParser: trace.component.place, trace.component.transition). */
+    static final String HYPER_NAMES = "names are never shortened: every place is Trace.Component.Place and every transition "
+        + "Trace.Component.Transition";
+
     static final String DESCRIPTION = "Adds, changes, deletes and reorders the queries of the selected net: runs a list of "
         + "operations in order, all or none, as ONE undo step for the user. Operations (op): add {text, name?, as?, "
         + "category? (untimed nets only: CTL (default), LTL or HyperLTL)}; update {query, text?, name?}; "
@@ -46,7 +50,8 @@ public final class EditQueries {
         + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !deadlock, "
         + "or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
         + "the net may stand alone. HyperLTL (untimed nets, not games) quantifies named traces at the start, all A or "
-        + "all E, and prefixes every place and transition with its trace: A T1 (A T2 (G (T1.Sender.Buf = T2.Sender.Buf))). Text is parsed and checked like in the query dialog: a parse error or an unknown place "
+        + "all E, and prefixes every place and transition with its trace; " + HYPER_NAMES + ", like A T1 (A T2 (G (T1.Sender.Buf = "
+        + "T2.Sender.Buf))). Text is parsed and checked like in the query dialog: a parse error or an unknown place "
         + "or transition refuses the whole call. New queries get the verification options TAPAAL's query dialog gives a new "
         + "query; a changed text adjusts the options it rules out, as the dialog does. Whether a query is active follows "
         + "from whether its components are active. Answer: \"Net: name\", one line per change (\"Added query q31 \\\"Buffer bound\\\": AG Sender.Buf <= 2.\"), "
@@ -366,7 +371,7 @@ public final class EditQueries {
         try {
             property = ProblemCollector.parseQuery(doc.lens(), category, text);
         } catch (Throwable e) {
-            throw new ToolException("the query text `" + text + "` does not parse: " + message(e));
+            throw new ToolException("the query text `" + text + "` does not parse: " + message(e) + hyperHint(category));
         }
         if (property == null) throw new ToolException("the query text is empty.");
         List<String> errors = ProblemCollector.queryTextErrors(doc, property, category);
@@ -374,6 +379,11 @@ public final class EditQueries {
             throw new ToolException("the query `" + text + "` is refused: " + String.join("; ", errors) + ".");
         }
         return property;
+    }
+
+    /** For a HyperLTL query's parse error: a reminder that its names are never shortened, else "". */
+    static String hyperHint(TAPNQuery.QueryCategory category) {
+        return category == TAPNQuery.QueryCategory.HyperLTL ? " (in HyperLTL " + HYPER_NAMES + ")" : "";
     }
 
     /** A parser's message on one line, without the long list of expected tokens cut short. */
