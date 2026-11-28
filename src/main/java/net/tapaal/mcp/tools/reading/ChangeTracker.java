@@ -10,8 +10,9 @@ import java.util.regex.Pattern;
 
 /**
  * What the user changed since getContext last reported it. Before every tool call the server calls {@link #collect}
- * (the user's changes since the last call are kept, per tab), and after an EDT tool call {@link #snapshot} (so the
- * agent's own edits are never reported); getContext adds {@link #report}, which hands out and forgets the kept changes
+ * (the user's changes since the last call are kept, per tab), and after an EDT tool call that may edit
+ * {@link #snapshot} (so the agent's own edits are never reported; a reading tool cannot edit, so the snapshot
+ * {@link #collect} took before it still holds); getContext adds {@link #report}, which hands out and forgets the kept changes
  * of the selected tab and of opening, closing and selecting tabs. Tabs are held weakly, so closed tabs are not kept
  * alive. Call on the EDT.
  */
@@ -29,17 +30,37 @@ public final class ChangeTracker {
     private final List<String> pendingTabs = new ArrayList<>();
     /** True from the first snapshot until the first report, which then has nothing to compare with. */
     private boolean noBaseline;
+    /** How many tab snapshots were built (for tests of the cost per call). */
+    private int snapshotsBuilt;
 
     /** Takes a snapshot of every open tab, dropping nothing that was collected but not reported. */
     public synchronized void snapshot(Workspace ws) {
+        List<Workspace.OpenTab> open = ws.openTabs();
+        List<NetSnapshot> snapshots = new ArrayList<>();
+        for (Workspace.OpenTab tab : open) snapshots.add(build(ws, tab));
+        install(open, snapshots);
+    }
+
+    /** Makes {@code snapshots} (one per tab of {@code open}) the baseline, keeping the tabs' pending changes. */
+    private void install(List<Workspace.OpenTab> open, List<NetSnapshot> snapshots) {
         List<TabState> next = new ArrayList<>();
-        for (Workspace.OpenTab tab : ws.openTabs()) {
+        for (int i = 0; i < open.size(); i++) {
+            Workspace.OpenTab tab = open.get(i);
             TabState old = tabs == null ? null : state(tab.key());
-            next.add(new TabState(new WeakReference<>(tab.key()), tab.document().name(), tab.selected(),
-                NetSnapshot.of(tab.document(), ws.ids(tab.document())), old == null ? new ArrayList<>() : old.pending()));
+            next.add(new TabState(new WeakReference<>(tab.key()), tab.document().name(), tab.selected(), snapshots.get(i),
+                old == null ? new ArrayList<>() : old.pending()));
         }
         if (tabs == null) noBaseline = true;
         tabs = next;
+    }
+
+    private NetSnapshot build(Workspace ws, Workspace.OpenTab tab) {
+        snapshotsBuilt++;
+        return NetSnapshot.of(tab.document(), ws.ids(tab.document()));
+    }
+
+    synchronized int snapshotsBuilt() {
+        return snapshotsBuilt;
     }
 
     /**
@@ -53,12 +74,15 @@ public final class ChangeTracker {
             return;
         }
         List<Workspace.OpenTab> open = ws.openTabs();
+        List<NetSnapshot> snapshots = new ArrayList<>();
         for (Workspace.OpenTab tab : open) {
+            NetSnapshot now = build(ws, tab);
+            snapshots.add(now);
             TabState before = state(tab.key());
             if (before == null) {
                 pendingTabs.add("opened tab " + tab.document().name());
             } else {
-                before.pending().addAll(NetSnapshot.of(tab.document(), ws.ids(tab.document())).allChangesSince(before.snapshot()));
+                before.pending().addAll(now.allChangesSince(before.snapshot()));
             }
         }
         for (TabState state : tabs) {
@@ -70,7 +94,7 @@ public final class ChangeTracker {
         if (selected != null && wasSelected != null && wasSelected.key().get() != selected.key()) {
             pendingTabs.add("selected tab changed from " + wasSelected.name() + " to " + selected.document().name());
         }
-        snapshot(ws);
+        install(open, snapshots);
     }
 
     /**
@@ -101,15 +125,6 @@ public final class ChangeTracker {
         StringBuilder out = new StringBuilder(CHANGES).append('\n');
         for (String line : lines) out.append("  ").append(line).append('\n');
         return out.toString();
-    }
-
-    /** How many changes the selected tab has that getContext did not report yet. */
-    public synchronized int pendingInSelectedTab(Workspace ws) {
-        for (Workspace.OpenTab tab : ws.openTabs()) {
-            TabState state = tab.selected() ? state(tab.key()) : null;
-            if (state != null) return mergeMoves(state.pending()).size();
-        }
-        return 0;
     }
 
     /** The lines with all "moved N elements" lines added up into one, at the place of the first. */

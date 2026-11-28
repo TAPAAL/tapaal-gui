@@ -445,8 +445,9 @@ class McpServerTest {
     @Test
     void theHooksRunOnTheEdtAroundEveryCallAndNeverFailIt() throws Exception {
         ToolRegistry registry = new ToolRegistry();
-        registry.register(new Tool("edt", "reading", "On the EDT.", "{\"type\":\"object\"}", ThreadMark.EDT, args -> ToolResult.ok("edt")));
+        registry.register(new Tool("edt", "editing", "On the EDT.", "{\"type\":\"object\"}", ThreadMark.EDT, args -> ToolResult.ok("edt")));
         registry.register(new Tool("engine", "verifying", "Off the EDT.", "{\"type\":\"object\"}", ThreadMark.ENGINE, args -> ToolResult.ok("engine")));
+        registry.register(new Tool("read", "reading", "Reads on the EDT.", "{\"type\":\"object\"}", ThreadMark.EDT, args -> ToolResult.ok("read")));
         registry.register(new Tool("fails", "editing", "Fails.", "{\"type\":\"object\"}", ThreadMark.EDT,
             args -> { throw new ToolException("No."); }));
         List<Boolean> onEdt = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -468,9 +469,11 @@ class McpServerTest {
             assertEquals("edt", local.callTool("edt", noArgs).text());
             assertEquals("engine", local.callTool("engine", noArgs).text());
             assertEquals("No.", local.callTool("fails", noArgs).text());
-            // an EDT tool: before and after; a tool off the EDT: before, before again (the user may have edited meanwhile)
-            assertEquals(List.of("before", "after", "before", "before", "before", "after"), hooks);
-            assertEquals(List.of(true, true, true, true, true, true), onEdt);
+            assertEquals("read", local.callTool("read", noArgs).text());
+            // an EDT tool: before and after; a tool off the EDT: before, before again (the user may have edited meanwhile);
+            // a reading tool: only before (it cannot change the net, so the snapshot taken before it still holds)
+            assertEquals(List.of("before", "after", "before", "before", "before", "after", "before"), hooks);
+            assertEquals(List.of(true, true, true, true, true, true, true), onEdt);
 
             throwInHook.set(true);
             ToolResult edt = local.callTool("edt", noArgs);
@@ -479,7 +482,7 @@ class McpServerTest {
             assertFalse(edt.isError());
             assertEquals("engine", engine.text());
             assertFalse(engine.isError());
-            assertEquals(10, onEdt.size());
+            assertEquals(11, onEdt.size());
         } finally {
             local.stop();
         }

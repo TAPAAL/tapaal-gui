@@ -34,8 +34,7 @@ import java.util.function.Predicate;
 public final class EditTransaction {
     public static final String IN_SIMULATION = "The net is in simulation mode; stop the simulation (stopSimulation, or the user leaves it) before editing.";
     public static final String VERIFYING = "A verification is running on this net; wait for it to finish, or stop it, before editing.";
-    public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net (a paste?), so it cannot be "
-        + "edited now; ask the user to finish that edit, or to save the net and open it again.";
+    public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net; finish or cancel it in TAPAAL and try again.";
 
     private static volatile Predicate<PetriNetTab> verificationRunning = tab -> false;
 
@@ -69,7 +68,8 @@ public final class EditTransaction {
         GuiModelManager manager = tab.guiModelManager;
         if (manager.inTransaction()) throw new ToolException(UNFINISHED_EDIT);
 
-        // A half-drawn arc of the user would otherwise connect to elements this edit may remove or replace
+        // A half-drawn arc of the user would otherwise connect to elements this edit may remove or replace. It is
+        // cancelled even when the body then refuses the edit and nothing else changes: the user draws it again.
         tab.cancelPendingGesture();
         Template shown = tab.currentTemplate();
         EditTransaction tx = new EditTransaction(tab);

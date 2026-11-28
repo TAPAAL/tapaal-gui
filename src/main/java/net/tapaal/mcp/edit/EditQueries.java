@@ -32,22 +32,23 @@ public final class EditQueries {
     private static final Map<String, List<String>> FIELDS = new LinkedHashMap<>();
 
     static {
-        FIELDS.put("add", List.of("text", "name", "as", "active", "category"));
-        FIELDS.put("update", List.of("query", "text", "name", "active"));
+        FIELDS.put("add", List.of("text", "name", "as", "category"));
+        FIELDS.put("update", List.of("query", "text", "name"));
         FIELDS.put("delete", List.of("query"));
         FIELDS.put("move", List.of("query", "to", "before", "after"));
     }
 
     static final String DESCRIPTION = "Adds, changes, deletes and reorders the queries of the selected net: runs a list of "
-        + "operations in order, all or none, as ONE undo step for the user. Operations (op): add {text, name?, as?, active? "
-        + "(default true), category? (untimed nets only: CTL (default) or LTL)}; update {query, text?, name?, active?}; "
+        + "operations in order, all or none, as ONE undo step for the user. Operations (op): add {text, name?, as?, "
+        + "category? (untimed nets only: CTL (default) or LTL)}; update {query, text?, name?}; "
         + "delete {query}; move {query, and one of: to (0-based position in the list), before (a query), after (a query)}. "
         + "Refer to queries by id (q3) or name; a new query's \"as\" name works in later operations of the same call. Query "
         + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !deadlock, "
         + "or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
         + "the net may stand alone. Text is parsed and checked like in the query dialog: a parse error or an unknown place "
         + "or transition refuses the whole call. New queries get the verification options TAPAAL's query dialog gives a new "
-        + "query. Answer: \"Net: name\", one line per change (\"Added query q31 \\\"Buffer bound\\\": AG Sender.Buf <= 2.\"), "
+        + "query; a changed text adjusts the options it rules out, as the dialog does. Whether a query is active follows "
+        + "from whether its components are active. Answer: \"Net: name\", one line per change (\"Added query q31 \\\"Buffer bound\\\": AG Sender.Buf <= 2.\"), "
         + "\"Added: as-name → id\", then the net's problems. Use it to add or change queries; for a small change inside a "
         + "long query text use replaceText.";
 
@@ -58,7 +59,6 @@ public final class EditQueries {
         + "\"text\": {\"type\": \"string\", \"description\": \"The query in TAPAAL's syntax, e.g. EF Sender.Buf >= 2.\"}, "
         + "\"name\": {\"type\": \"string\", \"description\": \"The query's name (the new name in update).\"}, "
         + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new query.\"}, "
-        + "\"active\": {\"type\": \"boolean\"}, "
         + "\"category\": {\"type\": \"string\", \"enum\": [\"CTL\", \"LTL\"], \"description\": \"Query type for untimed nets.\"}, "
         + "\"to\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"New 0-based position in the query list.\"}, "
         + "\"before\": {\"type\": \"string\", \"description\": \"Move the query just before this query.\"}, "
@@ -81,6 +81,7 @@ public final class EditQueries {
         String name;
         TCTLAbstractProperty property;
         boolean active;
+        SetQueriesCommand.Options options;
         boolean deleted;
 
         Item(TAPNQuery query, boolean isNew) {
@@ -89,6 +90,7 @@ public final class EditQueries {
             this.name = query.getName();
             this.property = query.getProperty();
             this.active = query.isActive();
+            this.options = SetQueriesCommand.Options.of(query);
         }
     }
 
@@ -131,7 +133,7 @@ public final class EditQueries {
         for (TAPNQuery q : doc.queries()) before.add(SetQueriesCommand.State.of(q));
         List<SetQueriesCommand.State> after = new ArrayList<>();
         for (Item item : items) {
-            if (!item.deleted) after.add(new SetQueriesCommand.State(item.query, item.name, item.property, item.active));
+            if (!item.deleted) after.add(new SetQueriesCommand.State(item.query, item.name, item.property, item.active, item.options));
         }
         SetQueriesCommand command = new SetQueriesCommand(tab, before, after);
         tx.execute(command);
@@ -164,14 +166,13 @@ public final class EditQueries {
         if (name == null) name = defaultName();
         checkName(name);
         TAPNQuery query = NewQuery.create(name, property, category, doc.network(), doc.lens());
+        query.setActive(NewQuery.derivedActive(property, doc.network()));
         Item item = new Item(query, true);
-        Boolean active = bool(op, "active");
-        if (active != null) item.active = active;
         defineAs(op, item);
         items.add(item);
         named.add(item);
         String line = " \"" + name + "\": " + property + "." + (category == TAPNQuery.QueryCategory.LTL ? " (LTL)" : "")
-            + (item.active ? "" : " (inactive)");
+            + (item.active ? "" : " (inactive: it names a place of an inactive component)");
         report.add(() -> item.deleted ? "Added query" + line : "Added query " + uid(item) + line);
     }
 
@@ -179,31 +180,33 @@ public final class EditQueries {
         Item item = item(required(op, "query"));
         String text = string(op, "text");
         String name = string(op, "name");
-        Boolean active = bool(op, "active");
-        if (text == null && name == null && active == null) {
-            throw new ToolException("nothing to change; give text, name or active.");
+        if (text == null && name == null) {
+            throw new ToolException("nothing to change; give text or name.");
         }
         String oldName = item.name;
         String oldText = item.property.toString();
         boolean oldActive = item.active;
+        SetQueriesCommand.Options oldOptions = item.options;
         if (text != null) {
             if (item.query.getCategory() == TAPNQuery.QueryCategory.HyperLTL) {
                 throw new ToolException("query " + uid(item) + " is a HyperLTL query; change its text in TAPAAL's query dialog.");
             }
             item.property = parse(text, item.query.getCategory());
+            item.options = NewQuery.rederive(item.options, item.property, item.query.getCategory(), doc.network(), doc.lens());
+            item.active = NewQuery.derivedActive(item.property, doc.network());
         }
         if (name != null) {
             checkName(name);
             item.name = name;
             named.add(item);
         }
-        if (active != null) item.active = active;
 
         List<String> changes = new ArrayList<>();
         if (!item.name.equals(oldName)) changes.add("name \"" + oldName + "\" → \"" + item.name + "\"");
         String newText = item.property.toString();
         if (!newText.equals(oldText)) changes.add("text " + oldText + " → " + newText);
-        if (item.active != oldActive) changes.add(item.active ? "active" : "inactive");
+        if (item.active != oldActive) changes.add(item.active ? "now active" : "now inactive");
+        changes.addAll(optionChanges(oldOptions, item.options));
         String label = "\"" + item.name + "\"";
         if (changes.isEmpty()) {
             report.add(() -> "Query " + uid(item) + " " + label + " already was like that.");
@@ -266,6 +269,18 @@ public final class EditQueries {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** The option changes the query dialog would make, as "engine verifytapn → verifydtapn" and the like. */
+    static List<String> optionChanges(SetQueriesCommand.Options before, SetQueriesCommand.Options after) {
+        List<String> changes = new ArrayList<>();
+        if (before.reduction() != after.reduction()) changes.add("engine " + before.reduction() + " → " + after.reduction());
+        if (before.search() != after.search()) changes.add("search " + before.search() + " → " + after.search());
+        if (before.trace() != after.trace()) changes.add("trace " + before.trace() + " → " + after.trace());
+        if (before.timeDarts() != after.timeDarts()) changes.add("time darts off");
+        if (before.stubborn() != after.stubborn()) changes.add("stubborn reduction off");
+        if (before.explicitSearch() != after.explicitSearch()) changes.add("explicit search off");
+        return changes;
+    }
 
     private List<Item> live() {
         return items.stream().filter(i -> !i.deleted).toList();
@@ -396,10 +411,5 @@ public final class EditQueries {
         String value = string(op, key);
         if (value == null || value.isEmpty()) throw new ToolException("`" + key + "` is missing.");
         return value;
-    }
-
-    private static Boolean bool(Map<?, ?> op, String key) {
-        Object value = op.get(key);
-        return value instanceof Boolean b ? b : null;
     }
 }

@@ -321,7 +321,7 @@ class ReviewFixesTest {
             try {
                 var e = assertThrows(net.tapaal.mcp.tools.ToolException.class,
                     () -> call(tab, "editNet", edit("{\"op\": \"addPlace\", \"name\": \"Y\"}")));
-                assertTrue(e.getMessage().startsWith("TAPAAL has an unfinished edit of this net (a paste?)"), e.getMessage());
+                assertEquals(EditTransaction.UNFINISHED_EDIT, e.getMessage());
             } finally {
                 tab.guiModelManager.commit();
             }

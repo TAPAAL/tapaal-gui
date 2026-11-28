@@ -174,14 +174,19 @@ public final class ReplaceText {
         if (!errors.isEmpty()) {
             throw new ToolException("the new text of query " + uid + ", `" + newText + "`, is refused: " + String.join("; ", errors) + ".");
         }
+        SetQueriesCommand.Options oldOptions = SetQueriesCommand.Options.of(q);
+        SetQueriesCommand.Options options = NewQuery.rederive(oldOptions, property, q.getCategory(), network, doc.lens());
+        boolean active = NewQuery.derivedActive(property, network);
         List<SetQueriesCommand.State> before = new ArrayList<>();
         List<SetQueriesCommand.State> after = new ArrayList<>();
         for (TAPNQuery each : doc.queries()) {
             before.add(SetQueriesCommand.State.of(each));
-            after.add(each == q ? new SetQueriesCommand.State(q, q.getName(), property, q.isActive()) : SetQueriesCommand.State.of(each));
+            after.add(each == q ? new SetQueriesCommand.State(q, q.getName(), property, active, options) : SetQueriesCommand.State.of(each));
         }
         execute(new SetQueriesCommand(tab, before, after));
-        tx.changed("Changed query " + uid + " \"" + q.getName() + "\": " + text + " → " + q.getQuery() + ".");
+        List<String> adjusted = EditQueries.optionChanges(oldOptions, options);
+        tx.changed("Changed query " + uid + " \"" + q.getName() + "\": " + text + " → " + q.getQuery() + "."
+            + (adjusted.isEmpty() ? "" : " Options adjusted as the query dialog does: " + String.join("; ", adjusted) + "."));
     }
 
     // ---------------------------------------------------------------- guards
@@ -332,6 +337,7 @@ public final class ReplaceText {
                     + " (several values separated by commas).");
             }
         }
+        network.buildConstraints();
         for (int value : values) {
             if (value < constant.lowerBound() || value > constant.upperBound()) {
                 throw new ToolException("the new value `" + newText + "` of constant " + name + " is invalid for the current net: it must be from "

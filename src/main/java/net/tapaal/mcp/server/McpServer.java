@@ -43,6 +43,7 @@ import net.tapaal.mcp.json.JsonSchema;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.ToolRegistry;
 import net.tapaal.mcp.tools.ToolResult;
 
@@ -448,8 +449,12 @@ public final class McpServer {
         }
     }
 
-    /** Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. */
-    private void afterCall() {
+    /**
+     * Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. Not
+     * after a reading tool: it cannot change the net, and no user edit can come between the before-call hook and it.
+     */
+    private void afterCall(Tool tool) {
+        if (ReadingTools.GROUP.equals(tool.group())) return;
         try {
             registry.afterCall().run();
         } catch (Throwable t) {
@@ -471,7 +476,7 @@ public final class McpServer {
         if (SwingUtilities.isEventDispatchThread()) {
             beforeCall();
             ToolResult result = invokeUnlessDialog(tool, args);
-            afterCall();
+            afterCall(tool);
             return result;
         }
         AtomicInteger state = new AtomicInteger(PENDING);
@@ -482,7 +487,7 @@ public final class McpServer {
             try {
                 beforeCall();
                 out.set(invokeUnlessDialog(tool, args));
-                afterCall();
+                afterCall(tool);
             } catch (Throwable t) {
                 out.set(unexpected(tool, t));
             } finally {

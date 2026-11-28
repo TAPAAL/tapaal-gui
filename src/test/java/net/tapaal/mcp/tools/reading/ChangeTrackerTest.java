@@ -283,4 +283,18 @@ class ChangeTrackerTest {
         TestTabs.runOnEdt(() -> registry.afterCall().run());
         assertEquals("Changes by the user since your last call:\n" + line, changes());
     }
+
+    @Test
+    void eachCollectBuildsOneSnapshotPerTab() throws Exception {
+        TabsWorkspace two = new TabsWorkspace(ws.tab(), TestTabs.load("alternating-bit-protocol-components.tapn"));
+        ChangeTracker tracker = new ChangeTracker();
+        TestTabs.runOnEdt(() -> {
+            tracker.collect(two);
+            assertEquals(2, tracker.snapshotsBuilt());
+            tracker.collect(two);
+            assertEquals(4, tracker.snapshotsBuilt(), "the snapshot collect compared with becomes the new baseline");
+            tracker.report(two);
+            assertEquals(6, tracker.snapshotsBuilt());
+        });
+    }
 }

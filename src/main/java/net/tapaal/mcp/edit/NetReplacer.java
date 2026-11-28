@@ -71,7 +71,8 @@ public final class NetReplacer {
         }
         // The counter stays the tab's (never lowered, never raised by the XML), so no uid is reused or used up
         root.setAttribute("nextUid", String.valueOf(tab.network().nextUid()));
-        List<String> stripped = keepOwnUids(root, holders(tx, null));
+        List<String> renamed = new ArrayList<>();
+        List<String> stripped = keepOwnUids(root, holders(tx, null), renamed);
         LoadedModel loaded = load(root.getOwnerDocument());
         TAPNLens lens = loaded.getLens();
         if (!sameLens(lens, tab.lens)) {
@@ -87,7 +88,7 @@ public final class NetReplacer {
         for (String message : loaded.getMessages()) {
             tx.changed("Warning from reading the XML: " + message.strip().replaceAll("\\s*\\n\\s*", " "));
         }
-        reportStripped(tx, stripped);
+        reportStripped(tx, stripped, renamed);
         checkAfterLoad(tx, command);
     }
 
@@ -129,7 +130,8 @@ public final class NetReplacer {
         }
         imported.setAttribute("uid", componentUid);
 
-        List<String> stripped = keepOwnUids(imported, holders(tx, component));
+        List<String> renamed = new ArrayList<>();
+        List<String> stripped = keepOwnUids(imported, holders(tx, component), renamed);
         full.getDocumentElement().replaceChild(imported, oldNet);
         full.getDocumentElement().setAttribute("nextUid", String.valueOf(tx.tab().network().nextUid()));
 
@@ -138,14 +140,15 @@ public final class NetReplacer {
         Map<String, TAPNQuery> loadedQueries = new HashMap<>();
         for (TAPNQuery q : loaded.queries()) loadedQueries.put(q.getUid(), q);
         List<TAPNQuery> queries = new ArrayList<>();
-        for (TAPNQuery q : current.queries()) queries.add(loadedQueries.getOrDefault(q.getUid(), q));
+        // a query kept as it was is copied, so adjustments by checkAfterLoad do not stay when the user undoes
+        for (TAPNQuery q : current.queries()) queries.add(loadedQueries.containsKey(q.getUid()) ? loadedQueries.get(q.getUid()) : copy(q));
         ReplaceNetCommand command = install(tx, loaded, queries);
 
         TimedArcPetriNet replaced = tx.tab().network().getTAPNByName(name);
         tx.changed("Replaced component " + componentUid + " " + name + ": " + count(replaced.places().size(), "place") + ", "
             + count(replaced.transitions().size(), "transition") + ", "
             + count(sizeOf(replaced.inputArcs()) + sizeOf(replaced.outputArcs()) + sizeOf(replaced.inhibitorArcs()) + sizeOf(replaced.transportArcs()), "arc") + ".");
-        reportStripped(tx, stripped);
+        reportStripped(tx, stripped, renamed);
         for (TAPNQuery q : queries) {
             if (!loadedQueries.containsKey(q.getUid()) && usesOldPlaces(q, tx.tab().network())) {
                 tx.changed("Query " + tx.ids().ofQuery(q) + " \"" + q.getName() + "\" could not be read for the new component and still "
@@ -153,6 +156,27 @@ public final class NetReplacer {
             }
         }
         checkAfterLoad(tx, command);
+    }
+
+    /** A copy of {@code q} with all its fields (TAPNQuery.copy leaves some out and gets the siphon-trap option wrong). */
+    private static TAPNQuery copy(TAPNQuery q) {
+        TAPNQuery copy = q.copy();
+        copy.setUid(q.getUid());
+        copy.setUseSiphontrap(q.isSiphontrapEnabled());
+        if (q.getOldCapacity() != null) copy.setOldCapacity(q.getOldCapacity());
+        copy.setWorkflowMode(q.getWorkflowMode());
+        copy.setStrongSoundnessBound(q.getStrongSoundnessBound());
+        copy.setAlgorithmOption(q.getAlgorithmOption());
+        if (q.getTraceList() != null) copy.setTraceList(new ArrayList<>(q.getTraceList()));
+        copy.setUseTarjan(q.isTarjan());
+        copy.setRawVerification(q.getRawVerification());
+        copy.setRawVerificationPrompt(q.getRawVerificationPrompt());
+        copy.setGranularity(q.getGranularity());
+        copy.setMaxGranularity(q.isMaxGranularity());
+        copy.setVerificationType(q.getVerificationType());
+        copy.setNumberOfTraces(q.getNumberOfTraces());
+        copy.setSmcTraceType(q.getSmcTraceType());
+        return copy;
     }
 
     /** True if the query's inclusion places or SMC observations name a place that is not in {@code network}. */
@@ -276,9 +300,10 @@ public final class NetReplacer {
     /**
      * Keeps a uid in the XML (under {@code root}, itself included) only where an element of the same kind holds it now;
      * when several elements of the XML carry it, the one with the holder's name keeps it. Every other uid is removed,
-     * so the element gets a fresh one. Returns "uid (name)" of the removed ones.
+     * so the element gets a fresh one. Returns "uid (name)" of the removed ones; adds to {@code renamed} a line for
+     * each kept uid of a place, transition, component or query whose name in the XML is not its holder's name.
      */
-    private static List<String> keepOwnUids(Element root, Map<String, Object> holders) {
+    private static List<String> keepOwnUids(Element root, Map<String, Object> holders, List<String> renamed) {
         Set<String> sharedNames = new HashSet<>();
         for (Element shared : children(root.getOwnerDocument().getDocumentElement(), "shared-place")) sharedNames.add(nameOf(shared));
         List<Element> withUid = new ArrayList<>();
@@ -304,11 +329,33 @@ public final class NetReplacer {
             int halves = holders.get(entry.getKey()) instanceof TransportArc ? 2 : 1;
             List<Element> keepers = elements.stream().filter(e -> names.contains(xmlName(e))).limit(halves).toList();
             if (keepers.isEmpty()) keepers = List.of(elements.get(0));
+            if (keepers.size() < halves) keepers = withItsHalf(keepers.get(0), elements);
+            entry.setValue(keepers);
             for (Element e : elements) {
                 if (!keepers.contains(e)) strip(e, stripped);
             }
         }
+        for (Map.Entry<String, List<Element>> entry : candidates.entrySet()) {
+            Element kept = entry.getValue().get(0);
+            if ("arc".equals(kept.getTagName())) continue;
+            Set<String> names = holderNames(holders.get(entry.getKey()));
+            String name = xmlName(kept);
+            if (!names.contains(name)) {
+                renamed.add("uid " + entry.getKey() + " now names " + name + " (was " + String.join(", ", names) + ").");
+            }
+        }
         return stripped;
+    }
+
+    /** A half of a transport arc and the other half, which meets it at its transition (when the XML has it). */
+    private static List<Element> withItsHalf(Element half, List<Element> elements) {
+        for (Element other : elements) {
+            if (other != half && (other.getAttribute("source").equals(half.getAttribute("target"))
+                || other.getAttribute("target").equals(half.getAttribute("source")))) {
+                return List.of(half, other);
+            }
+        }
+        return List.of(half);
     }
 
     private static void collect(Element node, List<Element> withUid) {
@@ -363,7 +410,8 @@ public final class NetReplacer {
         return Set.of();
     }
 
-    private static void reportStripped(EditTransaction tx, List<String> stripped) {
+    private static void reportStripped(EditTransaction tx, List<String> stripped, List<String> renamed) {
+        for (String line : renamed) tx.changed(line);
         if (stripped.isEmpty()) return;
         tx.changed("New uids for " + stripped.size() + (stripped.size() == 1 ? " element" : " elements") + " whose uid was not theirs: "
             + String.join(", ", stripped) + ". Keep the uids getModel and getComponent show; leave uid out on new elements.");

@@ -1,8 +1,12 @@
 package net.tapaal.mcp.edit;
 
+import dk.aau.cs.TCTL.TCTLAFNode;
 import dk.aau.cs.TCTL.TCTLAGNode;
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
 import dk.aau.cs.TCTL.TCTLEFNode;
+import dk.aau.cs.TCTL.TCTLEGNode;
+import dk.aau.cs.TCTL.visitors.BooleanResult;
+import dk.aau.cs.TCTL.visitors.ContainsPlaceWithDisabledTemplateVisitor;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
 import dk.aau.cs.TCTL.visitors.PlaceNodeCollectorVisitor;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
@@ -17,6 +21,7 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.verification.Verifier;
 import net.tapaal.mcp.tools.ToolException;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -109,11 +114,19 @@ final class NewQuery {
         return query;
     }
 
-    /** The engine the dialog selects for a timed net: the first that supports what the query and net need (verifydtapn for stochastic nets). */
+    /** The engine the dialog selects for a timed net: the first that supports what the query and net need. */
     private static ReductionOption engine(TCTLAbstractProperty property, TimedArcPetriNetNetwork net, TAPNLens lens, boolean egOrAf, boolean deadlock) {
+        List<ReductionOption> engines = supportingEngines(required(property, net, lens, egOrAf, deadlock, false), lens);
+        return engines.isEmpty() ? null : engines.get(0);
+    }
+
+    /** What the dialog requires of an engine for a timed net (QueryDialog.rebuildReductionOptions). */
+    private static Set<EngineFeature> required(TCTLAbstractProperty property, TimedArcPetriNetNetwork net, TAPNLens lens,
+                                               boolean egOrAf, boolean deadlock, boolean fastestTrace) {
         String text = property.toString();
         int degree = deadlock || egOrAf ? net.getHighestNetDegree() : 0;
         Set<EngineFeature> required = EnumSet.noneOf(EngineFeature.class);
+        if (fastestTrace) required.add(EngineFeature.FASTEST_TRACE);
         if (deadlock && (text.contains("EF") || text.contains("AG")) && degree <= 2) required.add(EngineFeature.DEADLOCK_NET_DEGREE_2_EXP);
         if (deadlock && egOrAf) required.add(EngineFeature.DEADLOCK_EG_OR_AF);
         if (deadlock && net.hasInhibitorArcs()) required.add(EngineFeature.DEADLOCK_WITH_INHIB);
@@ -132,15 +145,97 @@ final class NewQuery {
         if (lens.isStochastic()) required.add(EngineFeature.SMC);
         if (PlaceNodeCollectorVisitor.collect(property).stream().anyMatch(place -> place.getColor() != null)) required.add(EngineFeature.COLORED_PLACE_QUERIES);
         if (Verifier.hasNonzeroInitialTokenAges(net)) required.add(EngineFeature.NONZERO_INITIAL_TOKEN_AGES);
+        return required;
+    }
 
-        if (lens.isStochastic() && EngineSupportOptions.fromReductionOption(ReductionOption.VerifyDTAPN).areOptionsSupported(required)) {
-            return ReductionOption.VerifyDTAPN;
-        }
+    /** The engines the dialog offers for a timed net, in its order (never verifytapn for stochastic nets). */
+    private static List<ReductionOption> supportingEngines(Set<EngineFeature> required, TAPNLens lens) {
+        List<ReductionOption> result = new ArrayList<>();
         for (ReductionOption engine : ENGINES) {
             if (lens.isStochastic() && engine == ReductionOption.VerifyTAPN) continue;
-            if (EngineSupportOptions.fromReductionOption(engine).areOptionsSupported(required)) return engine;
+            if (EngineSupportOptions.fromReductionOption(engine).areOptionsSupported(required)) result.add(engine);
         }
-        return null;
+        return result;
+    }
+
+    /**
+     * Whether TAPAAL makes a query with this property active: unless it names a place of an inactive component (as
+     * TemplateExplorer does when a component is (de)activated).
+     */
+    static boolean derivedActive(TCTLAbstractProperty property, TimedArcPetriNetNetwork net) {
+        BooleanResult result = new BooleanResult(true);
+        property.accept(new ContainsPlaceWithDisabledTemplateVisitor(net), result);
+        return result.result();
+    }
+
+    /**
+     * The options a query with {@code current} options gets when its text changes to {@code property} in the query
+     * dialog and is saved without touching the options: the dialog keeps what still applies and changes what the new
+     * text rules out (QueryDialog: rebuildReductionOptions, refreshTraceOptions, refreshDiscreteOptions,
+     * refreshStubbornReduction, refreshExplicitSearch, updateSearchStrategies and getSearchOption).
+     *
+     * @throws ToolException when no engine supports the query on this net (the dialog refuses to save it then)
+     */
+    static SetQueriesCommand.Options rederive(SetQueriesCommand.Options current, TCTLAbstractProperty property,
+                                              TAPNQuery.QueryCategory category, TimedArcPetriNetNetwork net, TAPNLens lens) throws ToolException {
+        String text = property.toString();
+        boolean egOrAf = text.contains("EG") || text.contains("AF");
+        boolean deadlock = new HasDeadlockVisitor().hasDeadLock(property);
+        boolean reachability = !property.hasNestedPathQuantifiers() && (property instanceof TCTLAGNode || property instanceof TCTLEFNode);
+        TAPNQuery.TraceOption trace = current.trace();
+        TAPNQuery.SearchOption search = current.search();
+
+        if (!lens.isTimed()) {
+            boolean ltl = category == TAPNQuery.QueryCategory.LTL;
+            if (!reachability && !ltl) trace = TAPNQuery.TraceOption.NONE;
+            if (trace == TAPNQuery.TraceOption.FASTEST) trace = TAPNQuery.TraceOption.SOME;
+            boolean explicitSearch = current.explicitSearch() && supports(ReductionOption.VerifyPN, EngineFeature.EXPLICIT_SEARCH)
+                && (text.contains("AG") || text.contains("EF")) && !property.hasNestedPathQuantifiers();
+            boolean bfs = !ltl;
+            boolean heuristic = !lens.isGame();
+            boolean heuristicSelected = search == TAPNQuery.SearchOption.HEURISTIC || search == TAPNQuery.SearchOption.RANDOMHEURISTIC;
+            boolean enabled = heuristicSelected ? heuristic
+                : search == TAPNQuery.SearchOption.BFS ? bfs
+                : search == TAPNQuery.SearchOption.DFS || search == TAPNQuery.SearchOption.RANDOM;
+            if (!enabled) heuristicSelected = heuristic;
+            if (heuristicSelected) {
+                search = !lens.isGame() && reachability && !explicitSearch ? TAPNQuery.SearchOption.RANDOMHEURISTIC : TAPNQuery.SearchOption.HEURISTIC;
+            } else if (!enabled) {
+                search = TAPNQuery.SearchOption.DFS;
+            }
+            return new SetQueriesCommand.Options(current.reduction(), search, trace, current.timeDarts(), current.stubborn(), explicitSearch);
+        }
+
+        boolean fastestAllowed = !lens.isGame() && net.isNonStrict() && !deadlock
+            && !(property instanceof TCTLEGNode || property instanceof TCTLAFNode);
+        if (trace == TAPNQuery.TraceOption.FASTEST && !fastestAllowed) trace = lens.isGame() ? TAPNQuery.TraceOption.NONE : TAPNQuery.TraceOption.SOME;
+        boolean fastest = trace == TAPNQuery.TraceOption.FASTEST;
+        List<ReductionOption> engines = supportingEngines(required(property, net, lens, egOrAf, deadlock, fastest), lens);
+        if (engines.isEmpty()) {
+            throw new ToolException("no verification engine supports this query on this net, so TAPAAL's query dialog would not save it either.");
+        }
+        ReductionOption engine = engines.contains(current.reduction()) ? current.reduction() : engines.get(0);
+        boolean discrete = engine == ReductionOption.VerifyDTAPN;
+
+        if (fastest) {
+            search = TAPNQuery.SearchOption.DEFAULT;
+        } else {
+            boolean bfs = !egOrAf || lens.isGame();
+            boolean heuristic = !lens.isGame() && !(egOrAf && !discrete && engine != ReductionOption.VerifyTAPN);
+            boolean enabled = switch (search) {
+                case HEURISTIC, RANDOMHEURISTIC -> heuristic;
+                case BFS -> bfs;
+                case DFS, RANDOM -> true;
+                default -> false;
+            };
+            if (!enabled) search = heuristic ? TAPNQuery.SearchOption.HEURISTIC : TAPNQuery.SearchOption.DFS;
+        }
+        boolean timeDarts = current.timeDarts();
+        if (net.isNonStrict() && egOrAf) timeDarts = false;
+        if (discrete && (net.hasUrgentTransitions() || fastest || lens.isGame() || deadlock && egOrAf)) timeDarts = false;
+        boolean stubborn = current.stubborn();
+        if (discrete && egOrAf || timeDarts) stubborn = false;
+        return new SetQueriesCommand.Options(engine, search, trace, timeDarts, stubborn, current.explicitSearch());
     }
 
     private static boolean supports(ReductionOption engine, EngineFeature feature) {

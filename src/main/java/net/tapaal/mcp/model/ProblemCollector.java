@@ -304,7 +304,8 @@ public final class ProblemCollector {
 
     /**
      * What the query dialog refuses in a parsed query (as in its check of a manually edited query): places or
-     * transitions that are not in the net, colors not declared for their places, and syntax games do not support.
+     * transitions that are not in the net, colors not declared for their places, and syntax games do not support
+     * (also EF and EG, which the dialog does not offer for games).
      * Like the dialog, it completes abbreviated place and transition names in {@code parsed}.
      */
     public static List<String> queryTextErrors(NetDocument doc, TCTLAbstractProperty parsed, TAPNQuery.QueryCategory category) {
@@ -324,6 +325,9 @@ public final class ProblemCollector {
         }
         if (lens.isGame() && (parsed.hasNestedPathQuantifiers() || parsed instanceof TCTLNotNode)) {
             errors.add("the query does not conform with the syntax supported for games in TAPAAL");
+        }
+        if (lens.isGame() && (parsed instanceof TCTLEFNode || parsed instanceof TCTLEGNode)) {
+            errors.add("EF and EG queries are not supported for games");
         }
         return errors;
     }
@@ -375,9 +379,6 @@ public final class ProblemCollector {
         TAPNLens lens = doc.lens();
         TimedArcPetriNetNetwork net = doc.network();
         TCTLAbstractProperty property = q.getProperty();
-        if (lens.isGame() && (property instanceof TCTLEFNode || property instanceof TCTLEGNode)) {
-            problems.add(Problem.error("EF and EG queries are not supported for games", uid, name, null));
-        }
         if (lens.isTimed() && !lens.isGame() && q.getCategory() == TAPNQuery.QueryCategory.LTL) {
             problems.add(Problem.error("LTL queries are only supported for untimed nets", uid, name, null));
         }

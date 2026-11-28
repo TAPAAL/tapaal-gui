@@ -140,8 +140,9 @@ public final class EditNet {
         + "weight (arc), active (component), x, y}; delete {target, alsoDeleteQueries?} (a place or transition takes its "
         + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
-        + "name?}; addConstant {name, value (integer; a non-integer, or real: true, makes a real constant, stochastic nets "
-        + "only)}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). Colored nets only: "
+        + "name?}; addConstant {name, value: an integer; a real number (or real: true) makes a real constant, stochastic "
+        + "nets only}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). The "
+        + "following lens fields go in addPlace/addTransition/addArc and update. Colored nets only: "
         + "addColorType {name, colors: [\"red\", \"blue\"] | range: [1, 5] | product: [\"Type1\", \"Type2\"]}, "
         + "updateColorType {name, newName?, colors|range|product?}, deleteColorType {name}, addVariable {name, type}, "
         + "updateVariable {name, newName?, type?}, deleteVariable {name} (deletes are refused while used); places take type "
@@ -151,7 +152,7 @@ public final class EditNet {
         + "exponential {rate}, normal {mean, stddev}, gamma/erlang {shape, scale}, discreteUniform {a, b}, geometric {p}, "
         + "triangular {a, b, c}, lognormal {logMean, logStddev}; a parameter may be a constant's name), weight (number, "
         + "\"inf\" or constant) and firingMode (Random|Oldest|Youngest). Games only: transitions take controllable "
-        + "(false = the environment's). These go in addPlace/addTransition/addArc and update. Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
+        + "(false = the environment's). Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
         + "take an \"as\" name that later operations in the same call can use. component defaults to the component shown "
         + "on the canvas. Without x and y, new places and transitions are placed next to what they connect to (or to "
         + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
@@ -1096,7 +1097,25 @@ public final class EditNet {
         if (active != null && active != c.isActive()) {
             execute(new ToggleTemplateActivationCommand(tab.getTemplateExplorer(), template(c), active));
             changes.add(active ? "now active" : "now inactive");
+            toggleAffectedQueries(changes);
         }
+    }
+
+    /** As TemplateExplorer.toggleAffectedQueries: a query is active unless it names a place of an inactive component. */
+    private void toggleAffectedQueries(List<String> changes) {
+        List<SetQueriesCommand.State> before = new ArrayList<>();
+        List<SetQueriesCommand.State> after = new ArrayList<>();
+        List<String> toggled = new ArrayList<>();
+        for (TAPNQuery q : tab.queries()) {
+            SetQueriesCommand.State state = SetQueriesCommand.State.of(q);
+            before.add(state);
+            boolean active = NewQuery.derivedActive(q.getProperty(), network);
+            after.add(new SetQueriesCommand.State(q, state.name(), state.property(), active, state.options()));
+            if (active != q.isActive()) toggled.add("query " + ids().ofQuery(q) + " \"" + q.getName() + "\" now " + (active ? "active" : "inactive"));
+        }
+        if (toggled.isEmpty()) return;
+        execute(new SetQueriesCommand(tab, before, after));
+        changes.addAll(toggled);
     }
 
     private void updateArc(Map<?, ?> op, Object arc, List<String> changes) throws ToolException {

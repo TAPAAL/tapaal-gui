@@ -145,8 +145,8 @@ final class DeclarationOps {
         Integer integer = real ? null : intValue(op.get("value"));
         if (integer == null) {
             if (!stochastic()) {
-                throw new ToolException("value " + op.get("value") + " is not an integer; real constants exist only in stochastic nets, and this is a "
-                    + NetSummary.netType(tx.tab().lens) + ".");
+                throw new ToolException((real ? "real: true makes a real constant, but" : "value " + op.get("value") + " is not an integer;")
+                    + " real constants exist only in stochastic nets, and this is a " + NetSummary.netType(tx.tab().lens) + ".");
             }
             double value = realValue(op.get("value"));
             LinkedHashSet<Double> values = new LinkedHashSet<>();
@@ -157,7 +157,8 @@ final class DeclarationOps {
             return;
         }
         if (integer < 0) throw new ToolException("an integer constant cannot be negative.");
-        tx.record(network.addConstant(name, integer));
+        // as ConstantsDialogPanel: this overload keeps the constants sorted by name
+        tx.record(network.addConstant(name, new LinkedHashSet<>(List.of(integer))));
         line("Added constant " + network.getConstant(name) + ".");
     }
 
@@ -376,6 +377,9 @@ final class DeclarationOps {
         if (updated == null) {
             if (newName == null) throw new ToolException("nothing to update; give newName, colors, range or product.");
             updated = copyAs(old, finalName);
+        }
+        if (!updated.isProductColorType() && updated.getColorByName(finalName) != null) {
+            throw new ToolException("color type " + name + " cannot be named `" + finalName + "`: it has a color of that name.");
         }
         if (updated.isProductColorType() != old.isProductColorType()) {
             throw new ToolException("color type " + name + " is " + (old.isProductColorType() ? "a product type" : "not a product type")

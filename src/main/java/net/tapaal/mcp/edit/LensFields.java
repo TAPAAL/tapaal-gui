@@ -31,6 +31,7 @@ import dk.aau.cs.model.tapn.SMCTriangularDistribution;
 import dk.aau.cs.model.tapn.SMCUniformDistribution;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimeInvariant;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInputArc;
@@ -307,9 +308,6 @@ final class LensFields {
                     throw new ToolException("marking `" + text + "`: `" + term.substring(at + 1).strip() + "` is not an age; write ages like 1'red@2.5.");
                 }
                 if (age.signum() < 0) throw new ToolException("marking `" + text + "`: token ages cannot be negative.");
-                if (!place.invariant().isSatisfied(age)) {
-                    throw new ToolException("marking `" + text + "`: age " + age.toPlainString() + " breaks the place's invariant " + place.invariant() + ".");
-                }
                 term = term.substring(0, at).strip();
             }
             ArcExpression parsed;
@@ -329,6 +327,11 @@ final class LensFields {
                 }
                 addAggregated(terms, ages, n, age);
                 for (Map.Entry<Color, Integer> entry : n.eval(network.getContext()).entrySet()) {
+                    TimeInvariant invariant = place.invariantFor(entry.getKey());
+                    if (!invariant.isSatisfied(age)) {
+                        throw new ToolException("marking `" + text + "`: age " + age.toPlainString() + " of color " + entry.getKey()
+                            + " breaks the place's invariant " + invariant + (invariant == place.invariant() ? "" : " for that color") + ".");
+                    }
                     if ((long) tokens.size() + entry.getValue() > EditNet.MAX_TOKENS) {
                         throw new ToolException("marking `" + text + "` has more than " + EditNet.MAX_TOKENS + " tokens.");
                     }

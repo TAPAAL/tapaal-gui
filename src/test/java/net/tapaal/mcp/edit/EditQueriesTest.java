@@ -119,16 +119,16 @@ class EditQueriesTest {
         TestTabs.runOnEdt(() -> {
             String answer = ok(tab, "{\"operations\": ["
                 + "{\"op\": \"add\", \"as\": \"b\", \"name\": \"Busy\", \"text\": \"EF IntroExample.P2 >= 1\"}, "
-                + "{\"op\": \"update\", \"query\": \"b\", \"name\": \"Renamed\", \"active\": false}, "
+                + "{\"op\": \"update\", \"query\": \"b\", \"name\": \"Renamed\"}, "
                 + "{\"op\": \"move\", \"query\": \"b\", \"to\": 0}]}").text();
             List<String> names = new ArrayList<>();
             tab.queries().forEach(q -> names.add(q.getName()));
             assertEquals(List.of("Renamed", "Target Reachable"), names);
             TAPNQuery q = query(tab, "Renamed");
-            assertFalse(q.isActive());
+            assertTrue(q.isActive());
             String uid = Ids.of(tab.network(), q);
             assertTrue(answer.contains("Added query " + uid + " \"Busy\": EF IntroExample.P2 >= 1."), answer);
-            assertTrue(answer.contains("Changed query " + uid + " \"Renamed\": name \"Busy\" → \"Renamed\"; inactive."), answer);
+            assertTrue(answer.contains("Changed query " + uid + " \"Renamed\": name \"Busy\" → \"Renamed\"."), answer);
             assertTrue(answer.contains("Moved query " + uid + " \"Renamed\" from position 1 to 0 (of 2)."), answer);
             assertTrue(answer.contains("Added: b → " + uid), answer);
         });
