@@ -57,7 +57,7 @@ public class TapnXmlLoader {
 	private final IdResolver idResolver = new IdResolver();
 	private static final Pattern UID_PATTERN = Pattern.compile("[ptsacq][1-9][0-9]{0,8}");
 	/** Uid numbers from this one up are dropped, so the counter (at most this number) still fits the 9 digits accepted. */
-	private static final int MAX_UID_NUMBER = 999_999_999;
+	private static final int MAX_UID_NUMBER = TimedArcPetriNetNetwork.MAX_UID_NUMBER;
 	private final Map<Arc, String> arcUids = new LinkedHashMap<>();
     private final Collection<String> messages = new ArrayList<>(10);
     int groupPlaceHolder = 1;

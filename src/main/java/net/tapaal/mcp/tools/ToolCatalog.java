@@ -1,5 +1,6 @@
 package net.tapaal.mcp.tools;
 
+import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
@@ -14,17 +15,23 @@ public final class ToolCatalog {
 
     public static ToolRegistry build(Workspace workspace) {
         ToolRegistry registry = new ToolRegistry();
-        for (Tool tool : ReadingTools.all(workspace)) registry.register(tool);
+        ChangeTracker changes = new ChangeTracker();
+        registry.setAfterCall(() -> changes.snapshot(workspace));
+        for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
         return registry;
     }
 
     public static String instructions() {
-        return "These tools read the Petri net the user has open in TAPAAL; they always act on the selected tab, "
+        return "These tools read and edit the Petri net the user has open in TAPAAL; they always act on the selected tab, "
             + "and every answer starts with the name of the net it acted on. Start with getContext, and call it again "
-            + "whenever the user says \"this\", \"here\" or \"the selected ...\", since the user may have switched tabs or "
-            + "selected other elements. Elements are named by ids such as p12 (place), t3 (transition), "
-            + "s2 (shared transition), a7 (arc), c1 (component) and q1 (query), shown in every output; an id stays the same "
-            + "while the net is open and, once the net is saved, across sessions. Names also work where they are unique, and "
-            + "Component.Name works always.";
+            + "whenever the user says \"this\", \"here\" or \"the selected ...\", or may have changed things: it also "
+            + "reports what the user changed since your last call. Elements are named by ids such as p12 (place), "
+            + "t3 (transition), s2 (shared transition), a7 (arc), c1 (component) and q1 (query), shown in every output; "
+            + "an id stays the same while the net is open and, once the net is saved, across sessions. Names also work "
+            + "where they are unique, and Component.Name works always. Change the net with editNet and put many operations "
+            + "in one call: it is all or none and one undo step for the user (Ctrl+Z), and a new element can get an \"as\" "
+            + "name that later operations in the same call use. Every editing answer ends with the problems the net has "
+            + "afterwards; fix them. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }
