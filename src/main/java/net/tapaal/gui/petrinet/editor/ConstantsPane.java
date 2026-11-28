@@ -846,6 +846,8 @@ public class ConstantsPane extends JPanel implements SidePane {
 	public void setNetwork(TimedArcPetriNetNetwork tapnNetwork) {
 		constantsListModel.setNetwork(tapnNetwork);
 		realConstantsListModel.setNetwork(tapnNetwork);
+		colorTypesListModel.setNetwork(tapnNetwork);
+		variablesListModel.setNetwork(tapnNetwork);
 	}
 
 	public void selectFirst() {

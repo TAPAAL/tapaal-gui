@@ -36,6 +36,7 @@ import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.petrinet.PetriNetTab;
 import net.tapaal.mcp.tools.ToolRegistry;
 import net.tapaal.mcp.tools.ToolResult;
 
@@ -528,6 +529,11 @@ class McpServerTest {
         Workspace empty = new Workspace() {
             @Override
             public NetDocument selected() throws ToolException {
+                throw new ToolException(ReadingTools.NO_NET);
+            }
+
+            @Override
+            public PetriNetTab selectedTab() throws ToolException {
                 throw new ToolException(ReadingTools.NO_NET);
             }
 
