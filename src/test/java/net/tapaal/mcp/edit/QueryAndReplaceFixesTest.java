@@ -561,4 +561,35 @@ class QueryAndReplaceFixesTest {
             assertTrue(q.isTarOptionEnabled());
         });
     }
+
+    @Test
+    void aQueryWithRawVerificationOptionsKeepsItsOptionsWhenItsTextChanges() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            TAPNQuery q = query(tab, "Target Reachable");
+            q.setReductionOption(ReductionOption.VerifyTAPN); // cannot verify EG, but raw options override the dialog
+            q.setSearchOption(TAPNQuery.SearchOption.BFS);
+            q.setRawVerification(true);
+            q.setRawVerificationPrompt("--k-bound 3");
+            SetQueriesCommand.Options before = SetQueriesCommand.Options.of(q);
+
+            String updated = ok(tab, "editQueries", "{\"operations\": [{\"op\": \"update\", \"query\": \"Target Reachable\", "
+                + "\"text\": \"EG !(deadlock)\"}]}").text();
+            assertTrue(q.getQuery().startsWith("EG "), q.getQuery());
+            assertEquals(before, SetQueriesCommand.Options.of(q));
+            assertTrue(updated.contains("text EF IntroExample.Target = 1 → EG !(deadlock).\n"), updated); // no option changes after the text
+            tab.getUndoManager().undo();
+            assertTrue(q.getQuery().startsWith("EF "), q.getQuery());
+            assertEquals(before, SetQueriesCommand.Options.of(q));
+
+            String replaced = ok(tab, "replaceText", "{\"target\": \"Target Reachable\", \"old\": \"EF\", \"new\": \"EG\"}").text();
+            assertTrue(q.getQuery().startsWith("EG "), q.getQuery());
+            assertEquals(before, SetQueriesCommand.Options.of(q));
+            assertFalse(replaced.contains("Options adjusted"), replaced);
+            tab.getUndoManager().undo();
+            assertTrue(q.getQuery().startsWith("EF "), q.getQuery());
+            assertEquals(before, SetQueriesCommand.Options.of(q));
+            assertTrue(q.getRawVerification());
+        });
+    }
 }

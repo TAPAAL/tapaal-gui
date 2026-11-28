@@ -174,13 +174,16 @@ final class NewQuery {
      * text rules out (QueryDialog: rebuildReductionOptions, refreshTraceOptions, refreshDiscreteOptions,
      * refreshStubbornReduction, refreshExplicitSearch, refreshSymmetryReduction, refreshOverApproximationOption,
      * refreshTraceRefinement, updateSearchStrategies and getSearchOption). The dialog also turns symmetry reduction and
-     * skeleton analysis back on when their check box becomes enabled again, which depends on {@code oldProperty}.
+     * skeleton analysis back on when their check box becomes enabled again, which depends on {@code oldProperty}. With
+     * raw verification options on, the dialog adjusts no options (setEnabledReductionOptions and
+     * setEnabledOptionsAccordingToCurrentReduction return early), so neither does this.
      *
      * @param query the query whose text changes (for its category and approximation, which do not change)
      * @throws ToolException when no engine supports the query on this net (the dialog refuses to save it then)
      */
     static SetQueriesCommand.Options rederive(SetQueriesCommand.Options current, TCTLAbstractProperty oldProperty, TCTLAbstractProperty property,
                                               TAPNQuery query, TimedArcPetriNetNetwork net, TAPNLens lens) throws ToolException {
+        if (query.getRawVerification()) return current;
         TAPNQuery.QueryCategory category = query.getCategory();
         String text = property.toString();
         boolean egOrAf = text.contains("EG") || text.contains("AF");
