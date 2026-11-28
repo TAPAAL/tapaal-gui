@@ -1128,6 +1128,11 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		drawingSurface().repaintAll();
     }
 
+    /** The constants, color types and variables panel of this tab. */
+    public ConstantsPane getConstantsPane() {
+        return constantsPanel;
+    }
+
     public void showConstantsPanel(boolean enable) {
 		if (enable != constantsPanel.isVisible()) {
 			editorSplitPane.getMultiSplitLayout().displayNode(constantsName, enable);

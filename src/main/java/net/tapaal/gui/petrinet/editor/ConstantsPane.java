@@ -855,6 +855,16 @@ public class ConstantsPane extends JPanel implements SidePane {
 
 	}
 
+    /** The list of color types shown in this panel; color type commands refresh it. */
+    public ColorTypesListModel colorTypesListModel() {
+        return colorTypesListModel;
+    }
+
+    /** The list of variables shown in this panel; variable commands refresh it. */
+    public VariablesListModel variablesListModel() {
+        return variablesListModel;
+    }
+
     protected boolean isDisplayingGlobalConstants() {
         return constantsColorTypesVariablesComboBox.getSelectedItem().equals(CONSTANTS);
     }
