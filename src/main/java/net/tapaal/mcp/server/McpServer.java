@@ -413,21 +413,38 @@ public final class McpServer {
             if (tool.mark() == ThreadMark.EDT) {
                 return runOnEdt(tool, args);
             }
+            // The user may edit while this tool runs, so their changes are kept before and after it
+            onEdt(this::beforeCall);
             ToolResult result = invoke(tool, args);
-            if (SwingUtilities.isEventDispatchThread()) {
-                afterCall();
-            } else if (!Thread.currentThread().isInterrupted()) {
-                try {
-                    SwingUtilities.invokeAndWait(this::afterCall);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (InvocationTargetException e) {
-                    e.getCause().printStackTrace(); // afterCall catches everything; never fail the call
-                }
-            }
+            onEdt(this::beforeCall);
             return result;
         } finally {
             callLock.unlock();
+        }
+    }
+
+    /** Runs {@code hook} on the EDT and waits for it, unless this thread is interrupted. */
+    private static void onEdt(Runnable hook) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            hook.run();
+        } else if (!Thread.currentThread().isInterrupted()) {
+            try {
+                SwingUtilities.invokeAndWait(hook);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (InvocationTargetException e) {
+                e.getCause().printStackTrace(); // the hooks catch everything; never fail the call
+            }
+        }
+    }
+
+    /** Runs the registry's before-call hook (keeping the user's changes); on the EDT, never failing the call. */
+    private void beforeCall() {
+        try {
+            registry.beforeCall().run();
+        } catch (Throwable t) {
+            System.err.println("Keeping the user's changes failed:");
+            t.printStackTrace();
         }
     }
 
@@ -452,6 +469,7 @@ public final class McpServer {
      */
     private ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
         if (SwingUtilities.isEventDispatchThread()) {
+            beforeCall();
             ToolResult result = invokeUnlessDialog(tool, args);
             afterCall();
             return result;
@@ -462,6 +480,7 @@ public final class McpServer {
         SwingUtilities.invokeLater(() -> {
             if (!state.compareAndSet(PENDING, RUNNING)) return;
             try {
+                beforeCall();
                 out.set(invokeUnlessDialog(tool, args));
                 afterCall();
             } catch (Throwable t) {

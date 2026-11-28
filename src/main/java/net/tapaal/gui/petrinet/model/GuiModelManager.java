@@ -47,14 +47,24 @@ public class GuiModelManager {
         pendingEdits = null;
     }
 
-    /** Ends the transaction, undoing its edits (last first) so the model is as before startTransaction. */
+    /**
+     * Ends the transaction, undoing its edits (last first) so the model is as before startTransaction. An undo that
+     * fails does not stop the others, and the transaction ends anyway; the first failure is rethrown at the end.
+     */
     public void abort() {
-        if (pendingEdits != null) {
-            for (int i = pendingEdits.size() - 1; i >= 0; i--) {
-                pendingEdits.get(i).undo();
+        List<Command> edits = pendingEdits;
+        pendingEdits = null;
+        if (edits == null) return;
+        RuntimeException failure = null;
+        for (int i = edits.size() - 1; i >= 0; i--) {
+            try {
+                edits.get(i).undo();
+            } catch (RuntimeException e) {
+                if (failure == null) failure = e;
+                else failure.addSuppressed(e);
             }
         }
-        pendingEdits = null;
+        if (failure != null) throw failure;
     }
 
     /** Adds a command that has already been executed to the open transaction, so commit and abort include it. */

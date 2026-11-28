@@ -121,8 +121,7 @@ final class LensFields {
     }
 
     private void execute(Command command) {
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
     }
 
     private String netType() {
@@ -330,6 +329,9 @@ final class LensFields {
                 }
                 addAggregated(terms, ages, n, age);
                 for (Map.Entry<Color, Integer> entry : n.eval(network.getContext()).entrySet()) {
+                    if ((long) tokens.size() + entry.getValue() > EditNet.MAX_TOKENS) {
+                        throw new ToolException("marking `" + text + "` has more than " + EditNet.MAX_TOKENS + " tokens.");
+                    }
                     for (int i = 0; i < entry.getValue(); i++) tokens.add(new TimedToken(place, age, entry.getKey()));
                 }
             }

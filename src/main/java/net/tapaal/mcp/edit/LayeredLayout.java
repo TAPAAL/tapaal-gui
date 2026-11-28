@@ -2,7 +2,6 @@ package net.tapaal.mcp.edit;
 
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.undo.Command;
-import net.tapaal.gui.petrinet.undo.MovePetriNetObjectCommand;
 import net.tapaal.gui.petrinet.undo.UpdateNameLabelOffsetCommand;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.dataLayer.DataLayer;
@@ -313,7 +312,7 @@ public final class LayeredLayout {
         for (int v = 0; v < nodes.size(); v++) {
             PlaceTransitionObject o = nodes.get(v);
             if (!moved.contains(o)) continue;
-            execute(new MovePetriNetObjectCommand(o, target[v], tx.tab().drawingSurface()));
+            execute(new GridKeepingMove(o, target[v], tx.tab().drawingSurface()));
             if (o.getNameOffsetX() != Constants.DEFAULT_OFFSET_X || o.getNameOffsetY() != Constants.DEFAULT_OFFSET_Y) {
                 execute(new UpdateNameLabelOffsetCommand(Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y, o.getNameOffsetX(), o.getNameOffsetY(), o));
             }
@@ -352,7 +351,6 @@ public final class LayeredLayout {
     }
 
     private void execute(Command command) {
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
     }
 }

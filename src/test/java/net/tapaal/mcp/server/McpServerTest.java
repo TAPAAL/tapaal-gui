@@ -443,7 +443,7 @@ class McpServerTest {
     }
 
     @Test
-    void afterCallHookRunsOnTheEdtAfterEveryCallAndNeverFailsIt() throws Exception {
+    void theHooksRunOnTheEdtAroundEveryCallAndNeverFailIt() throws Exception {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new Tool("edt", "reading", "On the EDT.", "{\"type\":\"object\"}", ThreadMark.EDT, args -> ToolResult.ok("edt")));
         registry.register(new Tool("engine", "verifying", "Off the EDT.", "{\"type\":\"object\"}", ThreadMark.ENGINE, args -> ToolResult.ok("engine")));
@@ -451,9 +451,16 @@ class McpServerTest {
             args -> { throw new ToolException("No."); }));
         List<Boolean> onEdt = new java.util.concurrent.CopyOnWriteArrayList<>();
         AtomicBoolean throwInHook = new AtomicBoolean(false);
+        List<String> hooks = new java.util.concurrent.CopyOnWriteArrayList<>();
         registry.setAfterCall(() -> {
             onEdt.add(SwingUtilities.isEventDispatchThread());
+            hooks.add("after");
             if (throwInHook.get()) throw new IllegalStateException("snapshot failed");
+        });
+        registry.setBeforeCall(() -> {
+            onEdt.add(SwingUtilities.isEventDispatchThread());
+            hooks.add("before");
+            if (throwInHook.get()) throw new IllegalStateException("collecting failed");
         });
         McpServer local = new McpServer(0, TOKEN, registry, "");
         try {
@@ -461,7 +468,9 @@ class McpServerTest {
             assertEquals("edt", local.callTool("edt", noArgs).text());
             assertEquals("engine", local.callTool("engine", noArgs).text());
             assertEquals("No.", local.callTool("fails", noArgs).text());
-            assertEquals(List.of(true, true, true), onEdt);
+            // an EDT tool: before and after; a tool off the EDT: before, before again (the user may have edited meanwhile)
+            assertEquals(List.of("before", "after", "before", "before", "before", "after"), hooks);
+            assertEquals(List.of(true, true, true, true, true, true), onEdt);
 
             throwInHook.set(true);
             ToolResult edt = local.callTool("edt", noArgs);
@@ -470,7 +479,7 @@ class McpServerTest {
             assertFalse(edt.isError());
             assertEquals("engine", engine.text());
             assertFalse(engine.isError());
-            assertEquals(5, onEdt.size());
+            assertEquals(10, onEdt.size());
         } finally {
             local.stop();
         }

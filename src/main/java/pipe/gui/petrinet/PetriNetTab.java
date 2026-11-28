@@ -227,6 +227,22 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     }
 
     public static void checkQueries(PetriNetTab tab) {
+        String message = checkQueriesQuietly(tab);
+        if (!message.isEmpty()) {
+            //XXX: we should not do pop-up form there! I think these check should be part of loading a net.
+            new Thread(() -> {
+                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+
+                new MessengerImpl().displayInfoMessage(message, "Information");
+            }).start();
+        }
+    }
+
+    /**
+     * Makes the tab's queries fit the net as after loading it: removes queries no engine can verify and adjusts options.
+     * Returns what was changed, for the user, or "" when nothing was.
+     */
+    public static String checkQueriesQuietly(PetriNetTab tab) {
         List<TAPNQuery> queriesToRemove = new ArrayList<>();
         boolean gameChanged = false;
 
@@ -319,15 +335,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             message.append(message.length() == 0 ? "" : "\n\n");
             message.append("Some options may have been changed to make the query compatible with the net features.");
         }
-        if(message.length() > 0){
-            final String fmessage = message.toString();
-            //XXX: we should not do pop-up form there! I think these check should be part of loading a net.
-            new Thread(() -> {
-                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-
-                new MessengerImpl().displayInfoMessage(fmessage, "Information");
-            }).start();
-        }
+        return message.toString();
 	}
 
 	private boolean checkCurrentEngine(ReductionOption reductionOption, Collection<EngineFeature> requiredFeatures) {
@@ -1012,6 +1020,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	 * still there (same uid), otherwise the first one.
 	 */
 	public void replaceNet(TimedArcPetriNetNetwork.Content content, Collection<Template> templates, Iterable<TAPNQuery> tapnQueries) {
+		cancelPendingGesture();
 		Template shown = currentTemplate();
 		String shownUid = shown == null ? null : shown.model().getUid();
 
@@ -1450,6 +1459,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public void changeToTemplate(Template tapn) {
 		Require.notNull(tapn, "Can't change to a Template that is null");
+		cancelPendingGesture();
 
         nameGenerator.add(tapn.model());
         drawingSurface.setModel(tapn.guiModel(), tapn.zoomer());
@@ -2647,6 +2657,16 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             arc = null;
         }
 
+    }
+
+    /**
+     * Cancels a half-done gesture on the canvas, as Esc does: an arc whose first end the user has clicked is dropped,
+     * so it cannot later connect to an element that was removed or replaced in the meantime.
+     */
+    public void cancelPendingGesture() {
+        if (managerRef.get() instanceof AbstractCanvasArcDrawController arcs) {
+            arcs.clearPendingArc();
+        }
     }
 
     private void setManager(AbstractDrawingSurfaceManager newManager) {

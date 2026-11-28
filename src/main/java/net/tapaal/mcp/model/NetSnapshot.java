@@ -244,6 +244,11 @@ public final class NetSnapshot {
      * of the rest. Empty when nothing changed.
      */
     public List<String> changesSince(NetSnapshot before) {
+        return cap(allChangesSince(before));
+    }
+
+    /** Like {@link #changesSince}, without the limit on the number of lines. */
+    public List<String> allChangesSince(NetSnapshot before) {
         List<String> lines = new ArrayList<>();
         if (before.simulation != simulation) {
             lines.add(simulation ? "switched to simulation mode (markings are now the simulation state)" : "switched back to editor mode");
@@ -289,6 +294,11 @@ public final class NetSnapshot {
             if (!declarations.containsKey(key)) lines.add("deleted " + key);
         }
 
+        return lines;
+    }
+
+    /** At most {@link #MAX_LINES} of {@code lines}, plus "… and N more changes" for the rest. */
+    public static List<String> cap(List<String> lines) {
         if (lines.size() <= MAX_LINES) return lines;
         List<String> capped = new ArrayList<>(lines.subList(0, MAX_LINES));
         capped.add("… and " + (lines.size() - MAX_LINES) + " more changes");

@@ -134,8 +134,7 @@ public final class EditQueries {
             if (!item.deleted) after.add(new SetQueriesCommand.State(item.query, item.name, item.property, item.active));
         }
         SetQueriesCommand command = new SetQueriesCommand(tab, before, after);
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
 
         for (Supplier<String> line : report) tx.changed(line.get());
         for (Map.Entry<String, Item> entry : asNames.entrySet()) {

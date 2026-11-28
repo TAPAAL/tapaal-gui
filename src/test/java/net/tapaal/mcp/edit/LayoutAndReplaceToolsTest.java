@@ -240,6 +240,42 @@ class LayoutAndReplaceToolsTest {
     }
 
     @Test
+    void aUserEditThenReplaceModelUndoAndRedoInOrder() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            var undo = tab.getUndoManager();
+            String start = TestTabs.snapshot(tab);
+            List<String> uidsStart = uids(tab);
+            // the user adds a place, as the GUI does
+            undo.newEdit();
+            tab.guiModelManager.addNewTimedPlace(tab.getModel(), new java.awt.Point(600, 600));
+            String afterUser = TestTabs.snapshot(tab);
+            List<String> uidsUser = uids(tab);
+            String xml = modelXml(tab).replace("\"Target\"", "\"Goal\"");
+            ok(tab, "replaceModel", Map.of("xml", xml));
+            String afterAgent = TestTabs.snapshot(tab);
+            List<String> uidsAgent = uids(tab);
+            assertGuiInSync(tab);
+
+            undo.undo();
+            assertEquals(afterUser, TestTabs.snapshot(tab));
+            assertEquals(uidsUser, uids(tab));
+            assertGuiInSync(tab);
+            undo.undo();
+            assertEquals(start, TestTabs.snapshot(tab));
+            assertEquals(uidsStart, uids(tab));
+            assertGuiInSync(tab);
+            undo.redo();
+            assertEquals(afterUser, TestTabs.snapshot(tab));
+            assertGuiInSync(tab);
+            undo.redo();
+            assertEquals(afterAgent, TestTabs.snapshot(tab));
+            assertEquals(uidsAgent, uids(tab));
+            assertGuiInSync(tab);
+        });
+    }
+
+    @Test
     void replaceComponentRoundTripKeepsUidsAndIsOneUndoStep() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
@@ -289,20 +325,21 @@ class LayoutAndReplaceToolsTest {
             // A uid of the Receiver's place on a Sender place: the Sender place gets a fresh uid, the Receiver keeps its.
             String clashing = xml.replace("uid=\"" + senderPlaceUid + "\"", "uid=\"" + receiverPlaceUid + "\"");
             String answer = ok(tab, "replaceComponent", Map.of("component", "Sender", "xml", clashing)).text();
-            assertTrue(answer.contains("New uids for 1 element whose uid belongs to another element: " + receiverPlaceUid + " (Sender_A)."), answer);
+            assertTrue(answer.contains("New uids for 1 element whose uid was not theirs: " + receiverPlaceUid + " (Sender_A)."), answer);
             assertEquals(receiverPlaceUid, Ids.of(network, network.getTAPNByName("Receiver").getPlaceByName(receiverPlace.name())));
             String fresh = Ids.of(network, network.getTAPNByName("Sender").getPlaceByName("Sender_A"));
             assertTrue(Integer.parseInt(fresh.substring(1)) >= nextUid, "a fresh uid, never a used one: " + fresh);
 
-            // A place carrying a shared place's uid under another name is refused.
+            // A place carrying a shared place's uid under another name is a new local place with a fresh uid.
             String mediumUid = Ids.of(network, network.getSharedPlaceByName("MediumA"));
             String current = body(call(tab, "getComponent", Map.of("component", "Sender", "format", "xml")).text());
             String renamedShared = current.replace("\"MediumA\"", "\"MediumX\"");
-            String before = TestTabs.snapshot(tab);
-            ToolResult refused = call(tab, "replaceComponent", Map.of("component", "Sender", "xml", renamedShared));
-            assertTrue(refused.isError());
-            assertTrue(refused.text().startsWith("Nothing was changed: Place `MediumX` has uid " + mediumUid + ", the uid of shared place `MediumA`."), refused.text());
-            assertEquals(before, TestTabs.snapshot(tab));
+            answer = ok(tab, "replaceComponent", Map.of("component", "Sender", "xml", renamedShared)).text();
+            assertTrue(answer.contains("whose uid was not theirs: " + mediumUid + " (MediumX)."), answer);
+            TimedPlace mediumX = network.getTAPNByName("Sender").getPlaceByName("MediumX");
+            assertFalse(mediumX.isShared());
+            assertNotEquals(mediumUid, Ids.of(network, mediumX));
+            assertEquals(mediumUid, Ids.of(network, network.getSharedPlaceByName("MediumA")));
         });
     }
 
@@ -311,6 +348,8 @@ class LayoutAndReplaceToolsTest {
     @ParameterizedTest
     @ValueSource(strings = {"intro-example.tapn", "alternating-bit-protocol-components.tapn"})
     void replaceModelRoundTrip(String net) throws Exception {
+        // as in TAPAAL, which starts with the grid on (loading places annotation notes by it)
+        pipe.gui.canvas.Grid.enableGrid();
         PetriNetTab tab = TestTabs.load(net);
         TestTabs.runOnEdt(() -> {
             String title = tab.getTabTitle();

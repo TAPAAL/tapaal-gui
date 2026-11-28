@@ -394,7 +394,6 @@ public final class ReplaceText {
     }
 
     private void execute(Command command) {
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
     }
 }

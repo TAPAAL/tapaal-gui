@@ -20,6 +20,7 @@ public final class ToolRegistry {
     private final Map<String, Tool> tools = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> schemas = new LinkedHashMap<>();
     private Runnable afterCall = () -> { };
+    private Runnable beforeCall = () -> { };
 
     /**
      * Adds a tool.
@@ -73,6 +74,18 @@ public final class ToolRegistry {
 
     public synchronized Runnable afterCall() {
         return afterCall;
+    }
+
+    /**
+     * Sets what the server runs on the EDT before every tool call (for an EDT tool in the same EDT task), and after a
+     * tool that does not run on the EDT instead of {@link #afterCall}: e.g. keeping the user's changes made meanwhile.
+     */
+    public synchronized void setBeforeCall(Runnable beforeCall) {
+        this.beforeCall = beforeCall;
+    }
+
+    public synchronized Runnable beforeCall() {
+        return beforeCall;
     }
 
     /** All tools in registration order. */

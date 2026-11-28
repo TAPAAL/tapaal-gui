@@ -68,8 +68,7 @@ final class DeclarationOps {
     }
 
     private void execute(Command command) {
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
     }
 
     private void line(String text) {

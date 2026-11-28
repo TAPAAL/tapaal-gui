@@ -1,5 +1,6 @@
 package net.tapaal.mcp.edit;
 
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.model.GuiModelManager;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.mcp.model.IdSource;
@@ -33,6 +34,8 @@ import java.util.function.Predicate;
 public final class EditTransaction {
     public static final String IN_SIMULATION = "The net is in simulation mode; stop the simulation (stopSimulation, or the user leaves it) before editing.";
     public static final String VERIFYING = "A verification is running on this net; wait for it to finish, or stop it, before editing.";
+    public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net (a paste?), so it cannot be "
+        + "edited now; ask the user to finish that edit, or to save the net and open it again.";
 
     private static volatile Predicate<PetriNetTab> verificationRunning = tab -> false;
 
@@ -64,32 +67,60 @@ public final class EditTransaction {
         if (tab.isInAnimationMode()) throw new ToolException(IN_SIMULATION);
         if (verificationRunning.test(tab)) throw new ToolException(VERIFYING);
         GuiModelManager manager = tab.guiModelManager;
-        if (manager.inTransaction()) throw new ToolException("TAPAAL is in the middle of another edit of this net; try again.");
+        if (manager.inTransaction()) throw new ToolException(UNFINISHED_EDIT);
 
+        // A half-drawn arc of the user would otherwise connect to elements this edit may remove or replace
+        tab.cancelPendingGesture();
+        Template shown = tab.currentTemplate();
         EditTransaction tx = new EditTransaction(tab);
         manager.startTransaction();
+        boolean done = false;
         try {
             body.run(tx);
+            manager.commit();
+            done = true;
         } catch (ToolException e) {
-            abort(manager);
             return ToolResult.error("Nothing was changed: " + e.getMessage());
         } catch (RuntimeException e) {
-            abort(manager);
             System.err.println("The agent edit of " + tab.getTabTitle() + " failed:");
             e.printStackTrace();
             return ToolResult.error("Nothing was changed: TAPAAL failed while making the edit (" + oneLine(e) + ").");
+        } finally {
+            if (!done) abort(tab, shown);
         }
-        manager.commit();
-        tab.network().buildConstraints();
-        if (tab.drawingSurface() != null) tab.drawingSurface().repaint();
-        return ToolResult.ok(tx.answer());
+        try {
+            tab.network().buildConstraints();
+            if (tab.drawingSurface() != null) tab.drawingSurface().repaint();
+            return ToolResult.ok(tx.answer());
+        } catch (RuntimeException e) {
+            // the edit is committed; an error here would make the agent apply it again
+            System.err.println("Writing the answer to the agent edit of " + tab.getTabTitle() + " failed:");
+            e.printStackTrace();
+            StringBuilder out = new StringBuilder(ReadingTools.header(NetDocument.fromTab(tab)));
+            for (String line : tx.lines) out.append(line).append('\n');
+            return ToolResult.ok(out.append("Done.\n").toString());
+        }
     }
 
-    private static void abort(GuiModelManager manager) {
+    /** Undoes the open transaction and shows the component that was shown before it. */
+    private static void abort(PetriNetTab tab, Template shown) {
         try {
-            manager.abort();
+            tab.guiModelManager.abort();
         } catch (RuntimeException e) {
             System.err.println("Undoing a failed agent edit failed too:");
+            e.printStackTrace();
+        }
+        try {
+            Template now = tab.currentTemplate();
+            if (shown == null || now != null && now.model() == shown.model()) return;
+            for (Template t : tab.allTemplates()) {
+                if (t.model() == shown.model()) {
+                    tab.selectTemplate(t);
+                    tab.getTemplateExplorer().openSelectedTemplate();
+                }
+            }
+        } catch (RuntimeException e) {
+            System.err.println("Showing the component shown before a failed agent edit failed:");
             e.printStackTrace();
         }
     }
@@ -120,6 +151,15 @@ public final class EditTransaction {
 
     /** Adds a command that has already been executed (redo() called) to this edit's undo step. */
     public void record(Command executed) { tab.guiModelManager.addToTransaction(executed); }
+
+    /**
+     * Executes {@code command} (redo()) as part of this edit's undo step. It is recorded first, so a command that throws
+     * halfway through redo() is undone with the rest when the edit is aborted.
+     */
+    public void execute(Command command) {
+        record(command);
+        command.redo();
+    }
 
     /** A line for the answer describing one change, e.g. "Deleted place p7 Buf and its 2 arcs." */
     public void changed(String line) { lines.add(line); }

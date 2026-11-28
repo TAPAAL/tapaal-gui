@@ -56,8 +56,9 @@ public final class LayoutAndReplaceTools {
             new Tool("replaceComponent", GROUP,
                 "Replaces one component of the selected net by the given <net> element, in place: the component keeps its id "
                     + "and its position in the component list. Get the current XML with getComponent format=xml, change it, "
-                    + "and pass it back. Elements keep the uids written in the XML (unless another element of the net has that "
-                    + "uid); elements without a uid get new ones. Shared places and transitions are used by their names and "
+                    + "and pass it back. Keep the uids you got from getComponent; leave uid out on new elements; never invent one "
+                    + "(a uid that is not the element's own in this component gets replaced by a new one, and the answer "
+                    + "says so). Shared places and transitions are used by their names and "
                     + "must be declared in the net (getModel format=xml shows them); constants, color types and variables are "
                     + "the net's. Answers with the component's new element counts, then the net's problems (for example queries "
                     + "that use removed places). One undo step for the user. Use it for big rewrites of a component; prefer "
@@ -75,7 +76,8 @@ public final class LayoutAndReplaceTools {
                 "Replaces the whole selected net (components, shared places and transitions, constants, color types, "
                     + "variables and queries) by the given .tapn document, in place: the tab, its name and its file stay. Get the "
                     + "current XML with getModel format=xml, change it, and pass it back. The net type (timed, colored, "
-                    + "stochastic, game) must stay the same. Uids in the XML are kept; elements without one get new ones. "
+                    + "stochastic, game) must stay the same. Keep the uids you got from getModel; leave uid out on new elements; "
+                    + "never invent one (a uid that is not the element's own gets replaced by a new one, and the answer says so). "
                     + "Answers with what the net now holds, then its problems. One undo step for the user. Use it for rewrites "
                     + "across components or of the declarations; prefer replaceComponent for one component and editNet for "
                     + "small changes.",

@@ -20,6 +20,7 @@ public final class ToolCatalog {
     public static ToolRegistry build(Workspace workspace) {
         ToolRegistry registry = new ToolRegistry();
         ChangeTracker changes = new ChangeTracker();
+        registry.setBeforeCall(() -> changes.collect(workspace));
         registry.setAfterCall(() -> changes.snapshot(workspace));
         for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
         registry.register(EditNet.tool(workspace));

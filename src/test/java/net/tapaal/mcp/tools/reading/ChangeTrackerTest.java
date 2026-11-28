@@ -77,9 +77,10 @@ class ChangeTrackerTest {
         registry = ToolCatalog.build(ws);
     }
 
-    /** One agent call as the server makes it: the tool, then the after-call snapshot, on the EDT. */
+    /** One agent call as the server makes it for an EDT tool: keeping the user's changes, the tool, then the snapshot. */
     private String call(String tool) throws Exception {
         return TestTabs.onEdt(() -> {
+            registry.beforeCall().run();
             String text = registry.get(tool).handler().call(Map.of()).text();
             registry.afterCall().run();
             return text;
@@ -236,5 +237,50 @@ class ChangeTrackerTest {
         assertTrue(lines.get(1).startsWith("  added place "), changes);
         assertEquals("  … and 5 more changes", lines.get(21));
         assertFalse(changes.contains("moved"), changes);
+    }
+
+    @Test
+    void userEditsBeforeAnotherCallAreStillReported() throws Exception {
+        changes();
+        String line = TestTabs.onEdt(() -> {
+            TimedPlaceComponent added = ws.tab().guiModelManager.addNewTimedPlace(ws.tab().getModel(), new Point(600, 600)).result;
+            return "  added place " + uid(added.underlyingPlace()) + " " + added.getName() + " in IntroExample\n";
+        });
+        call("getModel");
+        assertEquals("Changes by the user since your last call:\n" + line, changes());
+        assertEquals("No changes by the user since your last call.\n", changes());
+    }
+
+    @Test
+    void editsInOtherTabsAreCountedAndShownWhenTheTabIsSelected() throws Exception {
+        PetriNetTab abp = TestTabs.load("alternating-bit-protocol-components.tapn");
+        ws.tabs.add(abp);
+        changes();
+        TestTabs.runOnEdt(() -> template(abp, "Sender").model().setActive(false));
+        String changes = changes();
+        assertEquals("Changes by the user since your last call:\n  also changed by the user: tab " + abp.getTabTitle()
+            + " (1 change); select a tab to see its changes\n", changes);
+
+        ws.selected = 1;
+        String sender = TestTabs.onEdt(() -> Ids.of(abp.network(), template(abp, "Sender").model()));
+        assertEquals("Changes by the user since your last call:\n"
+            + "  selected tab changed from " + ws.tabs.get(0).getTabTitle() + " to " + abp.getTabTitle() + "\n"
+            + "  changed component " + sender + " Sender: active yes → no\n", changes());
+    }
+
+    @Test
+    void userEditsDuringALongCallOffTheEdtAreKept() throws Exception {
+        changes();
+        // the server keeps the user's changes after a tool that runs off the EDT, instead of taking a snapshot
+        String line = TestTabs.onEdt(() -> {
+            TimedPlaceComponent p1 = place("P1");
+            var marking = new TimedPlaceMarkingEditCommand(p1, 2);
+            marking.redo();
+            ws.tab().getUndoManager().addNewEdit(marking);
+            registry.beforeCall().run();
+            return "  changed place " + uid(p1.underlyingPlace()) + " P1: tokens 0 → 2\n";
+        });
+        TestTabs.runOnEdt(() -> registry.afterCall().run());
+        assertEquals("Changes by the user since your last call:\n" + line, changes());
     }
 }

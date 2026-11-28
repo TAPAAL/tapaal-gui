@@ -29,12 +29,17 @@ final class ReplaceNetCommand implements Command {
 
     private final PetriNetTab tab;
     private final State before;
-    private final State after;
+    private State after;
 
     ReplaceNetCommand(PetriNetTab tab, State after) {
         this.tab = tab;
         this.before = State.of(tab);
         this.after = after;
+    }
+
+    /** Takes what the tab holds now as the state redo installs (after adjusting the installed net in place). */
+    void captureAfter() {
+        after = State.of(tab);
     }
 
     @Override

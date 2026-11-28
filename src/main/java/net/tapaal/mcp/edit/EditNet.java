@@ -42,13 +42,13 @@ import net.tapaal.gui.petrinet.undo.MakePlaceNewSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakePlaceSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakeTransitionNewSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakeTransitionSharedCommand;
-import net.tapaal.gui.petrinet.undo.MovePetriNetObjectCommand;
 import net.tapaal.gui.petrinet.undo.RemoveTemplateCommand;
 import net.tapaal.gui.petrinet.undo.RenameSharedPlaceCommand;
 import net.tapaal.gui.petrinet.undo.RenameSharedTransitionCommand;
 import net.tapaal.gui.petrinet.undo.RenameTemplateCommand;
 import net.tapaal.gui.petrinet.undo.RenameTimedPlaceCommand;
 import net.tapaal.gui.petrinet.undo.RenameTimedTransitionCommand;
+import net.tapaal.gui.petrinet.undo.TimedPlaceMarkingEditCommand;
 import net.tapaal.gui.petrinet.undo.ToggleTemplateActivationCommand;
 import net.tapaal.gui.petrinet.undo.UnsharePlaceCommand;
 import net.tapaal.gui.petrinet.undo.UnshareTransitionCommand;
@@ -60,6 +60,7 @@ import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.Workspace;
 import dk.aau.cs.util.Tuple;
+import dk.aau.cs.verification.observations.Observation;
 import pipe.gui.canvas.Grid;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.dataLayer.DataLayer;
@@ -77,6 +78,7 @@ import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
 
 import java.awt.Point;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -97,6 +99,9 @@ public final class EditNet {
     static final int STEP = 90;
     private static final int MIN_GAP = 60;
     private static final int MARGIN = 30;
+    /** The most tokens a place may get from one edit, and the largest coordinate (more would freeze the GUI). */
+    static final int MAX_TOKENS = 10_000;
+    static final int MAX_COORDINATE = 100_000;
 
     private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*");
     private static final Pattern COMPONENT_NAME = Pattern.compile("[a-zA-Z][_a-zA-Z0-9]*");
@@ -133,7 +138,7 @@ public final class EditNet {
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
         + "weight (arc), active (component), x, y}; delete {target, alsoDeleteQueries?} (a place or transition takes its "
-        + "arcs with it; deleting an element a query uses is refused unless alsoDeleteQueries is true); share {target, "
+        + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
         + "name?}; addConstant {name, value (integer; a non-integer, or real: true, makes a real constant, stochastic nets "
         + "only)}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). Colored nets only: "
@@ -183,7 +188,7 @@ public final class EditNet {
         + "\"controllable\": {\"type\": \"boolean\", \"description\": \"false: the environment fires it (games).\"}, "
         + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new element.\"}, "
         + "\"component\": {\"type\": \"string\", \"description\": \"Component (id or name) for a new place or transition.\"}, "
-        + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"Number of tokens (age 0).\"}, "
+        + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
         + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
         + "\"urgent\": {\"type\": \"boolean\"}, "
         + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"]}, "
@@ -197,7 +202,8 @@ public final class EditNet {
         + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
         + "\"sharedName\": {\"type\": \"string\"}, "
         + "\"near\": {\"type\": \"string\", \"description\": \"Place the new element next to this element.\"}, "
-        + "\"x\": {\"type\": \"integer\", \"minimum\": 0}, \"y\": {\"type\": \"integer\", \"minimum\": 0}}, "
+        + "\"x\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
+        + "\"y\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}}, "
         + "\"required\": [\"op\"], \"additionalProperties\": false}}}, "
         + "\"required\": [\"operations\"], \"additionalProperties\": false}";
 
@@ -230,6 +236,8 @@ public final class EditNet {
     private final Map<String, Node> asNames = new LinkedHashMap<>();
     private final List<AddedEntry> added = new ArrayList<>();
     private final List<Supplier<String>> report = new ArrayList<>();
+    /** The text of a report line whose element a later operation of this call removed (so it can no longer be described). */
+    private final Map<Supplier<String>, String> ifGone = new IdentityHashMap<>();
     /** New places and transitions without x and y, with the element given as near (or null), placed at the end. */
     private final Map<PlaceTransitionObject, PlaceTransitionObject> toPlace = new LinkedHashMap<>();
     private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
@@ -284,7 +292,13 @@ public final class EditNet {
         }
         placeNewElements();
         IdSource ids = tx.ids();
-        for (Supplier<String> line : report) tx.changed(line.get());
+        for (Supplier<String> line : report) {
+            try {
+                tx.changed(line.get());
+            } catch (RuntimeException gone) {
+                tx.changed(ifGone.getOrDefault(line, "(a change that a later operation of this call undid)"));
+            }
+        }
         for (AddedEntry entry : added) {
             try {
                 ids.of(entry.element);
@@ -328,6 +342,15 @@ public final class EditNet {
     private static Integer integer(Map<?, ?> op, String key) {
         Object value = op.get(key);
         return value instanceof Number n ? n.intValue() : null;
+    }
+
+    /** An integer field that must lie in [0, max]. */
+    private static Integer bounded(Map<?, ?> op, String key, int max) throws ToolException {
+        Object value = op.get(key);
+        if (value instanceof Number n && (n.doubleValue() < 0 || n.doubleValue() > max)) {
+            throw new ToolException("`" + key + "` must be between 0 and " + max + ".");
+        }
+        return integer(op, key);
     }
 
     private static Boolean bool(Map<?, ?> op, String key) {
@@ -520,8 +543,7 @@ public final class EditNet {
     }
 
     private void execute(Command command) {
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
     }
 
     // ---------------------------------------------------------------- values
@@ -608,11 +630,16 @@ public final class EditNet {
             return new IntWeight(n.intValue());
         }
         String text = value.toString().strip();
-        if (text.matches("[0-9]+")) {
+        if (text.matches("[0-9]{1,9}")) {
             if (Integer.parseInt(text) < 1) throw new ToolException("weight must be at least 1.");
             return new IntWeight(Integer.parseInt(text));
         }
-        checkConstants(text, "weight");
+        if (!WORD.matcher(text).matches() || !constants().containsConstantByName(text)) {
+            List<String> names = new ArrayList<>();
+            network.constants().forEach(k -> names.add(k.name()));
+            throw new ToolException("weight must be an integer >= 1 or a constant name, not `" + text + "`; the constants are "
+                + (names.isEmpty() ? "none" : String.join(", ", names)) + ".");
+        }
         return new ConstantWeight(constants().getConstantByName(text));
     }
 
@@ -630,8 +657,8 @@ public final class EditNet {
 
     /** The position given by x and y, or null to place the element automatically. */
     private static Point position(Map<?, ?> op, PlaceTransitionObject current) throws ToolException {
-        Integer x = integer(op, "x");
-        Integer y = integer(op, "y");
+        Integer x = bounded(op, "x", MAX_COORDINATE);
+        Integer y = bounded(op, "y", MAX_COORDINATE);
         if (x == null && y == null) return null;
         if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
         return new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY());
@@ -739,6 +766,17 @@ public final class EditNet {
         return true;
     }
 
+    /** Adds a report line built at the end of the call; {@code gone} is used when its element was removed again. */
+    private void report(Supplier<String> line, String gone) {
+        report.add(line);
+        ifGone.put(line, gone);
+    }
+
+    /** Adds a report line built at the end of the call; if a later operation removes its element, the text as of now is used. */
+    private void report(Supplier<String> line) {
+        report(line, line.get());
+    }
+
     private Supplier<String> at(PlaceTransitionObject object) {
         return () -> " at (" + object.getOriginalX() + ", " + object.getOriginalY() + ")";
     }
@@ -759,7 +797,7 @@ public final class EditNet {
         tab.getNameGenerator().updateTemplateIndex(name);
         TimedArcPetriNet c = template.model();
         defineAs(op, c, null, name);
-        report.add(() -> "Added component " + uid(c) + " " + c.name() + ".");
+        report(() -> "Added component " + uid(c) + " " + c.name() + ".", "Added component " + uid(c) + " " + c.name() + " (deleted again later in this call).");
     }
 
     private void addPlace(Map<?, ?> op) throws ToolException {
@@ -769,7 +807,7 @@ public final class EditNet {
             checkName(name, "place");
             checkFreeIn(c, name);
         }
-        Integer tokens = integer(op, "tokens");
+        Integer tokens = bounded(op, "tokens", MAX_TOKENS);
         lensFields.checkTokens(op, null);
         TimeInvariant invariant = op.get("invariant") == null ? null : invariant(string(op, "invariant"));
         Point at = position(op, null);
@@ -783,7 +821,7 @@ public final class EditNet {
             place.setName(name);
             tab.getNameGenerator().updateIndices(c, name);
         }
-        if (tokens != null && tokens > 0) tab.guiModelManager.addToken(layer, object, tokens);
+        if (tokens != null && tokens > 0) execute(new TimedPlaceMarkingEditCommand(object, tokens));
         if (invariant != null && !invariant.equals(place.invariant())) execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
         List<String> colors = lensFields.placeColors(op, place);
         if (at == null) autoPlace(op, object, c);
@@ -793,7 +831,8 @@ public final class EditNet {
             + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "")
             + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking "));
         Supplier<String> position = at(object);
-        report.add(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".");
+        report(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".",
+            "Added place " + uid(place) + " " + place.name() + where(c) + details + " (deleted again later in this call).");
     }
 
     private void addTransition(Map<?, ?> op) throws ToolException {
@@ -822,7 +861,8 @@ public final class EditNet {
         defineAs(op, transition, c, transition.name());
         Supplier<String> position = at(object);
         String details = (uncontrollable ? ", uncontrollable" : "") + (fields.isEmpty() ? "" : ", " + String.join(", ", fields));
-        report.add(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + details + ".");
+        report(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + details + ".",
+            "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + details + " (deleted again later in this call).");
     }
 
     private void addArc(Map<?, ?> op) throws ToolException {
@@ -873,7 +913,7 @@ public final class EditNet {
         defineAs(op, model, c, null);
         String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
             + (expression != null ? " expression " + LensFields.expressionText(model) : "");
-        report.add(() -> "Added " + describe(model) + details + ".");
+        report(() -> "Added " + describe(model) + details + ".", "Added " + describe(model) + details + " (deleted again later in this call).");
     }
 
     /** The component an arc between these elements goes in; errors when they are in different components. */
@@ -965,7 +1005,7 @@ public final class EditNet {
             }
             changes.add("renamed to " + name);
         }
-        Integer tokens = integer(op, "tokens");
+        Integer tokens = bounded(op, "tokens", MAX_TOKENS);
         if (tokens != null && tokens != place.numberOfTokens()) {
             TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
             if (c == null) {
@@ -974,10 +1014,8 @@ public final class EditNet {
                 c = using.get(0);
             }
             TimedPlaceComponent object = placeObject(place, c);
-            DataLayer layer = template(c).guiModel();
             int old = place.numberOfTokens();
-            if (tokens > old) tab.guiModelManager.addToken(layer, object, tokens - old);
-            else tab.guiModelManager.removeToken(layer, object, old - tokens);
+            execute(new TimedPlaceMarkingEditCommand(object, tokens - old));
             changes.add("tokens " + old + " -> " + tokens);
         }
         if (op.get("invariant") != null) {
@@ -997,7 +1035,7 @@ public final class EditNet {
     private void move(Map<?, ?> op, PlaceTransitionObject object, List<String> changes) throws ToolException {
         Point to = position(op, object);
         if (to.x != object.getOriginalX() || to.y != object.getOriginalY()) {
-            execute(new MovePetriNetObjectCommand(object, to, tab.drawingSurface()));
+            execute(new GridKeepingMove(object, to, tab.drawingSurface()));
             changes.add("moved to (" + to.x + ", " + to.y + ")");
         }
     }
@@ -1091,6 +1129,12 @@ public final class EditNet {
             throw new ToolException(what + " is used by " + (queries.size() == 1 ? "query " : "queries ") + String.join(", ", names)
                 + "; change the " + (queries.size() == 1 ? "query" : "queries") + " first, or pass alsoDeleteQueries: true.");
         }
+        List<String> observations = element instanceof TimedPlace place ? observationsUsing(place, queries) : List.of();
+        if (!observations.isEmpty() && !alsoQueries) {
+            throw new ToolException(what + " is used by " + (observations.size() == 1 ? "observation " : "observations ") + String.join(", ", observations)
+                + "; change " + (observations.size() == 1 ? "it" : "them") + " first, or pass alsoDeleteQueries: true to remove "
+                + (observations.size() == 1 ? "it" : "them") + " with the place.");
+        }
         List<String> deletedQueries = new ArrayList<>();
         for (TAPNQuery q : queries) deletedQueries.add(ids().ofQuery(q) + " \"" + q.getName() + "\"");
 
@@ -1122,6 +1166,7 @@ public final class EditNet {
             }
         }
         if (!deletedQueries.isEmpty()) line += " Also deleted " + (deletedQueries.size() == 1 ? "query " : "queries ") + String.join(", ", deletedQueries) + ".";
+        if (!observations.isEmpty()) line += " Also removed " + (observations.size() == 1 ? "observation " : "observations ") + String.join(", ", observations) + ".";
         String text = line;
         report.add(() -> text);
     }
@@ -1159,6 +1204,20 @@ public final class EditNet {
                 }
             }
             if (uses) result.add(q);
+        }
+        return result;
+    }
+
+    /** "`Name` of query q2 \"Title\"" for each SMC observation using {@code place}, in queries not about to be deleted. */
+    private List<String> observationsUsing(TimedPlace place, List<TAPNQuery> deleted) {
+        List<String> result = new ArrayList<>();
+        for (TAPNQuery q : tab.queries()) {
+            if (q.getSmcSettings() == null || deleted.contains(q)) continue;
+            for (Observation obs : q.getSmcSettings().getObservations()) {
+                if (obs.getExpression() != null && obs.getExpression().containsPlace(place)) {
+                    result.add("`" + obs.getName() + "` of query " + ids().ofQuery(q) + " \"" + q.getName() + "\"");
+                }
+            }
         }
         return result;
     }
@@ -1234,7 +1293,7 @@ public final class EditNet {
             String sharedUid = uid(existing);
             execute(new MakePlaceSharedCommand(c, existing, place, object, tab));
             replaced(place, existing);
-            report.add(() -> what + " joined " + describe(existing) + "; its id is now " + sharedUid
+            report(() -> what + " joined " + describe(existing) + "; its id is now " + sharedUid
                 + (tokens > 0 ? " (the shared place's marking applies; its " + tokens + " tokens were dropped)" : "") + ".");
             return;
         }
@@ -1258,7 +1317,7 @@ public final class EditNet {
         execute(new MakePlaceNewSharedCommand(c, sharedName, place, object, tab, !others.isEmpty()));
         SharedPlace shared = (SharedPlace) object.underlyingPlace();
         // the shared place starts empty; it keeps the place's tokens
-        if (shared.numberOfTokens() < tokens) tab.guiModelManager.addToken(template(c).guiModel(), object, tokens - shared.numberOfTokens());
+        if (shared.numberOfTokens() < tokens) execute(new TimedPlaceMarkingEditCommand(object, tokens - shared.numberOfTokens()));
         replaced(place, shared);
         List<String> joined = new ArrayList<>();
         for (TimedPlace other : others) {
@@ -1268,7 +1327,7 @@ public final class EditNet {
             execute(new MakePlaceSharedCommand(d, shared, local, placeObject(local, d), tab, true));
             replaced(local, shared);
         }
-        report.add(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
+        report(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
             + " (same name) joined it") + ".");
     }
 
@@ -1291,7 +1350,7 @@ public final class EditNet {
                 if (other != t && other.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of " + describe(other) + ".");
             }
             execute(new MakeTransitionSharedCommand(c, existing, t, tab));
-            report.add(() -> what + " joined " + describe(existing) + ".");
+            report(() -> what + " joined " + describe(existing) + ".");
             return;
         }
         if (network.isNameUsedForShared(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of a shared place.");
@@ -1316,7 +1375,7 @@ public final class EditNet {
             joined.add(describe(other));
             execute(new MakeTransitionSharedCommand(other.model(), shared, other, tab));
         }
-        report.add(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
+        report(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
             + " (same name) joined it") + ".");
     }
 
@@ -1357,7 +1416,6 @@ public final class EditNet {
             if (!(onlyHere && name.equals(shared.name()))) checkFreeIn(c, name);
         }
         TimedPlaceComponent object = placeObject(shared, c);
-        DataLayer layer = template(c).guiModel();
         tab.getNameGenerator().add(c);
         String temporary = tab.getNameGenerator().getNewPlaceName(c);
         LocalTimedPlace local = new LocalTimedPlace(temporary, shared.getColorType());
@@ -1368,13 +1426,13 @@ public final class EditNet {
         }
         if (onlyHere) {
             execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
-            if (tokens > 0) tab.guiModelManager.addToken(layer, object, tokens);
+            if (tokens > 0) execute(new TimedPlaceMarkingEditCommand(object, tokens));
         }
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
         if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedPlace(local, temporary, finalName, onlyHere ? shared.name() : null, c));
         replaced(shared, local);
         TimedArcPetriNet component = c;
-        report.add(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
+        report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
             + (onlyHere ? " (the shared place was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
     }
 
@@ -1436,7 +1494,7 @@ public final class EditNet {
         if (onlyHere) execute(new DeleteSharedTransitionCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
         if (!finalName.equals(temporary)) execute(new RenameTimedTransitionCommand(tab, t, temporary, finalName));
-        report.add(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + c.name() + ": it is now local " + describe(t)
+        report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + c.name() + ": it is now local " + describe(t)
             + (onlyHere ? " (the shared transition was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
     }
 }

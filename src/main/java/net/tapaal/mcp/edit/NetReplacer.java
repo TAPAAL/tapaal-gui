@@ -2,7 +2,19 @@ package net.tapaal.mcp.edit;
 
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.TapnXmlLoader;
+import dk.aau.cs.model.tapn.HasUid;
+import dk.aau.cs.model.tapn.LocalTimedPlace;
+import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import dk.aau.cs.model.tapn.TimedInputArc;
+import dk.aau.cs.model.tapn.TimedOutputArc;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import dk.aau.cs.verification.observations.Observation;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.TAPNLens;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.model.ElementResolver;
@@ -16,6 +28,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXParseException;
+import pipe.gui.canvas.Zoomer;
 import pipe.gui.petrinet.PetriNetTab;
 
 import javax.xml.XMLConstants;
@@ -27,9 +40,14 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The bodies of replaceModel and replaceComponent: the XML is read with TAPAAL's own loader into a new network, which
@@ -51,14 +69,16 @@ public final class NetReplacer {
             throw new ToolException("The XML's root element is <" + root.getTagName() + ">; replaceModel takes a .tapn document "
                 + "whose root is <pnml>, as getModel format=xml returns.");
         }
-        raiseNextUid(root, tab.network().nextUid());
+        // The counter stays the tab's (never lowered, never raised by the XML), so no uid is reused or used up
+        root.setAttribute("nextUid", String.valueOf(tab.network().nextUid()));
+        List<String> stripped = keepOwnUids(root, holders(tx, null));
         LoadedModel loaded = load(root.getOwnerDocument());
         TAPNLens lens = loaded.getLens();
         if (!sameLens(lens, tab.lens)) {
             throw new ToolException("The XML is a " + NetSummary.netType(lens) + " but the open net is a " + NetSummary.netType(tab.lens)
                 + "; ask the user to open it as a new net.");
         }
-        install(tx, loaded, new ArrayList<>(loaded.queries()));
+        ReplaceNetCommand command = install(tx, loaded, new ArrayList<>(loaded.queries()));
 
         var network = tab.network();
         tx.changed("Replaced the whole net: " + count(network.allTemplates().size(), "component") + ", "
@@ -67,6 +87,8 @@ public final class NetReplacer {
         for (String message : loaded.getMessages()) {
             tx.changed("Warning from reading the XML: " + message.strip().replaceAll("\\s*\\n\\s*", " "));
         }
+        reportStripped(tx, stripped);
+        checkAfterLoad(tx, command);
     }
 
     public static void replaceComponent(EditTransaction tx, String componentRef, String xml) throws ToolException {
@@ -107,11 +129,9 @@ public final class NetReplacer {
         }
         imported.setAttribute("uid", componentUid);
 
-        Map<String, Element> outside = new HashMap<>();
-        collectUids(full.getDocumentElement(), oldNet, outside);
-        List<String> reassigned = new ArrayList<>();
-        keepUnclashedUids(imported, outside, reassigned);
+        List<String> stripped = keepOwnUids(imported, holders(tx, component));
         full.getDocumentElement().replaceChild(imported, oldNet);
+        full.getDocumentElement().setAttribute("nextUid", String.valueOf(tx.tab().network().nextUid()));
 
         LoadedModel loaded = load(full);
         // Queries come back from the loader with their uids; a query it could not read stays as it was.
@@ -119,25 +139,72 @@ public final class NetReplacer {
         for (TAPNQuery q : loaded.queries()) loadedQueries.put(q.getUid(), q);
         List<TAPNQuery> queries = new ArrayList<>();
         for (TAPNQuery q : current.queries()) queries.add(loadedQueries.getOrDefault(q.getUid(), q));
-        install(tx, loaded, queries);
+        ReplaceNetCommand command = install(tx, loaded, queries);
 
         TimedArcPetriNet replaced = tx.tab().network().getTAPNByName(name);
         tx.changed("Replaced component " + componentUid + " " + name + ": " + count(replaced.places().size(), "place") + ", "
             + count(replaced.transitions().size(), "transition") + ", "
             + count(sizeOf(replaced.inputArcs()) + sizeOf(replaced.outputArcs()) + sizeOf(replaced.inhibitorArcs()) + sizeOf(replaced.transportArcs()), "arc") + ".");
-        if (!reassigned.isEmpty()) {
-            tx.changed("New uids for " + reassigned.size() + (reassigned.size() == 1 ? " element whose uid belongs" : " elements whose uids belong")
-                + " to another element: " + String.join(", ", reassigned) + ".");
+        reportStripped(tx, stripped);
+        for (TAPNQuery q : queries) {
+            if (!loadedQueries.containsKey(q.getUid()) && usesOldPlaces(q, tx.tab().network())) {
+                tx.changed("Query " + tx.ids().ofQuery(q) + " \"" + q.getName() + "\" could not be read for the new component and still "
+                    + "names places of the old one in its inclusion places or observations; fix or replace the query.");
+            }
+        }
+        checkAfterLoad(tx, command);
+    }
+
+    /** True if the query's inclusion places or SMC observations name a place that is not in {@code network}. */
+    private static boolean usesOldPlaces(TAPNQuery q, TimedArcPetriNetNetwork network) {
+        Set<TimedPlace> places = Collections.newSetFromMap(new IdentityHashMap<>());
+        network.sharedPlaces().forEach(places::add);
+        for (TimedArcPetriNet c : network.allTemplates()) places.addAll(c.places());
+        for (TimedPlace p : q.inclusionPlaces().inclusionPlaces()) {
+            if (!places.contains(p)) return true;
+        }
+        if (q.getSmcSettings() == null) return false;
+        for (Observation obs : q.getSmcSettings().getObservations()) {
+            if (obs.getExpression() == null) continue;
+            boolean known = false;
+            for (TimedPlace p : places) known |= obs.getExpression().containsPlace(p);
+            if (!known && obs.getExpression().toXml().contains("<place>")) return true;
+        }
+        return false;
+    }
+
+    /** The checks TAPAAL makes after opening a file: queries no engine can verify go, options are adjusted. */
+    private static void checkAfterLoad(EditTransaction tx, ReplaceNetCommand command) {
+        PetriNetTab tab = tx.tab();
+        String message = PetriNetTab.checkQueriesQuietly(tab);
+        if (!message.isEmpty()) {
+            command.captureAfter();
+            tx.changed(message.strip().replaceAll("\\s*\\n\\s*", " "));
+        }
+        if (!tab.network().isNetDrawable() && tab.network().paintNet()) {
+            tx.changed("Note: the net is now too big for TAPAAL to draw well; the user may want to save it and open it again.");
         }
     }
 
-    private static void install(EditTransaction tx, LoadedModel loaded, List<TAPNQuery> queries) {
+    private static ReplaceNetCommand install(EditTransaction tx, LoadedModel loaded, List<TAPNQuery> queries) {
         PetriNetTab tab = tx.tab();
-        var after = new ReplaceNetCommand.State(loaded.network().content(), new ArrayList<>(loaded.templates()), queries);
+        // Components that stay (same uid) keep their zoom
+        Map<String, Template> old = new HashMap<>();
+        for (Template t : tab.allTemplates()) old.put(t.model().getUid(), t);
+        List<Template> templates = new ArrayList<>();
+        for (Template t : loaded.templates()) {
+            Template before = t.model().getUid() == null ? null : old.get(t.model().getUid());
+            Template kept = before == null ? t : new Template(t.model(), t.guiModel(), new Zoomer(before.zoomer().getPercent()));
+            kept.setHasPositionalInfo(t.getHasPositionalInfo());
+            templates.add(kept);
+        }
+        var after = new ReplaceNetCommand.State(loaded.network().content(), templates, queries);
         ReplaceNetCommand command = new ReplaceNetCommand(tab, after);
-        command.redo();
-        tx.record(command);
+        tx.execute(command);
         tab.network().setNextUid(loaded.network().nextUid());
+        // the uids now in the net count as handed out, so messages about them later say "was deleted"
+        tab.network().assignMissingUids(tab.queries());
+        return command;
     }
 
     /** Parses XML text; external entities and DOCTYPEs are refused. */
@@ -173,42 +240,133 @@ public final class NetReplacer {
         return loaded;
     }
 
-    /** Sets the document's uid counter to at least {@code current}, so uids given while loading are not reused. */
-    private static void raiseNextUid(Element root, int current) {
-        String saved = root.getAttribute("nextUid");
-        int value = saved.matches("[0-9]{1,9}") ? Integer.parseInt(saved) : 0;
-        root.setAttribute("nextUid", String.valueOf(Math.max(value, current)));
+    /**
+     * The elements whose uids the XML may keep, by uid: every element and query of the document, or for a component
+     * only its own component, places, transitions and arcs.
+     */
+    private static Map<String, Object> holders(EditTransaction tx, TimedArcPetriNet only) {
+        Map<String, Object> holders = new HashMap<>();
+        TimedArcPetriNetNetwork network = tx.tab().network();
+        List<HasUid> elements = new ArrayList<>();
+        if (only == null) {
+            network.sharedPlaces().forEach(elements::add);
+            network.sharedTransitions().forEach(elements::add);
+            tx.tab().queries().forEach(elements::add);
+        }
+        for (TimedArcPetriNet c : network.allTemplates()) {
+            if (only != null && c != only) continue;
+            elements.add(c);
+            for (TimedPlace p : c.places()) {
+                if (p instanceof LocalTimedPlace local) elements.add(local);
+            }
+            c.transitions().forEach(elements::add);
+            c.inputArcs().forEach(elements::add);
+            c.outputArcs().forEach(elements::add);
+            c.inhibitorArcs().forEach(elements::add);
+            c.transportArcs().forEach(elements::add);
+        }
+        for (HasUid e : elements) {
+            if (e.getUid() != null) holders.put(e.getUid(), e);
+        }
+        return holders;
     }
 
-    /** Uid → element holding it, in {@code node}'s subtree except {@code skip}'s. */
-    private static void collectUids(Element node, Element skip, Map<String, Element> uids) {
-        if (node == skip) return;
-        if (!node.getAttribute("uid").isEmpty()) uids.putIfAbsent(node.getAttribute("uid"), node);
-        for (Element child : children(node, null)) collectUids(child, skip, uids);
-    }
+    private static final List<String> UID_TAGS = List.of("net", "place", "shared-place", "transition", "shared-transition", "arc", "query");
 
     /**
-     * Removes uids in the new component that another element of the document holds (the element then gets a fresh
-     * one). A place may carry a shared place's uid only under that shared place's name.
+     * Keeps a uid in the XML (under {@code root}, itself included) only where an element of the same kind holds it now;
+     * when several elements of the XML carry it, the one with the holder's name keeps it. Every other uid is removed,
+     * so the element gets a fresh one. Returns "uid (name)" of the removed ones.
      */
-    private static void keepUnclashedUids(Element node, Map<String, Element> outside, List<String> reassigned) throws ToolException {
-        for (Element child : children(node, null)) {
-            String uid = child.getAttribute("uid");
-            Element holder = uid.isEmpty() ? null : outside.get(uid);
-            if (holder != null) {
-                String name = nameOf(child);
-                if ("place".equals(child.getTagName()) && "shared-place".equals(holder.getTagName())) {
-                    if (!nameOf(holder).equals(name)) {
-                        throw new ToolException("Place `" + name + "` has uid " + uid + ", the uid of shared place `" + nameOf(holder)
-                            + "`. A component uses a shared place under the shared place's name; for a new place, leave out its uid.");
-                    }
-                } else {
-                    child.removeAttribute("uid");
-                    reassigned.add(uid + (name.isEmpty() ? "" : " (" + name + ")"));
-                }
+    private static List<String> keepOwnUids(Element root, Map<String, Object> holders) {
+        Set<String> sharedNames = new HashSet<>();
+        for (Element shared : children(root.getOwnerDocument().getDocumentElement(), "shared-place")) sharedNames.add(nameOf(shared));
+        List<Element> withUid = new ArrayList<>();
+        collect(root, withUid);
+        Map<String, List<Element>> candidates = new LinkedHashMap<>();
+        List<String> stripped = new ArrayList<>();
+        for (Element e : withUid) {
+            // a component's use of a shared place: the loader takes the shared place, whatever the uid says
+            if ("place".equals(e.getTagName()) && sharedNames.contains(nameOf(e))) continue;
+            String uid = e.getAttribute("uid");
+            Object holder = holders.get(uid);
+            if (holder != null && sameKind(e.getTagName(), holder)) {
+                candidates.computeIfAbsent(uid, k -> new ArrayList<>()).add(e);
+            } else {
+                strip(e, stripped);
             }
-            keepUnclashedUids(child, outside, reassigned);
         }
+        for (Map.Entry<String, List<Element>> entry : candidates.entrySet()) {
+            List<Element> elements = entry.getValue();
+            if (elements.size() == 1) continue;
+            Set<String> names = holderNames(holders.get(entry.getKey()));
+            // the two halves of a transport arc share its uid
+            int halves = holders.get(entry.getKey()) instanceof TransportArc ? 2 : 1;
+            List<Element> keepers = elements.stream().filter(e -> names.contains(xmlName(e))).limit(halves).toList();
+            if (keepers.isEmpty()) keepers = List.of(elements.get(0));
+            for (Element e : elements) {
+                if (!keepers.contains(e)) strip(e, stripped);
+            }
+        }
+        return stripped;
+    }
+
+    private static void collect(Element node, List<Element> withUid) {
+        if (UID_TAGS.contains(node.getTagName()) && !node.getAttribute("uid").isEmpty()) withUid.add(node);
+        for (Element child : children(node, null)) collect(child, withUid);
+    }
+
+    private static void strip(Element e, List<String> stripped) {
+        String name = xmlName(e);
+        stripped.add(e.getAttribute("uid") + (name.isEmpty() ? "" : " (" + name + ")"));
+        e.removeAttribute("uid");
+    }
+
+    private static boolean sameKind(String tag, Object holder) {
+        return switch (tag) {
+            case "net" -> holder instanceof TimedArcPetriNet;
+            case "place" -> holder instanceof LocalTimedPlace;
+            case "shared-place" -> holder instanceof SharedPlace;
+            case "transition" -> holder instanceof TimedTransition;
+            case "shared-transition" -> holder instanceof SharedTransition;
+            case "arc" -> holder instanceof TimedInputArc || holder instanceof TimedOutputArc || holder instanceof TransportArc;
+            case "query" -> holder instanceof TAPNQuery;
+            default -> false;
+        };
+    }
+
+    /** The name of an element of the XML; for an arc "Source -> Target" by the names of its ends. */
+    private static String xmlName(Element e) {
+        if (!"arc".equals(e.getTagName())) return nameOf(e);
+        Map<String, String> names = new HashMap<>();
+        if (e.getParentNode() instanceof Element net) {
+            for (Element end : children(net, null)) {
+                if ("place".equals(end.getTagName()) || "transition".equals(end.getTagName())) names.put(end.getAttribute("id"), nameOf(end));
+            }
+        }
+        return names.getOrDefault(e.getAttribute("source"), e.getAttribute("source")) + " -> "
+            + names.getOrDefault(e.getAttribute("target"), e.getAttribute("target"));
+    }
+
+    /** The names under which an element of the XML matches {@code holder} (for a transport arc, either half). */
+    private static Set<String> holderNames(Object holder) {
+        if (holder instanceof TransportArc a) {
+            return Set.of(a.source().name() + " -> " + a.transition().name(), a.transition().name() + " -> " + a.destination().name());
+        }
+        if (holder instanceof TimedInputArc a) return Set.of(a.source().name() + " -> " + a.destination().name());
+        if (holder instanceof TimedOutputArc a) return Set.of(a.source().name() + " -> " + a.destination().name());
+        if (holder instanceof TimedArcPetriNet c) return Set.of(c.name());
+        if (holder instanceof TimedPlace p) return Set.of(p.name());
+        if (holder instanceof TimedTransition t) return Set.of(t.name());
+        if (holder instanceof SharedTransition t) return Set.of(t.name());
+        if (holder instanceof TAPNQuery q) return Set.of(q.getName());
+        return Set.of();
+    }
+
+    private static void reportStripped(EditTransaction tx, List<String> stripped) {
+        if (stripped.isEmpty()) return;
+        tx.changed("New uids for " + stripped.size() + (stripped.size() == 1 ? " element" : " elements") + " whose uid was not theirs: "
+            + String.join(", ", stripped) + ". Keep the uids getModel and getComponent show; leave uid out on new elements.");
     }
 
     private static String nameOf(Element element) {
