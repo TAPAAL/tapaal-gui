@@ -362,7 +362,7 @@ class EditNetTest {
             mode.setBoolean(tab, true);
             try {
                 ToolException simulating = assertThrows(ToolException.class, () -> edit(tab, args));
-                assertEquals("Net: " + tab.getTabTitle() + "\nThe net is in simulation mode; call stopSimulation (or ask the user to leave it) before editing.", simulating.getMessage());
+                assertEquals("Net: " + tab.getTabTitle() + "\nThe net is in simulation mode. Ask the user whether to stop the simulation before editing: stopping (stopSimulation) discards the current simulation run.", simulating.getMessage());
             } finally {
                 mode.setBoolean(tab, false);
             }

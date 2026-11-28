@@ -91,7 +91,8 @@ public final class SimulatingTools {
                     + "\"Which tokens a firing consumes when it can choose; default oldest.\"}}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE, args -> startSimulation(workspace, traces, args)),
             new Tool("stopSimulation", GROUP,
-                "Leaves simulation mode as the user's Simulator button does: the net shows its initial marking again and can be edited.",
+                "Leaves simulation mode as the user's Simulator button does: the net shows its initial marking again and can be edited. "
+                    + "This discards the current simulation run, so call it only when the user asked for it or agreed.",
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
                 ThreadMark.EDT, args -> onTab(workspace, SimulatingTools::stopSimulation)),
             new Tool("fire", GROUP,
