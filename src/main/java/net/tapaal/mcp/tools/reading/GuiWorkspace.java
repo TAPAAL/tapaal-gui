@@ -1,0 +1,72 @@
+package net.tapaal.mcp.tools.reading;
+
+import net.tapaal.gui.GuiFrameController;
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.TAPAALGUI;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInhibitorArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedOutputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** The running TAPAAL GUI as a {@link Workspace}: tools act on the selected tab. Call on the EDT. */
+public final class GuiWorkspace implements Workspace {
+
+    @Override
+    public NetDocument selected() throws ToolException {
+        return NetDocument.fromTab(selectedTab());
+    }
+
+    @Override
+    public IdSource ids(NetDocument doc) {
+        return IdSource.forNetwork(doc.network());
+    }
+
+    @Override
+    public EditorContext context() throws ToolException {
+        PetriNetTab tab = selectedTab();
+        List<String> names = new ArrayList<>();
+        for (PetriNetTab t : tabs()) names.add(t.getTabTitle());
+        Template shown = tab.currentTemplate();
+        List<Object> selection = new ArrayList<>();
+        if (tab.drawingSurface() != null && tab.drawingSurface().getSelectionObject() != null) {
+            for (PetriNetObject o : tab.drawingSurface().getSelectionObject().getSelection()) {
+                Object element = underlying(o);
+                if (element != null && selection.stream().noneMatch(e -> e == element)) selection.add(element);
+            }
+        }
+        return new EditorContext(names, tabs().indexOf(tab), NetDocument.fromTab(tab), shown == null ? null : shown.model(), selection);
+    }
+
+    private static Object underlying(PetriNetObject o) {
+        if (o instanceof TimedPlaceComponent p) return p.underlyingPlace();
+        if (o instanceof TimedTransitionComponent t) return t.underlyingTransition();
+        if (o instanceof TimedTransportArcComponent a) return a.underlyingTransportArc();
+        if (o instanceof TimedInhibitorArcComponent a) return a.underlyingTimedInhibitorArc();
+        if (o instanceof TimedInputArcComponent a) return a.underlyingTimedInputArc();
+        if (o instanceof TimedOutputArcComponent a) return a.underlyingArc();
+        return null;
+    }
+
+    private static List<PetriNetTab> tabs() {
+        GuiFrameController controller = TAPAALGUI.getAppGuiController();
+        return controller == null ? List.of() : controller.getTabs();
+    }
+
+    private static PetriNetTab selectedTab() throws ToolException {
+        List<PetriNetTab> tabs = tabs();
+        if (tabs.isEmpty() || TAPAALGUI.getAppGui() == null) throw new ToolException(ReadingTools.NO_NET);
+        int index = TAPAALGUI.getAppGui().getSelectedTabIndex();
+        if (index < 0 || index >= tabs.size()) throw new ToolException(ReadingTools.NO_NET);
+        return tabs.get(index);
+    }
+}

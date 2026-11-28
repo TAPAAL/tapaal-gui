@@ -1,0 +1,128 @@
+package net.tapaal.mcp.model;
+
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * The building blocks on the shipped example nets. Loading a .tapn file creates TAPAAL's GUI components, so like the
+ * other loader tests this needs a display (it does not run with java.awt.headless=true).
+ */
+class ExampleNetsTest {
+
+    @Test
+    void loadedIntroExampleMatchesTheGolden() throws Exception {
+        NetDocument doc = TestNets.load("intro-example.tapn");
+        assertEquals(NetSummaryTest.INTRO_EXAMPLE, NetSummary.model(doc, new TestNets.SequentialIds(doc)));
+        assertEquals("No problems.\n", check(doc));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "alternating-bit-protocol-components.tapn",
+        "alternating-bit-protocol-transport.tapn",
+    })
+    void cleanExamplesHaveNoProblems(String file) throws Exception {
+        assertEquals("No problems.\n", check(TestNets.load(file)));
+    }
+
+    @Test
+    void everyExampleSummaryListsEachElementOnceWithoutEmptyFields() throws Exception {
+        File[] files = new File("src/main/resources/Example nets").listFiles((dir, name) -> name.endsWith(".tapn"));
+        assertNotNull(files);
+        assertTrue(files.length > 20);
+        for (File file : files) {
+            NetDocument doc = TestNets.load(file.getName());
+            var ids = new TestNets.SequentialIds(doc);
+            String documentText = NetSummary.document(doc, ids);
+            assertClean(file.getName(), documentText);
+            for (TimedArcPetriNet c : doc.components()) {
+                String text = NetSummary.component(doc, ids, c);
+                assertClean(file.getName(), text);
+                List<String> uids = new ArrayList<>();
+                c.places().forEach(p -> uids.add(ids.of(p)));
+                c.transitions().forEach(t -> uids.add(ids.of(t)));
+                c.inputArcs().forEach(a -> uids.add(ids.of(a)));
+                c.outputArcs().forEach(a -> uids.add(ids.of(a)));
+                c.inhibitorArcs().forEach(a -> uids.add(ids.of(a)));
+                c.transportArcs().forEach(a -> uids.add(ids.of(a)));
+                for (String uid : uids) {
+                    long lines = text.lines().filter(line -> line.startsWith("  " + uid + " ")).count();
+                    assertEquals(1, lines, file.getName() + " " + c.name() + " " + uid + "\n" + text);
+                }
+            }
+            for (var q : doc.queries()) {
+                assertTrue(documentText.contains("\n  " + ids.ofQuery(q) + " "), file.getName() + " query " + q.getName());
+            }
+            String problems = check(doc);
+            assertFalse(problems.contains("internal check failed"), file.getName() + "\n" + problems);
+        }
+    }
+
+    @Test
+    void coloredStochasticAndGameExamplesShowTheirAttributes() throws Exception {
+        String cpn = summary("cpn-packet.tapn");
+        assertTrue(cpn.startsWith("Type: colored "), cpn);
+        assertTrue(cpn.contains("Color types ("), cpn);
+        assertTrue(cpn.contains(" type "), cpn);
+        assertTrue(cpn.contains(" expr "), cpn);
+
+        String stochastic = summary("stochastic-consumer-producer.tapn");
+        assertTrue(stochastic.startsWith("Type: stochastic "), stochastic);
+        assertTrue(stochastic.contains(" distribution "), stochastic);
+
+        String game = summary("game-harddisk.tapn");
+        assertTrue(game.startsWith("Type: timed-arc Petri net game"), game);
+        assertTrue(game.contains(" uncontrollable"), game);
+    }
+
+    @Test
+    void getModelXmlIsTheSavedFile() throws Exception {
+        NetDocument doc = TestNets.load("intro-example.tapn");
+        String text = ReadingTools.getModel(doc, new TestNets.SequentialIds(doc), "xml");
+        assertTrue(text.startsWith("Net: intro-example\n<?xml"), text);
+        assertTrue(text.contains("id=\"IntroExample\""), text);
+        assertTrue(text.contains("<query "), text);
+    }
+
+    @Test
+    void getComponentXmlIsOneNetElement() throws Exception {
+        NetDocument doc = TestNets.load("alternating-bit-protocol-components.tapn");
+        TimedArcPetriNet second = doc.components().get(1);
+        String text = ReadingTools.getComponent(doc, new TestNets.SequentialIds(doc), second.name(), "xml");
+        assertTrue(text.startsWith("Net: alternating-bit-protocol-components\n<net "), text);
+        assertTrue(text.contains("id=\"" + second.name() + "\""), text);
+        assertEquals(1, text.split("<net ", -1).length - 1, text);
+        assertFalse(text.contains("<shared-place"), text);
+        assertFalse(text.contains("<query"), text);
+    }
+
+    private static String summary(String file) throws Exception {
+        NetDocument doc = TestNets.load(file);
+        return NetSummary.model(doc, new TestNets.SequentialIds(doc));
+    }
+
+    private static String check(NetDocument doc) {
+        return ProblemCollector.render(ProblemCollector.collect(doc, new TestNets.SequentialIds(doc)), doc.components().size() > 1);
+    }
+
+    private static void assertClean(String file, String text) {
+        assertFalse(text.contains("null"), file + "\n" + text);
+        for (String line : text.lines().toList()) {
+            assertEquals(line.stripTrailing(), line, file + ": trailing space in: " + line);
+            // Look only at the fields after "<uid> <name>", so an element named like a field (fireflies has a place "firing") passes
+            String[] parts = line.strip().split("\\s+", 3);
+            if (parts.length == 3) {
+                assertFalse(parts[2].matches("(.*\\s)?(tokens|inv|guard|expr|weight|distribution|type|firing)"), file + ": empty field in: " + line);
+            }
+        }
+    }
+}
