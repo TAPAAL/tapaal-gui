@@ -408,7 +408,7 @@ class LayoutAndReplaceToolsTest {
             int steps = tab.getUndoManager().undoableCount();
             ToolResult result = call(tab, "replaceModel", Map.of("xml", modelXml(colored)));
             assertTrue(result.isError());
-            assertTrue(result.text().matches("Net: " + java.util.regex.Pattern.quote(tab.getTabTitle()) + "\nNothing was changed: The XML is a .*colored.* but the open net is a timed-arc Petri net; ask the user to open it as a new net\\."), result.text());
+            assertTrue(result.text().matches("Net: " + java.util.regex.Pattern.quote(tab.getTabTitle()) + "\nNothing was changed: The XML is a .*colored.* but the open net is a timed-arc Petri net; create a net of that type with newNet, or open the file with openNet\\."), result.text());
             assertEquals(before, TestTabs.snapshot(tab));
             assertEquals(steps, tab.getUndoManager().undoableCount());
         });

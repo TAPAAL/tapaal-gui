@@ -14,6 +14,7 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.verifying.GetTraceTool;
+import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import net.tapaal.mcp.verify.TraceSource;
 import net.tapaal.mcp.verify.VerificationRunner;
 import net.tapaal.mcp.verify.VerifyingTools;
@@ -48,6 +49,7 @@ public final class ToolCatalog {
             Highlights.itemsMayHaveChanged(workspace);
         });
         for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
+        for (Tool tool : WorkspaceTools.all(workspace)) registry.register(tool);
         registry.register(EditNet.tool(workspace));
         for (Tool tool : LayoutAndReplaceTools.all(workspace)) registry.register(tool);
         registry.register(EditQueries.tool(workspace));
@@ -65,7 +67,8 @@ public final class ToolCatalog {
         return "These tools read and edit the Petri net the user has open in TAPAAL; they always act on the selected tab, "
             + "and every answer starts with the name of the net it acted on. Start with getContext, and call it again "
             + "whenever the user says \"this\", \"here\" or \"the selected ...\", or may have changed things: it also "
-            + "reports what the user changed since your last call. Elements are named by ids such as p12 (place), "
+            + "reports what the user changed since your last call. To work on another net, open a shipped example or a file "
+            + "with openNet, or start an empty one with newNet; both open a new tab and select it. Elements are named by ids such as p12 (place), "
             + "t3 (transition), s2 (shared transition), a7 (arc), c1 (component) and q1 (query), shown in every output; "
             + "an id stays the same while the net is open and, once the net is saved, across sessions. Names also work "
             + "where they are unique, and Component.Name works always. Change the net with editNet and put many operations "

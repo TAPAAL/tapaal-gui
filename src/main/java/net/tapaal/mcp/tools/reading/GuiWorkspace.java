@@ -69,6 +69,26 @@ public final class GuiWorkspace implements Workspace {
         return null;
     }
 
+    @Override
+    public List<PetriNetTab> allTabs() {
+        return tabs();
+    }
+
+    @Override
+    public void open(PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
+        GuiFrameController controller = TAPAALGUI.getAppGuiController();
+        if (controller == null) throw new ToolException("TAPAAL has no main window to open the net in.");
+        if (sidePanelsAsPreferred) controller.setEnableSidepanel(tab);
+        controller.openTab(tab);
+    }
+
+    @Override
+    public void select(PetriNetTab tab) throws ToolException {
+        GuiFrameController controller = TAPAALGUI.getAppGuiController();
+        if (controller == null) throw new ToolException("TAPAAL has no main window.");
+        controller.changeToTab(tab);
+    }
+
     private static List<PetriNetTab> tabs() {
         GuiFrameController controller = TAPAALGUI.getAppGuiController();
         return controller == null ? List.of() : controller.getTabs();

@@ -181,46 +181,56 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     }
 
     public static PetriNetTab createNewTabFromInputStream(InputStream file, String name, boolean parentPaintNet) throws Exception {
+        List<String> warnings = new ArrayList<>();
+        PetriNetTab tab = createNewTabQuietly(file, name, parentPaintNet, warnings);
+        if (!warnings.isEmpty()) {
+            new Thread(() -> {
+                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+                StringBuilder message = new StringBuilder("While loading the net we found one or more warnings: \n\n");
+                for (String s : warnings) {
+                    message.append(s).append("\n\n");
+                }
 
+                new MessengerImpl().displayInfoMessage(message.toString(), "Warning");
+            }).start();
+        }
+        checkQueries(tab);
+        return tab;
+    }
+
+    /**
+     * Loads a net into a new tab like {@link #createNewTabFromInputStream(InputStream, String, boolean)}, but shows no
+     * dialog: the loader's warnings are added to {@code warnings}, and the query check
+     * ({@link #checkQueriesQuietly}) is left to the caller.
+     */
+    public static PetriNetTab createNewTabQuietly(InputStream file, String name, boolean parentPaintNet, List<String> warnings) throws Exception {
         try {
             ModelLoader loader = new ModelLoader();
-			LoadedModel loadedModel = loader.load(file);
+            LoadedModel loadedModel = loader.load(file);
 
-			if (loadedModel == null) {
+            if (loadedModel == null) {
                 throw new Exception("Could not open the selected file, as it does not have the correct format.");
-			}
+            }
 
             if (!parentPaintNet || !loadedModel.network().isNetDrawable()) {
                 loadedModel.network().setPaintNet(false);
             }
 
-			if (loadedModel.getMessages().size() != 0) {
-                new Thread(() -> {
-                    TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-                    StringBuilder message = new StringBuilder("While loading the net we found one or more warnings: \n\n");
-                    for (String s : loadedModel.getMessages()) {
-                        message.append(s).append("\n\n");
-                    }
-
-                    new MessengerImpl().displayInfoMessage(message.toString(), "Warning");
-                }).start();
-            }
+            warnings.addAll(loadedModel.getMessages());
 
             PetriNetTab tab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), loadedModel.getLens());
 
-            checkQueries(tab);
-
             tab.setInitialName(name);
 
-			tab.selectFirstElements();
+            tab.selectFirstElements();
 
-			tab.setFile(null);
+            tab.setFile(null);
 
             return tab;
-		} catch (ParseException e) {
+        } catch (ParseException e) {
             throw new Exception("TAPAAL encountered an error while loading the file: " + name + "\n\nPossible explanations:\n  - " + e.getMessage(), e);
         }
-	}
+    }
 
     public static TAPNLens getFileLens(InputStream file) throws Exception {
         ModelLoader loader = new ModelLoader();

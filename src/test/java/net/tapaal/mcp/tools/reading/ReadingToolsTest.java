@@ -85,9 +85,10 @@ class ReadingToolsTest {
     @Test
     void everyToolReportsWhenNoNetIsOpen() {
         for (Tool tool : ToolCatalog.build(new FakeWorkspace(null)).all()) {
+            if (tool.group().equals("workspace")) continue; // openNet and newNet work without a net
             Map<String, Object> args = tool.name().equals("getComponent") ? Map.of("component", "c1") : Map.of();
             ToolException e = assertThrows(ToolException.class, () -> tool.handler().call(args), tool.name());
-            assertEquals("No net is open in TAPAAL. Ask the user to open or create one.", e.getMessage());
+            assertEquals("No net is open in TAPAAL. Open one with openNet or create one with newNet.", e.getMessage());
         }
     }
 

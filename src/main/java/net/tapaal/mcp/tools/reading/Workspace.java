@@ -40,6 +40,25 @@ public interface Workspace {
         }
     }
 
+    /** Every open tab in tab order, for openNet and newNet. Workspaces without real tabs keep the default (none). */
+    default List<PetriNetTab> allTabs() {
+        return List.of();
+    }
+
+    /**
+     * Adds a new tab and selects it, as TAPAAL does for a net the user opens or creates.
+     *
+     * @param sidePanelsAsPreferred show the side panels as the user's preferences say (as TAPAAL's Example nets menu does)
+     */
+    default void open(PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
+        throw new ToolException("TAPAAL cannot open tabs here.");
+    }
+
+    /** Selects an open tab. */
+    default void select(PetriNetTab tab) throws ToolException {
+        throw new ToolException("TAPAAL cannot select tabs here.");
+    }
+
     /** An open tab: {@code key} identifies it (compared with ==), {@code selected} when it is the selected tab. */
     record OpenTab(Object key, NetDocument document, boolean selected) {
     }

@@ -31,6 +31,7 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTACPNExporter;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
+import dk.aau.cs.util.NameTransformer;
 import net.tapaal.Preferences;
 import net.tapaal.gui.petrinet.TAPNLens;
 import net.tapaal.gui.petrinet.Template;
@@ -390,7 +391,9 @@ public final class VerificationRunner implements TraceSource {
     private static boolean prepare(Run run) {
         LoadedModel copy;
         try {
-            copy = new TapnXmlLoader().load(new ByteArrayInputStream(run.xml.getBytes(StandardCharsets.UTF_8)));
+            // TAPAAL wrote these names, so none is transformed; if one were, no "Warning" dialog is shown for the copy
+            copy = NameTransformer.collectingNotices(new ArrayList<>(),
+                () -> new TapnXmlLoader().load(new ByteArrayInputStream(run.xml.getBytes(StandardCharsets.UTF_8))));
             if (copy == null) throw new IllegalStateException("the copy is empty");
         } catch (Exception e) {
             System.err.println("Copying the net for an agent verification failed:");

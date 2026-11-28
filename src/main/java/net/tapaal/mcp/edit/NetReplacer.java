@@ -13,6 +13,7 @@ import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TransportArc;
+import dk.aau.cs.util.NameTransformer;
 import dk.aau.cs.verification.observations.Observation;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.TAPNLens;
@@ -77,7 +78,7 @@ public final class NetReplacer {
         TAPNLens lens = loaded.getLens();
         if (!sameLens(lens, tab.lens)) {
             throw new ToolException("The XML is a " + NetSummary.netType(lens) + " but the open net is a " + NetSummary.netType(tab.lens)
-                + "; ask the user to open it as a new net.");
+                + "; create a net of that type with newNet, or open the file with openNet.");
         }
         ReplaceNetCommand command = install(tx, loaded, new ArrayList<>(loaded.queries()));
 
@@ -255,7 +256,14 @@ public final class NetReplacer {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             TransformerFactory.newInstance().newTransformer().transform(new DOMSource(doc), new StreamResult(bytes));
-            loaded = new TapnXmlLoader().load(new ByteArrayInputStream(bytes.toByteArray()));
+            // a name TAPAAL transforms is reported in the answer, not in a "Warning" dialog
+            List<String> notices = new ArrayList<>();
+            loaded = NameTransformer.collectingNotices(notices, () -> new TapnXmlLoader().load(new ByteArrayInputStream(bytes.toByteArray())));
+            if (loaded != null && !notices.isEmpty()) {
+                List<String> messages = new ArrayList<>(loaded.getMessages());
+                messages.addAll(notices);
+                loaded = new LoadedModel(loaded.network(), loaded.templates(), loaded.queries(), messages, loaded.getLens());
+            }
         } catch (Exception e) {
             String message = e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage().strip();
             throw new ToolException("TAPAAL could not read the XML: " + message);

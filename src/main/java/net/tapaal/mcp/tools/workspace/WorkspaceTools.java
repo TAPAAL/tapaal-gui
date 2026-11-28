@@ -1,0 +1,318 @@
+package net.tapaal.mcp.tools.workspace;
+
+import dk.aau.cs.util.NameTransformer;
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.model.NetSummary;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.swingcomponents.filebrowser.FileBrowser;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+
+/**
+ * openNet and newNet: they open a net in a new tab and select it, through TAPAAL's own loading code, but report what
+ * TAPAAL would show in dialogs (loader warnings, adjusted queries, renamed .xml files) in the answer instead.
+ */
+public final class WorkspaceTools {
+    public static final String GROUP = "workspace";
+    static final String EXAMPLES = "Example nets/";
+
+    private WorkspaceTools() {}
+
+    public static List<Tool> all(Workspace ws) {
+        return List.of(
+            new Tool("openNet", GROUP,
+                "Opens a net in a new tab and selects it, so the following calls act on it. Give example (a net from "
+                    + "TAPAAL's File > Example nets, e.g. \"intro-example\") or path (an absolute path to a .tapn, .xml or "
+                    + ".pnml file). A file that is already open is selected instead. Not an undo step. Answers the tab name, "
+                    + "the net type and the getModel summary without elements.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"example\": {\"type\": \"string\", \"description\": \"Name of a shipped example net, with or without .tapn.\"}, "
+                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a .tapn, .xml or .pnml file.\"}"
+                    + "}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> {
+                    String example = (String) args.get("example");
+                    String path = (String) args.get("path");
+                    if ((example == null) == (path == null)) {
+                        throw new ToolException("Give either example (the name of a shipped example net) or path (an absolute file path).");
+                    }
+                    return ToolResult.ok(example != null ? openExample(ws, example) : openFile(ws, path));
+                }),
+            new Tool("newNet", GROUP,
+                "Creates an empty net with one component in a new tab and selects it, like TAPAAL's File > New. The type "
+                    + "flags are those of the New dialog; stochastic needs timed and no game. Not an undo step.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"name\": {\"type\": \"string\", \"description\": \"Tab name; .tapn is added. Default: New Petri net N.\"}, "
+                    + "\"timed\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Time semantics (timed-arc Petri net).\"}, "
+                    + "\"game\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Game semantics (controllable and uncontrollable transitions).\"}, "
+                    + "\"colored\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Colored tokens.\"}, "
+                    + "\"stochastic\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Stochastic semantics (delay distributions).\"}"
+                    + "}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> ToolResult.ok(newNet(ws, (String) args.get("name"), flag(args, "timed", true), flag(args, "game", false),
+                    flag(args, "colored", false), flag(args, "stochastic", false))))
+        );
+    }
+
+    private static boolean flag(Map<String, Object> args, String name, boolean otherwise) {
+        Object value = args.get(name);
+        return value == null ? otherwise : (Boolean) value;
+    }
+
+    // ---------------------------------------------------------------- openNet
+
+    static String openExample(Workspace ws, String requested) throws ToolException {
+        String wanted = withoutTapn(requested.strip());
+        List<String> names = exampleNames();
+        String name = null;
+        for (String n : names) {
+            if (n.equalsIgnoreCase(wanted)) name = n;
+        }
+        if (name == null) {
+            List<String> close = closeNames(wanted, names);
+            throw new ToolException("There is no example net \"" + requested + "\". "
+                + (close.isEmpty() ? "The example nets are: " + String.join(", ", names) + "." : "Did you mean " + String.join(", ", close) + "?"));
+        }
+        String title = name + ".tapn";
+        for (PetriNetTab tab : ws.allTabs()) {
+            if (tab.getFile() == null && tab.getTabTitle().equals(title)) {
+                ws.select(tab);
+                return answer(ws, tab, "Example net " + name + " was already open in this tab; selected it (it may have changes). "
+                    + "For a fresh copy ask the user to close that tab first.", List.of());
+            }
+        }
+        InputStream in = WorkspaceTools.class.getClassLoader().getResourceAsStream(EXAMPLES + title);
+        if (in == null) throw new ToolException("TAPAAL could not read the example net " + name + ".");
+        List<String> notes = new ArrayList<>();
+        PetriNetTab tab;
+        try (in) {
+            tab = load(in, title, notes);
+        } catch (IOException e) {
+            throw new ToolException("TAPAAL could not read the example net " + name + ": " + e.getMessage());
+        }
+        ws.open(tab, true); // as the Example nets menu does
+        return answer(ws, tab, "Opened example net " + name + " in a new tab and selected it.", notes);
+    }
+
+    static String openFile(Workspace ws, String path) throws ToolException {
+        File file = new File(path.strip());
+        if (!file.isAbsolute()) throw new ToolException("The path " + path + " is not absolute; give the full path of the file.");
+        if (!file.exists()) throw new ToolException("There is no file " + file + ".");
+        if (file.isDirectory()) throw new ToolException(file + " is a folder, not a net file.");
+        if (!file.canRead()) throw new ToolException("TAPAAL cannot read " + file + " (no permission).");
+        String lower = file.getName().toLowerCase(Locale.ROOT);
+        boolean pnml = lower.endsWith(".pnml");
+        boolean xml = lower.endsWith(".xml");
+        if (!pnml && !xml && !lower.endsWith(".tapn")) {
+            throw new ToolException("TAPAAL opens .tapn files (and .xml files of older TAPAAL versions and .pnml files); " + file.getName() + " is none of these.");
+        }
+        for (PetriNetTab tab : ws.allTabs()) {
+            if (tab.getFile() != null && sameFile(tab.getFile(), file)) {
+                ws.select(tab);
+                return answer(ws, tab, "The file was already open in this tab; selected it (it may have unsaved changes).", List.of());
+            }
+        }
+        List<String> notes = new ArrayList<>();
+        PetriNetTab tab;
+        try {
+            if (pnml) {
+                tab = NameTransformer.collectingNotices(notes, () -> PetriNetTab.createNewTabFromPNMLFile(file));
+                if (tab == null) throw new ToolException("TAPAAL could not read " + file + " as PNML.");
+                notes.add("Imported from PNML: saving creates a .tapn file.");
+            } else {
+                String name = xml ? file.getName().substring(0, file.getName().length() - 4) + ".tapn" : file.getName();
+                try (InputStream in = new FileInputStream(file)) {
+                    tab = load(in, name, notes);
+                }
+                if (xml) {
+                    notes.add("TAPAAL now uses .tapn instead of .xml, so the tab is named " + name + " and saving creates a new file; "
+                        + "the user may delete the .xml file afterwards.");
+                } else {
+                    tab.setFile(file);
+                }
+            }
+        } catch (ToolException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ToolException("TAPAAL could not open " + file + ": " + oneLine(e.getMessage() == null ? e.toString() : e.getMessage()));
+        }
+        FileBrowser.userPath = file.getParent(); // as File > Open: the next file dialog starts there
+        if (tab.network().paintNet() && !tab.currentTemplate().getHasPositionalInfo()
+            && tab.currentTemplate().guiModel().getPlaces().length + tab.currentTemplate().guiModel().getTransitions().length > 0) {
+            notes.add("The net has no layout; improveLayout can lay out its components.");
+        }
+        ws.open(tab, false);
+        return answer(ws, tab, "Opened " + file + " in a new tab and selected it.", notes);
+    }
+
+    /** TAPAAL's loading of a .tapn stream into a new tab, with what it would show in dialogs added to {@code notes}. */
+    private static PetriNetTab load(InputStream in, String name, List<String> notes) throws ToolException {
+        PetriNetTab tab;
+        try {
+            tab = NameTransformer.collectingNotices(notes, () -> PetriNetTab.createNewTabQuietly(in, name, true, notes));
+        } catch (Exception e) {
+            String message = e.getMessage() == null ? e.toString() : e.getMessage();
+            throw new ToolException("TAPAAL could not open " + name + ": " + oneLine(message.replaceFirst("(?s)^TAPAAL encountered an error while loading the file: [^\\n]*\\s*", "")));
+        }
+        String queries = PetriNetTab.checkQueriesQuietly(tab);
+        if (!queries.isEmpty()) notes.add(queries);
+        if (!tab.network().paintNet()) notes.add("The net is too big for TAPAAL to draw; the canvas stays empty.");
+        return tab;
+    }
+
+    private static boolean sameFile(File a, File b) {
+        try {
+            return Files.isSameFile(a.toPath(), b.toPath());
+        } catch (IOException e) {
+            return a.getAbsoluteFile().equals(b.getAbsoluteFile());
+        }
+    }
+
+    // ---------------------------------------------------------------- newNet
+
+    static String newNet(Workspace ws, String requestedName, boolean timed, boolean game, boolean colored, boolean stochastic) throws ToolException {
+        if (stochastic && !timed) throw new ToolException("A stochastic net must be timed; TAPAAL has no untimed stochastic nets.");
+        if (stochastic && game) throw new ToolException("A stochastic net cannot be a game; TAPAAL has no stochastic games.");
+        List<String> titles = new ArrayList<>();
+        for (PetriNetTab tab : ws.allTabs()) titles.add(tab.getTabTitle());
+        String title;
+        if (requestedName == null || requestedName.isBlank()) {
+            int n = 1;
+            while (titles.contains("New Petri net " + n + ".tapn")) n++;
+            title = "New Petri net " + n + ".tapn";
+        } else {
+            String name = requestedName.strip();
+            if (name.contains("/") || name.contains("\\")) throw new ToolException("The name " + name + " must not contain / or \\.");
+            title = name.toLowerCase(Locale.ROOT).endsWith(".tapn") ? name : name + ".tapn";
+            if (titles.contains(title)) throw new ToolException("A tab named " + title + " is already open; choose another name.");
+        }
+        PetriNetTab tab = PetriNetTab.createNewEmptyTab(title, timed, game, colored, stochastic);
+        ws.open(tab, false); // as the New dialog does
+        List<String> notes = colored && game ? List.of("No engine verifies colored games; TAPAAL only lets you model them.") : List.of();
+        Template component = tab.allTemplates().iterator().next();
+        return answer(ws, tab, "Created an empty net in a new tab and selected it; its component is " + component.model().name() + ".", notes);
+    }
+
+    // ---------------------------------------------------------------- answers
+
+    /** "Net: tab", what was done, notes, the open tabs, then the document summary (type, components, ..., queries). */
+    private static String answer(Workspace ws, PetriNetTab tab, String done, List<String> notes) throws ToolException {
+        NetDocument doc = NetDocument.fromTab(tab);
+        StringBuilder out = new StringBuilder(ReadingTools.header(doc)).append(done).append('\n');
+        for (String note : notes) out.append("Note: ").append(oneLine(note)).append('\n');
+        Workspace.EditorContext ctx = ws.context();
+        List<String> tabs = new ArrayList<>();
+        for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
+        out.append("Open tabs: ").append(String.join(", ", tabs)).append('\n');
+        out.append(NetSummary.document(doc, ws.ids(doc)));
+        return out.toString();
+    }
+
+    private static String oneLine(String text) {
+        return text.strip().replaceAll("\\s*\\n\\s*", " ");
+    }
+
+    // ---------------------------------------------------------------- example nets
+
+    private static String withoutTapn(String name) {
+        return name.toLowerCase(Locale.ROOT).endsWith(".tapn") ? name.substring(0, name.length() - 5) : name;
+    }
+
+    /** The shipped example nets without .tapn, sorted; read from the resources folder or from TAPAAL's jar. */
+    static List<String> exampleNames() throws ToolException {
+        TreeSet<String> names = new TreeSet<>();
+        try {
+            URL dir = WorkspaceTools.class.getClassLoader().getResource(EXAMPLES);
+            if (dir != null && "file".equals(dir.getProtocol())) {
+                String[] files = new File(dir.toURI()).list();
+                if (files != null) {
+                    for (String f : files) {
+                        if (f.toLowerCase(Locale.ROOT).endsWith(".tapn")) names.add(withoutTapn(f));
+                    }
+                }
+            } else {
+                JarFile jar;
+                if (dir != null && "jar".equals(dir.getProtocol())) {
+                    URLConnection connection = dir.openConnection();
+                    connection.setUseCaches(false);
+                    jar = ((JarURLConnection) connection).getJarFile();
+                } else {
+                    jar = new JarFile(new File(WorkspaceTools.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+                }
+                try (jar) {
+                    Enumeration<JarEntry> entries = jar.entries();
+                    while (entries.hasMoreElements()) {
+                        String entry = entries.nextElement().getName();
+                        if (!entry.startsWith(EXAMPLES)) continue;
+                        String f = entry.substring(EXAMPLES.length());
+                        if (!f.contains("/") && f.toLowerCase(Locale.ROOT).endsWith(".tapn")) names.add(withoutTapn(f));
+                    }
+                }
+            }
+        } catch (IOException | URISyntaxException | RuntimeException e) {
+            throw new ToolException("TAPAAL could not list its example nets (" + e.getMessage() + ").");
+        }
+        if (names.isEmpty()) throw new ToolException("TAPAAL could not find its example nets.");
+        return new ArrayList<>(names);
+    }
+
+    /** Example names that contain the wanted name or a word of it, or are a few edits away; at most 5. */
+    static List<String> closeNames(String wanted, List<String> names) {
+        String w = normalize(wanted);
+        List<String> close = new ArrayList<>();
+        for (String name : names) {
+            String n = normalize(name);
+            boolean shareWord = false;
+            for (String word : w.split(" ")) {
+                if (word.length() >= 3 && n.contains(word)) shareWord = true;
+            }
+            if (!w.isEmpty() && (n.contains(w) || w.contains(n) || shareWord || distance(n, w) <= Math.max(2, w.length() / 4))) {
+                close.add(name);
+            }
+        }
+        return close.size() > 5 ? close.subList(0, 5) : close;
+    }
+
+    private static String normalize(String s) {
+        return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").strip();
+    }
+
+    private static int distance(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        int[] cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                cur[j] = Math.min(Math.min(cur[j - 1], prev[j]) + 1, prev[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+            }
+            int[] t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[b.length()];
+    }
+}

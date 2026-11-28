@@ -28,7 +28,7 @@ import java.util.Map;
  */
 public final class ReadingTools {
     public static final String GROUP = "reading";
-    public static final String NO_NET = "No net is open in TAPAAL. Ask the user to open or create one.";
+    public static final String NO_NET = "No net is open in TAPAAL. Open one with openNet or create one with newNet.";
 
     private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"xml\"], \"default\": \"summary\","
         + " \"description\": \"summary (default): compact text with element ids. xml: the .tapn file text, only when you need layout or exact file content.\"}";

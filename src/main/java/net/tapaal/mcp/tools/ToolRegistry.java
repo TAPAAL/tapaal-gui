@@ -14,7 +14,7 @@ import net.tapaal.mcp.json.JsonSchema;
  * Registration checks each tool up front so a broken tool fails at startup, not when an agent calls it.
  */
 public final class ToolRegistry {
-    public static final List<String> GROUPS = List.of("reading", "editing", "verifying", "simulating", "explaining");
+    public static final List<String> GROUPS = List.of("reading", "workspace", "editing", "verifying", "simulating", "explaining");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
     private final Map<String, Tool> tools = new LinkedHashMap<>();
