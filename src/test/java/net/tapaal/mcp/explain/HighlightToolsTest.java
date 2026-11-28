@@ -1,8 +1,12 @@
 package net.tapaal.mcp.explain;
 
+import dk.aau.cs.model.tapn.LocalTimedPlace;
+import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
 import net.tapaal.gui.petrinet.Template;
+import net.tapaal.gui.petrinet.undo.Command;
+import net.tapaal.gui.petrinet.undo.UnsharePlaceCommand;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.widgets.QueryPane;
 import net.tapaal.mcp.edit.TestTabs;
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 
 import java.awt.Point;
 import java.awt.geom.Point2D;
@@ -194,6 +199,32 @@ class HighlightToolsTest {
             tab.getUndoManager().undo();
             assertTrue(h.exists(h.items().get(0)), "undo brings the same place back");
             assertEquals(List.of(1, 2), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
+        });
+    }
+
+    @Test
+    void aSharedPlaceKeepsItsBadgeWhenTheUserUnsharesAndUndoes() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            TimedArcPetriNet sender = component(tab, "Sender");
+            Highlights.showComponent(tab, sender);
+            ok(registry, "highlight", "{\"items\": [{\"target\": \"MediumC\"}]}");
+            Highlights h = Highlights.existing(tab);
+            SharedPlace mediumC = (SharedPlace) tab.network().getSharedPlaceByName("MediumC");
+            assertSame(mediumC, h.items().get(0).target());
+            assertEquals(List.of(1), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
+
+            // The user unshares MediumC in Sender, as the place editor does, and undoes that: the drawn place stands
+            // for another model object each time while the canvas keeps the same number of objects.
+            TimedPlaceComponent drawn = (TimedPlaceComponent) tab.currentTemplate().guiModel().getPlaceByName("MediumC");
+            Command unshare = new UnsharePlaceCommand(sender, mediumC, new LocalTimedPlace("MediumC_local"), drawn);
+            unshare.redo();
+            assertEquals(List.of(), h.overlay().badges(), "the local place is not the highlighted shared place");
+            unshare.undo();
+            assertSame(mediumC, drawn.underlyingPlace());
+            assertEquals(List.of(1), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList(),
+                "the shared place is drawn again and has its badge");
         });
     }
 

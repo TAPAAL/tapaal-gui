@@ -25,6 +25,7 @@ import java.awt.event.ComponentListener;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,17 +72,6 @@ public final class HighlightOverlay extends JComponent {
     record Badge(int number, Point centre) {
     }
 
-    /** The drawn objects of each item on the shown component, built for {@link #drawnFor}; rebuilt when it is stale. */
-    private final Map<Highlights.Item, List<PetriNetObject>> drawn = new HashMap<>();
-    private Object drawnModel;
-    private int drawnObjects = -1;
-    private boolean itemsChanged = true;
-
-    /** The items changed: the drawn objects are found again at the next paint. */
-    void itemsChanged() {
-        itemsChanged = true;
-    }
-
     /** The badges on the shown component, in item order. */
     List<Badge> badges() {
         List<Badge> result = new ArrayList<>();
@@ -91,7 +81,7 @@ public final class HighlightOverlay extends JComponent {
         Rectangle visible = getVisibleRect();
         Map<Point, Integer> taken = new HashMap<>();
         List<Highlights.Item> items = highlights.items();
-        findDrawn(items, shown, surface);
+        Map<Highlights.Item, List<PetriNetObject>> drawn = findDrawn(items, shown, surface);
         for (Highlights.Item item : items) {
             if (!highlights.exists(item)) continue;
             if (item.target() == shown.model()) {
@@ -109,26 +99,26 @@ public final class HighlightOverlay extends JComponent {
     }
 
     /**
-     * Finds the drawn objects of the items on the shown component, unless the items, the shown drawing and its number
-     * of objects are what they were at the last paint. Items of another component, queries and components are skipped.
+     * The drawn objects of the items on the shown component, found again at every paint: a drawn object can come to
+     * stand for another model object (sharing or unsharing a place, and undoing that) without anything else changing.
+     * Items of another component, queries and components are skipped.
      */
-    private void findDrawn(List<Highlights.Item> items, Template shown, DrawingSurfaceImpl surface) {
-        Object model = surface.getGuiModel();
-        List<PetriNetObject> objects = new ArrayList<>();
-        for (PetriNetObject o : surface.getGuiModel().getPetriNetObjects()) objects.add(o);
-        if (!itemsChanged && model == drawnModel && objects.size() == drawnObjects) return;
-        itemsChanged = false;
-        drawnModel = model;
-        drawnObjects = objects.size();
-        drawn.clear();
+    private static Map<Highlights.Item, List<PetriNetObject>> findDrawn(List<Highlights.Item> items, Template shown, DrawingSurfaceImpl surface) {
+        Map<Highlights.Item, List<PetriNetObject>> drawn = new IdentityHashMap<>();
+        List<Highlights.Item> wanted = new ArrayList<>();
         for (Highlights.Item item : items) {
             Object target = item.target();
             if (target instanceof net.tapaal.gui.petrinet.verification.TAPNQuery || target instanceof dk.aau.cs.model.tapn.TimedArcPetriNet) continue;
             if (item.component() != null && item.component() != shown.model()) continue;
-            List<PetriNetObject> found = new ArrayList<>();
-            for (PetriNetObject o : objects) if (Highlights.shows(o, target)) found.add(o);
-            if (!found.isEmpty()) drawn.put(item, found);
+            wanted.add(item);
         }
+        if (wanted.isEmpty()) return drawn;
+        for (PetriNetObject o : surface.getGuiModel().getPetriNetObjects()) {
+            for (Highlights.Item item : wanted) {
+                if (Highlights.shows(o, item.target())) drawn.computeIfAbsent(item, k -> new ArrayList<>()).add(o);
+            }
+        }
+        return drawn;
     }
 
     /** The point, moved right past the badges already at it, so two items on one element do not hide each other. */

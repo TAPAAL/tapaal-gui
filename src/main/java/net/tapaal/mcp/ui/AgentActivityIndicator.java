@@ -1,28 +1,37 @@
 package net.tapaal.mcp.ui;
 
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Container;
 import java.awt.Cursor;
+import java.awt.Dimension;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.UIManager;
 
 import net.tapaal.mcp.server.AgentActivity;
 import net.tapaal.mcp.server.McpServerController;
 
 /**
  * The agent's state in the status bar: "Agent: connected", "Agent: working — editNet", "Agent: idle" or "Agent: stopped
- * by you"; hidden while the agent endpoint is off. A click opens the {@link AgentActivityWindow}; a right-click offers
+ * by you", or its verification run ({@link AgentRunIndicator}); hidden while the agent endpoint is off. A click opens the {@link AgentActivityWindow}; a right-click offers
  * Stop agent / Let the agent continue. Call on the EDT.
  */
 public final class AgentActivityIndicator {
     /** How often "connected" is checked again, so it turns into "idle" once the agent is quiet for a while. */
     private static final int REFRESH_MILLIS = 30_000;
+
+    /** The longest label; the rest is in its tooltip. */
+    private static final int MAX_CHARS = 40;
 
     private static final JLabel LABEL = new JLabel();
     private static final AtomicBoolean PENDING = new AtomicBoolean();
@@ -36,8 +45,17 @@ public final class AgentActivityIndicator {
     public static void install(JPanel slot) {
         if (installed) return;
         installed = true;
-        slot.add(AgentRunIndicator.PANEL);
-        slot.add(LABEL);
+        // One agent area: the label (truncated with "..." when the row is short), then the run's busy bar and Stop;
+        // a line and a gap separate it from what follows in the status bar.
+        slot.setLayout(new BorderLayout(4, 0));
+        Color line = UIManager.getColor("Separator.foreground");
+        slot.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 4, 0, 8),
+            BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, line == null ? Color.GRAY : line),
+                BorderFactory.createEmptyBorder(0, 0, 0, 8))));
+        slot.add(LABEL, BorderLayout.CENTER);
+        slot.add(AgentRunIndicator.PANEL, BorderLayout.EAST);
+        LABEL.setMinimumSize(new Dimension(0, 0));
+        slot.setVisible(false);
         LABEL.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         LABEL.addMouseListener(new MouseAdapter() {
             @Override
@@ -70,22 +88,35 @@ public final class AgentActivityIndicator {
         return McpServerController.getInstance().activity();
     }
 
-    private static void refresh() {
+    /** Puts the agent's state, or its verification run, in the label. */
+    static void refresh() {
         boolean on = McpServerController.getInstance().isRunning();
         if (on != TIMER.isRunning()) {
             if (on) TIMER.start(); else TIMER.stop();
         }
         AgentActivity a = activity();
-        String text = a.status(System.currentTimeMillis());
+        String own = a.status(System.currentTimeMillis());
+        String run = AgentRunIndicator.text();
+        // A run replaces the agent's state while it goes (also "working — verifyQueries"); its summary afterwards
+        // replaces only "connected" or "idle".
+        boolean showRun = run != null && !a.isStopped() && (AgentRunIndicator.isRunning() || !own.startsWith("Agent: working"));
+        String full = showRun ? "Agent: " + run : own;
         String client = a.clientName();
-        LABEL.setToolTipText((client == null ? "" : "Connected client: " + client + ". ")
+        LABEL.setToolTipText((showRun ? AgentRunIndicator.tooltip() + ". " : full.length() > MAX_CHARS ? full + ". " : "")
+            + (client == null ? "" : "Connected client: " + client + ". ")
             + "Click for the agent's recent calls; right-click to stop the agent");
-        if (text.equals(LABEL.getText()) && LABEL.isVisible() == on) return;
+        String text = full.length() > MAX_CHARS ? full.substring(0, MAX_CHARS - 1) + "…" : full;
+        boolean visible = on || run != null;
+        if (text.equals(LABEL.getText()) && LABEL.isVisible() == visible) return;
         LABEL.setText(text);
-        LABEL.setVisible(on);
-        if (LABEL.getParent() != null) {
-            LABEL.getParent().revalidate();
-            LABEL.getParent().repaint();
+        LABEL.setVisible(visible);
+        Container slot = LABEL.getParent();
+        if (slot != null) {
+            slot.setVisible(visible);
+            if (slot.getParent() != null) {
+                slot.getParent().revalidate();
+                slot.getParent().repaint();
+            }
         }
     }
 

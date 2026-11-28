@@ -489,8 +489,9 @@ public final class VerificationRunner implements TraceSource {
         run.set(i, outcome(run.id, queued.queryUid(), queued.queryName(), QueryOutcome.Status.RUNNING));
         SwingUtilities.invokeLater(() -> {
             if (!run.isFinished()) {
-                AgentRunIndicator.running("Agent verifying " + queued.queryUid() + " \"" + queued.queryName() + "\" ("
-                    + (i + 1) + " of " + run.outcomes.length + ")", () -> stop(run));
+                String count = " (" + (i + 1) + " of " + run.outcomes.length + ")";
+                AgentRunIndicator.running("verifying " + queued.queryUid() + count,
+                    "Verifying " + queued.queryUid() + " \"" + queued.queryName() + "\"" + count, () -> stop(run));
             }
         });
 
@@ -702,7 +703,7 @@ public final class VerificationRunner implements TraceSource {
             parts.add(o.queryUid() + " " + what);
         }
         String text = String.join(", ", parts.size() > 4 ? parts.subList(0, 4) : parts) + (parts.size() > 4 ? ", ..." : "");
-        return "Agent run " + run.id + ": " + text;
+        return "run " + run.id + ": " + text;
     }
 
     /** The engine object for an engine option, reporting to the messenger. */

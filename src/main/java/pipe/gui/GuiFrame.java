@@ -13,6 +13,7 @@ import java.awt.FlowLayout;
 import java.awt.Toolkit;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +70,8 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     private final StatusBar statusBar;
     /** Where the agent's verification indicator is shown, next to the status bar text. */
     private final JPanel agentStatusSlot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+    /** The width TAPAAL's status text keeps left of the agent area and the net type, when the window is wide enough. */
+    private static final int STATUS_MIN_WIDTH = 250;
     private JMenuBar menuBar;
     private JMenu drawMenu;
     private JMenu animateMenu;
@@ -577,9 +580,18 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         colorFeatureOptions.addActionListener(changeColorFeatureAction);
         stochasticFeatureOptions.addActionListener(changeStochasticFeatureAction);
 
-        // The agent slot and the net type get the width they need; the status text gets the rest (a half of the
-        // row, as before, could clip the agent's run indicator out of sight).
-        JPanel rightPanel = new JPanel(new BorderLayout());
+        // The agent area and the net type get the width they need, but the status text keeps at least
+        // STATUS_MIN_WIDTH while the row allows: the agent area's label is then truncated.
+        JPanel rightPanel = new JPanel(new BorderLayout()) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension preferred = super.getPreferredSize();
+                Container row = getParent();
+                if (row == null || row.getWidth() == 0) return preferred;
+                int width = Math.max(featurePanel.getPreferredSize().width, Math.min(preferred.width, row.getWidth() - STATUS_MIN_WIDTH));
+                return new Dimension(width, preferred.height);
+            }
+        };
         rightPanel.add(agentStatusSlot, BorderLayout.CENTER);
         rightPanel.add(featurePanel, BorderLayout.EAST);
         AgentActivityIndicator.install(agentStatusSlot);
