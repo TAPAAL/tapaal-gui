@@ -67,6 +67,8 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     private final ExtendedJTabbedPane<PetriNetTab> appTab;
 
     private final StatusBar statusBar;
+    /** Where the agent's verification indicator is shown, next to the status bar text. */
+    private final JPanel agentStatusSlot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
     private JMenuBar menuBar;
     private JMenu drawMenu;
     private JMenu animateMenu;
@@ -575,9 +577,13 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         colorFeatureOptions.addActionListener(changeColorFeatureAction);
         stochasticFeatureOptions.addActionListener(changeStochasticFeatureAction);
 
+        JPanel statusPanel = new JPanel(new BorderLayout());
+        statusPanel.add(statusBar, BorderLayout.CENTER);
+        statusPanel.add(agentStatusSlot, BorderLayout.EAST);
+
         JPanel bottomPanel = new JPanel();
         bottomPanel.setLayout(new GridLayout(1, 2));
-        bottomPanel.add(statusBar);
+        bottomPanel.add(statusPanel);
         bottomPanel.add(featurePanel);
         getContentPane().add(bottomPanel, BorderLayout.PAGE_END);
 
@@ -1591,6 +1597,10 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         a.setUndecorated(true);
         a.setVisible(true);
         a.dispose();
+    }
+
+    public JPanel getAgentStatusSlot() {
+        return agentStatusSlot;
     }
 
     @Override

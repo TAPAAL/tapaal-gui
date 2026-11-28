@@ -83,6 +83,14 @@ test {
     systemProperty 'java.awt.headless', 'true'
     // Keep tests away from the user's saved TAPAAL settings (see net.tapaal.Preferences.NODE_PROPERTY)
     systemProperty 'tapaal.prefs.node', 'tapaal-test'
+    // The test JVM writes temp files (engine input, reduced nets) where the build JVM does
+    systemProperty 'java.io.tmpdir', System.getProperty('java.io.tmpdir')
+    // Engine-tagged tests run the engines built next to this repo (<dir>/verifydtapn/build-release/...); override with -Ptapaal.test.engineDir=...
+    systemProperty 'tapaal.test.engineDir', findProperty('tapaal.test.engineDir') ?: {
+        def dir = projectDir.parentFile
+        while (dir != null && !new File(dir, 'verifydtapn').isDirectory()) dir = dir.parentFile
+        (dir ?: projectDir.parentFile).absolutePath
+    }()
     useJUnitPlatform {
         excludeTags 'gui'
     }

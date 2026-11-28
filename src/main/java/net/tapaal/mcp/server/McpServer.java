@@ -554,7 +554,8 @@ public final class McpServer {
             + "). This is a bug in TAPAAL; the details are in TAPAAL's log.");
     }
 
-    static String visibleModalDialogTitle() {
+    /** The title of a visible modal dialog of TAPAAL, or null when none is shown (always null headless). */
+    public static String visibleModalDialogTitle() {
         if (GraphicsEnvironment.isHeadless()) {
             return null;
         }

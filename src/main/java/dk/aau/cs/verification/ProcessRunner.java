@@ -4,6 +4,8 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import com.sun.jna.Platform;
 import dk.aau.cs.debug.Logger;
@@ -14,7 +16,7 @@ public class ProcessRunner {
 	private final String file;
 	private final String arguments;
 	private long runningTime = 0;
-	private Process process;
+	private volatile Process process;
 	private BufferedReader bufferedReaderStdout;
 	private BufferedReader bufferedReaderStderr;
 
@@ -55,9 +57,16 @@ public class ProcessRunner {
 		return error;
 	}
 
+	/** Stops the engine process and its children; one that ignores the request is killed forcibly after 2 seconds. */
 	public void kill() {
-		if (process != null) {
-			process.destroy();
+		Process p = process;
+		if (p != null) {
+			p.descendants().forEach(ProcessHandle::destroy);
+			p.destroy();
+			CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> {
+				p.descendants().forEach(ProcessHandle::destroyForcibly);
+				if (p.isAlive()) p.destroyForcibly();
+			});
 		}
 	}
 
@@ -89,7 +98,10 @@ public class ProcessRunner {
 		try {
 			process.waitFor();
 		} catch (InterruptedException e) {
+			// a cancelled verification: the engine must not keep running without anyone waiting for it
+			kill();
 			error = true;
+			Thread.currentThread().interrupt(); // so a later engine run of the same cancelled verification stops too
 			return;
 		}
 		endTimeMs = System.currentTimeMillis();

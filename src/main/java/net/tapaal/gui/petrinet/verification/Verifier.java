@@ -378,16 +378,25 @@ public class Verifier {
     }
 
     public static void createTempFile() {
+        createTempFile(new MessengerImpl());
+    }
+
+    /** Creates the reduced-net file if there is none yet; a failure is reported to {@code messenger}. */
+    public static void createTempFile(dk.aau.cs.Messenger messenger) {
         try {
             if (reducedNetTempFile == null) {
                 reducedNetTempFile = File.createTempFile("reduced-", ".pnml");
             }
         } catch (IOException e) {
-            new MessengerImpl().displayErrorMessage(
+            messenger.displayErrorMessage(
                 e.getMessage(),
                 "Error");
-            return;
         }
+    }
+
+    /** Whether the reduced-net file exists, so {@link #getReducedNetFilePath()} can be called. */
+    public static boolean hasReducedNetFile() {
+        return reducedNetTempFile != null;
     }
 
     public static RunVerificationBase runVerifyTAPNSilent(

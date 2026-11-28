@@ -12,6 +12,8 @@ import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.verifying.GetTraceTool;
 import net.tapaal.mcp.verify.TraceSource;
+import net.tapaal.mcp.verify.VerificationRunner;
+import net.tapaal.mcp.verify.VerifyingTools;
 
 import java.util.function.Supplier;
 
@@ -23,8 +25,10 @@ public final class ToolCatalog {
         return build(new GuiWorkspace());
     }
 
+    /** The catalog with getTrace reading the outcomes of the verifying tools' runs. */
     public static ToolRegistry build(Workspace workspace) {
-        return build(workspace, () -> null);
+        VerificationRunner runner = new VerificationRunner(workspace);
+        return build(workspace, () -> runner);
     }
 
     /** @param traces where getTrace finds verification outcomes; supplying null means no query has been verified */
@@ -39,6 +43,7 @@ public final class ToolCatalog {
         registry.register(EditQueries.tool(workspace));
         registry.register(ReplaceText.tool(workspace));
         for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
+        for (Tool tool : VerifyingTools.all(workspace, new VerificationRunner(workspace))) registry.register(tool);
         registry.register(GetTraceTool.tool(workspace, traces));
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         return registry;

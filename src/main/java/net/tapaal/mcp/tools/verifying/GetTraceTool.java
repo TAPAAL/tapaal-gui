@@ -89,7 +89,9 @@ public final class GetTraceTool {
         }
         if (outcome.trace() == null) throw new ToolException(noTrace(uid, outcome, query));
 
-        IdSource traceIds = !outcome.traceOnUnfoldedNet() && outcome.traceNetwork() == doc.network() ? ids : null;
+        // A run verifies a copy of the net made when it started, with the same uids as the user's net
+        IdSource traceIds = outcome.traceOnUnfoldedNet() ? null
+            : outcome.traceNetwork() == doc.network() ? ids : IdSource.forNetwork(outcome.traceNetwork());
         return TraceText.render(outcome, traceIds, page, pageSize, full);
     }
 
