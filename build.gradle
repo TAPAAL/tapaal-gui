@@ -88,8 +88,11 @@ test {
     // Engine-tagged tests run the engines in a folder 'engines' next to this repo (the binaries side by side), else the
     // engines built next to this repo (<dir>/verifydtapn/build-release/...); override with -Ptapaal.test.engineDir=...
     systemProperty 'tapaal.test.engineDir', findProperty('tapaal.test.engineDir') ?: {
-        def engines = new File(projectDir.parentFile, 'engines')
-        if (engines.isDirectory()) return engines.absolutePath
+        // Nearest 'engines' folder of engine binaries above the project (also from a git worktree inside it)
+        for (def up = projectDir.parentFile; up != null; up = up.parentFile) {
+            def engines = new File(up, 'engines')
+            if (engines.isDirectory()) return engines.absolutePath
+        }
         def dir = projectDir.parentFile
         while (dir != null && !new File(dir, 'verifydtapn').isDirectory()) dir = dir.parentFile
         (dir ?: projectDir.parentFile).absolutePath
