@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class VerifyingTools {
     public static final String GROUP = "verifying";
-    public static final int MAX_WAIT_SECONDS = 120;
+    /** Below the usual 60-second tool-call timeout of MCP clients. */
+    public static final int MAX_WAIT_SECONDS = 55;
     static final int DEFAULT_WAIT_SECONDS = 30;
     /** How long stopVerification waits for the engine to end. */
     private static final long STOP_WAIT_MILLIS = 10_000;
@@ -188,7 +189,8 @@ public final class VerifyingTools {
 
     /** The answer for a run, as in the class comment. Call on the EDT. */
     static String render(VerificationRunner.Run run, String firstLine) {
-        StringBuilder out = new StringBuilder(ReadingTools.header(NetDocument.fromTab(run.tab())));
+        PetriNetTab tab = run.tab();
+        StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
         if (firstLine != null) out.append(firstLine).append('\n');
         out.append("Run ").append(run.id()).append(":\n");
         boolean unfinished = false;

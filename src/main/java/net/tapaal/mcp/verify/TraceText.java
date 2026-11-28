@@ -57,6 +57,8 @@ public final class TraceText {
     private final boolean concrete;
     private final boolean qualify;
     private final List<TimedPlace> places = new ArrayList<>();
+    /** A colored firing without its marking: the engine gave only the binding, and TAPAAL could not compute the marking. */
+    private final boolean coloredMarkingsMissing;
 
     private TraceText(QueryOutcome outcome, IdSource ids) {
         this.outcome = outcome;
@@ -77,6 +79,7 @@ public final class TraceText {
         for (TimedPlace p : network.sharedPlaces()) {
             if (seen.add(p)) places.add(p);
         }
+        coloredMarkingsMissing = steps.stream().anyMatch(s -> s instanceof TAPNNetworkColoredTransitionStep c && c.getMarking() == null);
     }
 
     /**
@@ -117,6 +120,10 @@ public final class TraceText {
             out.append("The engine unfolded the colored net, so places and transitions are those of the unfolded net, "
                 + "named after your places and transitions and their colors.\n");
         }
+        if (coloredMarkingsMissing) {
+            out.append("The engine reports only the bindings for traces in the original colored net, and TAPAAL could not "
+                + "compute the markings, so markings after colored firings are not available.\n");
+        }
         if (!concrete) {
             out.append("This is an untimed trace: TAPAAL gives the order of the firings but not the delays between them, "
                 + "so markings show token counts only.\n");
@@ -153,10 +160,10 @@ public final class TraceText {
                 time = time.add(delay.getDelay());
                 out.append("delay ").append(number(delay.getDelay()));
                 if (timed) out.append(" (time ").append(number(time)).append(')');
-                if (full || r.marking == null) out.append(" → ").append(after(r, unknownReason, null, true));
+                if (full || r.marking == null && !coloredMarkingsMissing) out.append(" → ").append(after(r, unknownReason, null, true));
             } else {
                 out.append(stepText(step));
-                out.append(" → ").append(after(r, unknownReason, marking, full));
+                if (r.marking != null || !coloredMarkingsMissing) out.append(" → ").append(after(r, unknownReason, marking, full));
             }
             if (i == loopTo) out.append("  [the loop starts here]");
             out.append('\n');
@@ -193,9 +200,7 @@ public final class TraceText {
     /** The marking after {@code step}; null with a reason when it cannot be computed. */
     private Replayed replay(NetworkMarking before, TAPNNetworkTraceStep step) {
         if (step instanceof TAPNNetworkColoredTransitionStep colored) {
-            return colored.getMarking() == null
-                ? new Replayed(null, "the engine did not report the marking after this step")
-                : new Replayed(colored.getMarking(), null);
+            return new Replayed(colored.getMarking(), null); // without its marking, the header says so once
         }
         if (before == null) return new Replayed(null, null);
         try {
@@ -207,8 +212,7 @@ public final class TraceText {
             }
             return new Replayed(step.performStepFrom(before), null);
         } catch (RuntimeException e) {
-            return new Replayed(null, "TAPAAL could not replay this step on the net" + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
-                + "; the net may have changed since the verification");
+            return new Replayed(null, "the engine's trace does not match the net" + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));
         }
     }
 

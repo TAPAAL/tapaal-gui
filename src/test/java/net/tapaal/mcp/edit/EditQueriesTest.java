@@ -249,4 +249,20 @@ class EditQueriesTest {
             assertTrue(m.find(), answer);
         });
     }
+
+    @Test
+    void aStochasticDeadlockQueryIsSavedSoTapaalCanLoadIt() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult added = call(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"Dead\", \"text\": \"F deadlock\"}]}");
+            assertFalse(added.isError(), added.text());
+            assertInstanceOf(dk.aau.cs.TCTL.TCTLDeadlockNode.class, ((dk.aau.cs.TCTL.LTLFNode) query(tab, "Dead").getProperty()).getProperty(),
+                "deadlock, not a transition named deadlock");
+            String xml = NetDocument.fromTab(tab).toXml();
+            var loaded = new dk.aau.cs.io.TapnXmlLoader().load(new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertTrue(loaded.getMessages().isEmpty(), loaded.getMessages().toString());
+            assertTrue(loaded.queries().stream().anyMatch(q -> q.getName().equals("Dead") && q.getQuery().equals("F deadlock")),
+                loaded.queries().toString());
+        });
+    }
 }

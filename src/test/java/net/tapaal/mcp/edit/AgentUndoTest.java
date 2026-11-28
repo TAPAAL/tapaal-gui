@@ -175,14 +175,53 @@ class AgentUndoTest {
             userAddsPlace(tab);
             tab.undo();
             String message = refused(tab, "redo");
-            assertEquals("The next change to redo in " + tab.getTabTitle() + " was not undone by an agent; "
-                + "the user can redo it with Ctrl+Y in TAPAAL if they want to.", message);
+            assertEquals("The next change to redo in " + tab.getTabTitle() + " was not undone by an agent, or the user has undone "
+                + "or redone changes since; the user can redo it with Ctrl+Y in TAPAAL if they want to.", message);
 
             // an agent edit the user undid with Ctrl+Z is the user's decision too
             tab.redo();
             ok(tab, "editNet", ADD_BUFFER);
             tab.undo();
             assertEquals(message, refused(tab, "redo"));
+        });
+    }
+
+    @Test
+    void redoRefusesAnAgentUndoTheUserRedidAndUndidAgain() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "editNet", ADD_BUFFER);
+            ok(tab, "undo", "{}");
+            tab.redo(); // the user's Ctrl+Y ...
+            tab.undo(); // ... and Ctrl+Z: the step is undone again, by the user now
+            assertTrue(refused(tab, "redo").startsWith("The next change to redo in " + tab.getTabTitle() + " was not undone by an agent"));
+        });
+    }
+
+    @Test
+    void undoLooksPastAnEmptyStepOnTop() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            UndoManager undoManager = tab.getUndoManager();
+            String before = state(tab);
+            ToolResult edit = ok(tab, "editNet", ADD_BUFFER);
+            String after = state(tab);
+            undoManager.newEdit(); // TAPAAL started an undo step and changed nothing
+            int steps = undoManager.undoableCount();
+
+            ToolResult undone = ok(tab, "undo", "{}");
+            assertEquals("Undid: " + secondLine(edit), secondLine(undone));
+            assertEquals(before, state(tab));
+            ToolResult redone = ok(tab, "redo", "{}");
+            assertEquals("Redid: " + secondLine(edit), secondLine(redone));
+            assertEquals(after, state(tab));
+            assertEquals(steps, undoManager.undoableCount(), "the empty step is back on top");
+            assertEquals(0, undoManager.redoableCount());
+
+            // a change of the user's below an empty step is still the user's
+            userAddsPlace(tab);
+            undoManager.newEdit();
+            assertTrue(refused(tab, "undo").startsWith("The last change in " + tab.getTabTitle() + " was made by the user"));
         });
     }
 

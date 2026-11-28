@@ -38,6 +38,9 @@ public class UndoManager {
     private int animUndoneEdits = 0;
     private final ArrayList<ArrayList<Command>> animEdits = new ArrayList<ArrayList<Command>>(UNDO_BUFFER_CAPACITY);
 
+    /** Counts the changes of the editor's undo history (undo, redo, a new step), so a caller can tell whether it changed. */
+    private int editorModifications = 0;
+
     private Reference<GuiFrameActions> app = new MutableReference<>();
 
     public void setApp(Reference<GuiFrameActions> app) {
@@ -121,6 +124,7 @@ public class UndoManager {
             setIndexOfNextAdd((getIndexOfNextAdd() + 1) % UNDO_BUFFER_CAPACITY);
             setSizeOfBuffer(getSizeOfBuffer() + 1);
             setUndoneEdits(getUndoneEdits() - 1);
+            modified();
         }
 
         setUndoRedoStatus();
@@ -132,6 +136,15 @@ public class UndoManager {
         
         boolean canRedo = getUndoneEdits() != 0;
         app.ifPresent(a -> a.setRedoActionEnabled(canRedo));
+    }
+
+    /** How often the editor's undo history has changed (undo, redo, a new step); unchanged while only the animation's changes. */
+    public int editorModificationCount() {
+        return editorModifications;
+    }
+
+    private void modified() {
+        if (tab == null || !tab.isInAnimationMode()) editorModifications++;
     }
 
     /** Number of undo steps that undo() can take, in the current mode (editor or animation). */
@@ -172,6 +185,7 @@ public class UndoManager {
             for (int i = currentEdit.size() - 1; i >= 0; i--) {
                 currentEdit.get(i).undo();
             }
+            modified();
         }
 
         setUndoRedoStatus();
@@ -209,6 +223,7 @@ public class UndoManager {
                     currentEdit.get(j).undo();
                 }
             }
+            modified();
         }
 
         setUndoRedoStatus();
@@ -221,6 +236,7 @@ public class UndoManager {
         }
 
         setUndoneEdits(0);
+        modified();
 
         //XXX this is properly not the place to set net changed, can be null as also used in batch processor undo/redo
         if (tab != null) {

@@ -8,6 +8,7 @@ import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.verify.QueryOutcome;
 import net.tapaal.mcp.verify.TraceSource;
@@ -23,8 +24,9 @@ public final class GetTraceTool {
     private static final Pattern QUERY_UID = Pattern.compile("^q[0-9]+$");
 
     private static final String DESCRIPTION = "Shows the trace TAPAAL found when verifyQueries verified a query in this session: "
-        + "the witness or counterexample, a page of steps at a time. Each step is a delay (with the time reached) or a firing "
-        + "(the transition, the tokens it consumed with their ages or the color binding, and the places it changed). "
+        + "the witness or counterexample, a page of steps at a time. Each step is a delay (with the time reached) or a firing: "
+        + "the transition with the tokens it consumed and their ages (in a colored net: its variable binding), then the places "
+        + "it changed. "
         + "Each page starts with the full marking; full=true shows the full marking after every step. "
         + "Without runId it uses the query's latest finished run.";
 
@@ -44,7 +46,11 @@ public final class GetTraceTool {
     public static Tool tool(Workspace workspace, Supplier<TraceSource> traces) {
         return new Tool("getTrace", "verifying", DESCRIPTION, SCHEMA, ThreadMark.EDT, args -> {
             NetDocument doc = workspace.selected();
-            return ToolResult.ok("Net: " + doc.name() + "\n" + getTrace(doc, workspace.ids(doc), traces.get(), args));
+            try {
+                return ToolResult.ok(ReadingTools.header(doc) + getTrace(doc, workspace.ids(doc), traces.get(), args));
+            } catch (ToolException e) {
+                throw new ToolException(ReadingTools.header(doc) + e.getMessage());
+            }
         });
     }
 

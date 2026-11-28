@@ -19,8 +19,9 @@ import java.util.WeakHashMap;
 /**
  * The undo and redo tools: the agent may take back only its own edits. Every undo step an {@link EditTransaction}
  * commits is remembered (weakly, by identity) with its change lines. {@code undo} undoes the selected tab's next undo
- * step only when it is such a step, so nothing the user did came after it; {@code redo} redoes the next redo step only
- * when it is an agent step that the undo tool undid (a step the user undid with Ctrl+Z stays the user's decision).
+ * step only when it is such a step, so nothing the user did came after it (empty undo steps TAPAAL leaves on top are
+ * skipped); {@code redo} redoes the next redo step only when it is an agent step that the undo tool undid and the undo
+ * history has not changed since (a step the user undid or redid with Ctrl+Z or Ctrl+Y stays the user's decision).
  * Both refuse like edits (simulation mode, running verification, unfinished edit) and cancel a half-drawn arc.
  * Call on the EDT.
  */
@@ -29,10 +30,10 @@ public final class AgentUndo {
     public static final String NOTHING_TO_UNDO = "There is nothing to undo.";
     public static final String NOTHING_TO_REDO = "There is nothing to redo.";
 
-    /** An agent's undo step: its change lines, and whether the undo tool undid it last. */
+    /** An agent's undo step: its change lines, and the undo history's modification count right after the undo tool undid it (else -1). */
     private static final class Step {
         final List<String> lines;
-        boolean undoneByAgent;
+        int undoneByAgentAt = -1;
 
         Step(List<String> lines) {
             this.lines = lines;
@@ -71,13 +72,20 @@ public final class AgentUndo {
         EditTransaction.checkEditable(tab);
         UndoManager undoManager = tab.getUndoManager();
         if (undoManager.undoableCount() == 0) throw new ToolException(EditTransaction.header(tab) + NOTHING_TO_UNDO);
+        // An empty step (TAPAAL started an edit that changed nothing) is no one's change: look past it
+        int skipped = 0;
+        while (undoManager.nextUndoStep().isEmpty() && undoManager.undoableCount() > 1) {
+            tab.undo();
+            skipped++;
+        }
         Step step = agentStep(undoManager.nextUndoStep());
         if (step == null) {
+            for (int i = 0; i < skipped; i++) tab.redo();
             throw new ToolException(EditTransaction.header(tab) + "The last change in " + tab.getTabTitle()
                 + " was made by the user, not by an agent; the user can undo it with Ctrl+Z in TAPAAL if they want to.");
         }
         tab.undo();
-        step.undoneByAgent = true;
+        step.undoneByAgentAt = undoManager.editorModificationCount();
         return answer(tab, "Undid", step);
     }
 
@@ -86,12 +94,15 @@ public final class AgentUndo {
         UndoManager undoManager = tab.getUndoManager();
         if (undoManager.redoableCount() == 0) throw new ToolException(EditTransaction.header(tab) + NOTHING_TO_REDO);
         Step step = agentStep(undoManager.nextRedoStep());
-        if (step == null || !step.undoneByAgent) {
+        if (step == null || step.undoneByAgentAt != undoManager.editorModificationCount()) {
             throw new ToolException(EditTransaction.header(tab) + "The next change to redo in " + tab.getTabTitle()
-                + " was not undone by an agent; the user can redo it with Ctrl+Y in TAPAAL if they want to.");
+                + " was not undone by an agent, or the user has undone or redone changes since; the user can redo it with "
+                + "Ctrl+Y in TAPAAL if they want to.");
         }
         tab.redo();
-        step.undoneByAgent = false;
+        // put back the empty steps undo looked past
+        while (undoManager.redoableCount() > 0 && undoManager.nextRedoStep().isEmpty()) tab.redo();
+        step.undoneByAgentAt = -1;
         return answer(tab, "Redid", step);
     }
 

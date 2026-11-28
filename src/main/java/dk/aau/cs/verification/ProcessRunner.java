@@ -111,6 +111,7 @@ public class ProcessRunner {
 			stderr.join();
 		} catch (InterruptedException e) {
 			error = true;
+			Thread.currentThread().interrupt();
 			return;
 		}
 

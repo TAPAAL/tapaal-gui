@@ -4,7 +4,6 @@ import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
-import pipe.gui.FileFinder;
 import net.tapaal.Preferences;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.edit.EditTransaction;
@@ -38,8 +37,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.abort;
 
 /**
- * The verifying tools against the real engines (tag "engine"): the engines built next to this repo, found through the
- * system property tapaal.test.engineDir (set by build.gradle). A missing engine aborts the test with the path it expected.
+ * The verifying tools against the real engines (tag "engine"), of the versions TAPAAL requires: a folder of engine
+ * binaries (verifydtapn-arm, ...) or the engines built next to this repo, found through the system property
+ * tapaal.test.engineDir (set by build.gradle). A missing engine aborts the test with the path it expected.
  */
 @Timeout(value = 3, unit = TimeUnit.MINUTES)
 class VerifyingToolsTest {
@@ -80,21 +80,24 @@ class VerifyingToolsTest {
 
     private static String engine(String name) {
         File dir = new File(System.getProperty("tapaal.test.engineDir", ".."));
+        // a folder of engine binaries side by side: verifydtapn-arm, verifypn-osx64, ...
+        File[] binaries = dir.listFiles(f -> f.getName().startsWith(name) && f.isFile() && f.canExecute());
+        if (binaries != null && binaries.length > 0) {
+            java.util.Arrays.sort(binaries);
+            return binaries[0].getAbsolutePath();
+        }
         File bin = new File(dir, name + "/build-release/" + name + "/bin");
         for (String suffix : new String[]{"-osx64", "-linux64", "64", ""}) {
             File f = new File(bin, name + suffix);
             if (f.isFile() && f.canExecute()) return f.getAbsolutePath();
         }
-        abort("The engine " + name + " is not built at " + bin.getAbsolutePath()
-            + " (set -Ptapaal.test.engineDir to the directory holding verifytapn/, verifydtapn/ and verifypn/).");
+        abort("The engine " + name + " is neither in " + dir.getAbsolutePath() + " nor built at " + bin.getAbsolutePath()
+            + " (set -Ptapaal.test.engineDir to a folder of the engine binaries or to the directory holding verifytapn/, "
+            + "verifydtapn/ and verifypn/).");
         return null;
     }
 
-    /**
-     * Points TAPAAL at the engines (test preferences and the engines' current locations); aborts when one is missing.
-     * The sibling builds may be older than the versions TAPAAL requires (pipe.gui.Constants), so the engines made for
-     * these tests accept any version they report.
-     */
+    /** Points TAPAAL at the engines (test preferences and the engines' current locations); aborts when one is missing. */
     private static void useEngines() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String tapn = engine("verifytapn"), dtapn = engine("verifydtapn"), pn = engine("verifypn");
@@ -104,17 +107,6 @@ class VerifyingToolsTest {
         setStatic(VerifyTAPN.class, "verifytapnpath", tapn);
         setStatic(VerifyDTAPN.class, "verifydtapnpath", dtapn);
         setStatic(VerifyPN.class, "verifypnpath", pn);
-        VerificationRunner.engineFactory = (option, messenger) -> switch (option) {
-            case VerifyTAPN -> new VerifyTAPN(new FileFinder(), messenger) {
-                @Override public boolean isCorrectVersion(String path) { return getVersion(path) != null; }
-            };
-            case VerifyPN -> new VerifyPN(new FileFinder(), messenger) {
-                @Override public boolean isCorrectVersion(String path) { return getVersion(path) != null; }
-            };
-            default -> new VerifyDTAPN(new FileFinder(), messenger) {
-                @Override public boolean isCorrectVersion(String path) { return getVersion(path) != null; }
-            };
-        };
     }
 
     private static void setStatic(Class<?> type, String field, Object value) throws Exception {
@@ -137,11 +129,30 @@ class VerifyingToolsTest {
         ToolResult call(String name, Object... keyValues) throws ToolException {
             Map<String, Object> args = new HashMap<>();
             for (int i = 0; i < keyValues.length; i += 2) args.put((String) keyValues[i], keyValues[i + 1]);
-            return byName.get(name).handler().call(args);
+            ToolResult result = byName.get(name).handler().call(args);
+            assertFalse(result.text().contains("HeadlessException"), "core code must not try to show a dialog: " + result.text());
+            return result;
+        }
+
+        /** verifyQueries, then getVerificationResults until the run has finished. */
+        String verifyToTheEnd(Object... keyValues) throws ToolException {
+            String text = call("verifyQueries", keyValues).text();
+            while (text.contains("Call getVerificationResults")) {
+                text = call("getVerificationResults", "runId", runId(text), "waitSeconds", (long) VerifyingTools.MAX_WAIT_SECONDS).text();
+            }
+            return text;
         }
     }
 
-    private static String uid(PetriNetTab tab, TAPNQuery q) throws Exception {
+    /** All of getTrace's answer for the query. */
+    private static String trace(PetriNetTab tab, String queryUid) throws Exception {
+        ToolResult r = TestTabs.onEdt(() -> net.tapaal.mcp.tools.ToolCatalog.build(TestTabs.workspace(tab)).get("getTrace").handler()
+            .call(Map.of("query", queryUid, "pageSize", (long) TraceText.MAX_PAGE_SIZE)));
+        assertFalse(r.isError(), r.text());
+        return r.text();
+    }
+
+    private static String uid(PetriNetTab tab, Object q) throws Exception {
         return TestTabs.onEdt(() -> Ids.of(tab.network(), q));
     }
 
@@ -196,6 +207,9 @@ class VerifyingToolsTest {
         assertNotSame(tab.network(), o.traceNetwork(), "the run verifies a copy of the net");
         assertEquals(o, tools.runner.find(runId(text), q).orElseThrow());
         assertEquals(List.of(), engineProcesses());
+        // the run had its own reduced-net file, not the one of the user's verifications, and removed it
+        File[] left = new File(System.getProperty("java.io.tmpdir")).listFiles(f -> f.getName().startsWith("agent-reduced-"));
+        assertEquals(List.of(), left == null ? List.of() : List.of(left));
     }
 
     @Test
@@ -337,9 +351,8 @@ class VerifyingToolsTest {
         useEngines();
         PetriNetTab tab = TestTabs.load("two-phase-locking.tapn");
         Tools tools = new Tools(tab);
-        String text = tools.call("verifyQueries", "waitSeconds", 120L).text();
+        String text = tools.verifyToTheEnd();
         assertFalse(text.contains("error:"), text);
-        assertFalse(text.contains("still running") || text.contains("queued"), text);
         assertTrue(text.contains("satisfied ("), text);
     }
 
@@ -347,15 +360,87 @@ class VerifyingToolsTest {
     @Tag("engine")
     void coloredNetsRun() throws Exception {
         useEngines();
-        // colored nets verified by verifypn; the timed colored examples need verifydtapn 3.7.1, newer than the sibling build
-        for (String example : List.of("referendum-colored.tapn", "philosophers.tapn")) {
+        // untimed colored nets verified by verifypn, timed colored ones by verifydtapn
+        for (String example : List.of("referendum-colored.tapn", "philosophers.tapn", "cpn-packet.tapn", "referendum-timed-colored.tapn")) {
             PetriNetTab tab = TestTabs.load(example);
             Tools tools = new Tools(tab);
             TAPNQuery first = TestTabs.onEdt(() -> tab.queries().iterator().next());
-            String text = tools.call("verifyQueries", "queries", List.of(uid(tab, first)), "waitSeconds", 120L).text();
+            String text = tools.verifyToTheEnd("queries", List.of(uid(tab, first)));
             assertFalse(text.contains("error:"), text);
             assertTrue(text.contains("satisfied ("), text);
         }
+    }
+
+    @Test
+    @Tag("engine")
+    void timedTraceShowsConsumedTokensAndMarkings() throws Exception {
+        useEngines();
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools tools = new Tools(tab);
+        String q = uid(tab, query(tab, "Target Reachable"));
+        assertTrue(tools.verifyToTheEnd("queries", List.of(q)).contains("trace available"));
+        QueryOutcome o = TestTabs.onEdt(() -> tools.runner.latestFor(q)).orElseThrow();
+        // verifydtapn's trace of a net that is not colored is a timed trace, as TAPAAL's simulator shows it
+        assertTrue(o.trace().isConcreteTrace());
+        o.trace().forEach(step -> assertTrue(step instanceof dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep
+            || step instanceof dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep, step.getClass().getName()));
+
+        String text = trace(tab, q);
+        assertFalse(text.contains("unknown") || text.contains("not available"), text);
+        String t0 = uid(tab, tab.network().getTAPNByName("IntroExample").getTransitionByName("T0"));
+        String start = uid(tab, tab.network().getTAPNByName("IntroExample").getPlaceByName("Start"));
+        assertTrue(java.util.regex.Pattern.compile("\\n\\d+\\. fire " + t0 + " T0 \\(consumes " + start + " Start \\(age [0-9.]+\\)\\) → "
+            + start + " Start: 0, ").matcher(text).find(), text);
+        assertTrue(text.contains("\nFinal marking: "), text);
+        assertTrue(text.contains("Target: 1"), text);
+    }
+
+    @Test
+    @Tag("engine")
+    void coloredTracesInTheOriginalNetShowMarkings() throws Exception {
+        useEngines();
+        // timed colored (verifydtapn) and untimed colored (verifypn), each with its trace in the original colored net
+        for (String example : List.of("cpn-packet.tapn", "referendum-colored.tapn")) {
+            PetriNetTab tab = TestTabs.load(example);
+            Tools tools = new Tools(tab);
+            TAPNQuery first = TestTabs.onEdt(() -> tab.queries().iterator().next());
+            TestTabs.runOnEdt(() -> first.setTraceOption(TAPNQuery.TraceOption.SOME));
+            assertTrue(first.traceInOriginalNet(), example);
+            String q = uid(tab, first);
+            String text = tools.verifyToTheEnd("queries", List.of(q));
+            assertTrue(text.contains(": satisfied (") && text.contains("trace available"), example + ": " + text);
+            QueryOutcome o = TestTabs.onEdt(() -> tools.runner.latestFor(q)).orElseThrow();
+            assertFalse(o.traceOnUnfoldedNet(), example);
+
+            String trace = trace(tab, q);
+            assertFalse(trace.contains("unknown") || trace.contains("not available"), example + ": " + trace);
+            // every firing names its binding and is followed by the places it changed, with colored tokens
+            var firing = java.util.regex.Pattern.compile("\\n\\d+\\. fire t\\d+ \\S+( with [^→]+)? → (.+)\\n");
+            var m = firing.matcher(trace);
+            int firings = 0;
+            while (m.find()) {
+                firings++;
+                assertTrue(m.group(2).matches("p\\d+ .+: .+") || m.group(2).equals("marking unchanged"), example + ": " + m.group());
+            }
+            assertTrue(firings > 0, example + ": " + trace);
+            assertTrue(trace.contains("'"), "colored tokens are shown: " + trace);
+        }
+    }
+
+    @Test
+    @Tag("engine")
+    void stochasticQueryGivesAnAnswer() throws Exception {
+        useEngines();
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        Tools tools = new Tools(tab);
+        TAPNQuery first = TestTabs.onEdt(() -> tab.queries().iterator().next());
+        ToolResult added = TestTabs.onEdt(() -> net.tapaal.mcp.tools.ToolCatalog.build(tools.workspace).get("editQueries").handler()
+            .call(Map.of("operations", List.of(Map.of("op", "add", "name", "Dead", "text", "F deadlock")))));
+        assertFalse(added.isError(), added.text());
+        String text = tools.verifyToTheEnd("queries", List.of(uid(tab, first), "Dead"));
+        assertFalse(text.contains("error:"), text);
+        assertTrue(text.matches("(?s).*q\\d+ \"Stays under capacity\": probability .*"), text);
+        assertTrue(text.matches("(?s).*q\\d+ \"Dead\": probability .*"), text);
     }
 
     @Test
@@ -377,6 +462,79 @@ class VerifyingToolsTest {
             path.set(null, saved);
             Preferences.getInstance().setVerifydtapnLocation(savedPref);
         }
+    }
+
+    /** A finished run of a tab that is then dropped; returns the run id. Kept apart so no local variable holds the tab. */
+    private static String runAndDrop(java.util.List<java.lang.ref.WeakReference<PetriNetTab>> dropped) throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TAPNQuery target = query(tab, "Target Reachable");
+        TestTabs.runOnEdt(() -> target.setReductionOption(ReductionOption.STANDARD)); // answered at once, without an engine
+        String text = new Tools(tab).call("verifyQueries", "waitSeconds", 10L).text();
+        assertTrue(text.contains("error: It is set to verify with UPPAAL"), text);
+        dropped.add(new java.lang.ref.WeakReference<>(tab));
+        return runId(text);
+    }
+
+    @Test
+    void aClosedTabCanBeCollectedAndItsRunStillAnswers() throws Exception {
+        List<java.lang.ref.WeakReference<PetriNetTab>> dropped = new ArrayList<>();
+        String id = runAndDrop(dropped);
+        assertEquals(id, VerificationRunner.latest().orElseThrow().id(), "the latest run refers to the dropped tab");
+        long deadline = System.currentTimeMillis() + 20_000;
+        while (dropped.get(0).get() != null && System.currentTimeMillis() < deadline) {
+            System.gc();
+            Thread.sleep(50);
+        }
+        assertNull(dropped.get(0).get(), "the verification runner must not keep a closed tab");
+        String later = new Tools(TestTabs.load("intro-example.tapn")).call("getVerificationResults", "runId", id).text();
+        assertTrue(later.startsWith("Net: intro-example.tapn (closed)\nRun " + id + ":\n"), later);
+    }
+
+    @Test
+    void theTraceInTheOriginalNetIsAskedForOnlyForColoredNets() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TAPNQuery target = query(tab, "Target Reachable");
+        assertTrue(target.traceInOriginalNet(), "TAPAAL's default");
+        String path = new File(System.getProperty("java.io.tmpdir"), "reduced.pnml").getAbsolutePath();
+        String plain = net.tapaal.gui.petrinet.verification.Verifier.getVerificationOptions(target, false, path).toString();
+        assertFalse(plain.contains("--trace-original-net"), plain);
+        String colored = net.tapaal.gui.petrinet.verification.Verifier.getVerificationOptions(target, true, path).toString();
+        assertTrue(colored.contains("--trace-original-net"), colored);
+    }
+
+    /** The tooltip TAPAAL's query list shows for the query. Call on the EDT. */
+    private static String tooltip(PetriNetTab tab, TAPNQuery q) {
+        javax.swing.JList<?> list = null;
+        List<java.awt.Component> todo = new ArrayList<>(List.of(tab.getQueryPane()));
+        while (list == null && !todo.isEmpty()) {
+            java.awt.Component c = todo.remove(0);
+            if (c instanceof javax.swing.JList<?> l) list = l;
+            else if (c instanceof java.awt.Container container) todo.addAll(List.of(container.getComponents()));
+        }
+        @SuppressWarnings("unchecked")
+        javax.swing.JList<Object> queries = (javax.swing.JList<Object>) list;
+        return ((javax.swing.JComponent) queries.getCellRenderer().getListCellRendererComponent(queries, q, 0, false, false)).getToolTipText();
+    }
+
+    @Test
+    void theAgentsResultIsAddedToTheTooltipUntilTheQueryChanges() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TAPNQuery target = query(tab, "Target Reachable");
+        StringBuilder longText = new StringBuilder("EF (IntroExample.Target = 1");
+        while (longText.length() < 150) longText.append(" or IntroExample.P1 = 7");
+        TestTabs.runOnEdt(() -> {
+            target.setProperty(net.tapaal.mcp.model.ProblemCollector.parseQuery(tab.lens, target.getCategory(), longText + ")"));
+            target.setReductionOption(ReductionOption.STANDARD);
+        });
+        String original = TestTabs.onEdt(() -> tooltip(tab, target));
+        assertTrue(original.startsWith("<html>") && original.contains("<br>"), "a long query is wrapped: " + original);
+        String id = runId(new Tools(tab).call("verifyQueries", "waitSeconds", 10L).text());
+        TestTabs.runOnEdt(() -> { }); // the note is added on the EDT
+
+        String noted = TestTabs.onEdt(() -> tooltip(tab, target));
+        assertEquals(original.substring(0, original.length() - "</html>".length()) + "<br>Agent: error (run " + id + ")</html>", noted);
+        TestTabs.runOnEdt(() -> target.setCapacity(target.getCapacity() + 1)); // edited: the result is no longer the query's
+        assertEquals(original, TestTabs.onEdt(() -> tooltip(tab, target)));
     }
 
     @Test

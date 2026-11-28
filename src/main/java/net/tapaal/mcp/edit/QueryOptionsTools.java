@@ -1,5 +1,6 @@
 package net.tapaal.mcp.edit;
 
+import dk.aau.cs.Messenger;
 import dk.aau.cs.TCTL.TCTLAFNode;
 import dk.aau.cs.TCTL.TCTLAGNode;
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
@@ -25,7 +26,6 @@ import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
-import pipe.gui.MessengerImpl;
 import pipe.gui.petrinet.PetriNetTab;
 
 import java.util.ArrayList;
@@ -49,6 +49,14 @@ public final class QueryOptionsTools {
     static final String GROUP = "verifying";
     private static final String RAW_REASON = "not used while raw verification options are on";
     private static final List<String> ON_OFF = List.of("on", "off");
+    /** For composing the net to count its tokens: the composer's notes (e.g. orphan transitions) are not for this. */
+    private static final Messenger SILENT = new Messenger() {
+        @Override public void displayInfoMessage(String message) { }
+        @Override public void displayInfoMessage(String message, String title) { }
+        @Override public void displayErrorMessage(String message) { }
+        @Override public void displayErrorMessage(String message, String title) { }
+        @Override public void displayWrappedErrorMessage(String message, String title) { }
+    };
     /** Keys whose change makes others change or (un)available: applied first, in this order. */
     private static final List<String> FIRST = List.of("raw", "rawOptions", "trace", "engine", "approximation", "explicit",
         "tarjan", "timeDarts", "smc.type", "smc.maxGranularity");
@@ -150,7 +158,7 @@ public final class QueryOptionsTools {
         /** The tokens of the composed net, which the dialog subtracts from a raw k-bound to get the capacity. */
         int tokens() {
             if (tokens == null) {
-                tokens = new TAPNComposer(new MessengerImpl(), false).transformModel(net).value1().getNumberOfTokensInNet();
+                tokens = new TAPNComposer(SILENT, false).transformModel(net).value1().getNumberOfTokensInNet();
             }
             return tokens;
         }
@@ -275,11 +283,17 @@ public final class QueryOptionsTools {
             b.fixed("engine", "the only engine for stochastic nets");
         } else {
             List<String> engines = new ArrayList<>();
-            for (ReductionOption e : c.engines(s.getTraceOption() == TraceOption.FASTEST)) engines.add(engineName(e));
+            List<String> uppaal = new ArrayList<>();
+            for (ReductionOption e : c.engines(s.getTraceOption() == TraceOption.FASTEST)) {
+                engines.add(engineName(e));
+                if (uppaal(e)) uppaal.add(engineName(e));
+            }
             if (engines.isEmpty()) {
                 b.fixed("engine", "no engine supports this query on this net");
             } else {
-                b.choice("engine", engines, "only the engines that support this query, net and trace");
+                b.choice("engine", engines, "only the engines that support this query, net and trace"
+                    + (uppaal.isEmpty() ? "" : "; " + String.join(", ", uppaal) + (uppaal.size() == 1 ? " is an UPPAAL engine" : " are UPPAAL engines")
+                    + " (not run by verifyQueries)"));
             }
         }
         boolean rawEngine = engine == ReductionOption.VerifyTAPN || engine == ReductionOption.VerifyDTAPN || engine == ReductionOption.VerifyPN;

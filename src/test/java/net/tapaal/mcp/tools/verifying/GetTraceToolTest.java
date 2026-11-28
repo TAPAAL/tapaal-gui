@@ -88,8 +88,11 @@ class GetTraceToolTest {
         return tool.handler().call(args);
     }
 
+    /** The refusal after its "Net:" line, which every refusal starts with. */
     String error(Object... keyValues) {
-        return assertThrows(ToolException.class, () -> call(keyValues)).getMessage();
+        String message = assertThrows(ToolException.class, () -> call(keyValues)).getMessage();
+        assertTrue(message.startsWith("Net: intro-example\n"), message);
+        return message.substring("Net: intro-example\n".length());
     }
 
     @Test

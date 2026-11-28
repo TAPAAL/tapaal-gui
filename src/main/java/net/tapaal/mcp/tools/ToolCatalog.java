@@ -60,7 +60,9 @@ public final class ToolCatalog {
             + "in one call: it is all or none and one undo step for the user (Ctrl+Z), and a new element can get an \"as\" "
             + "name that later operations in the same call use. The undo and redo tools take back only your own last edits; "
             + "the user's own changes are theirs to undo. Every editing answer ends with the problems the net has "
-            + "afterwards; fix them. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "afterwards; fix them. To verify, choose options with getQueryOptions/setQueryOptions, run verifyQueries, fetch "
+            + "longer runs with getVerificationResults and read traces with getTrace; a run verifies the net as it was when it "
+            + "started, and edits are refused while it runs. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }

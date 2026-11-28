@@ -267,14 +267,17 @@ public class TraceTextTest {
             marking(network, net, "P0", DOT, "4", "P1", ssh, "4", "P2", ssh, "0")));
         trace.add(new TAPNNetworkColoredTransitionStep(net.getTransitionByName("Forward"), Map.of(pck, ssh), null));
         trace.add(delay("1"));
+        // a firing without its marking: one note at the top instead of "marking unknown" after every step
         assertEquals("Trace for q30 \"Target Reachable\" (run r3, satisfied): 5 steps.\n"
+            + "The engine reports only the bindings for traces in the original colored net, and TAPAAL could not compute the "
+            + "markings, so markings after colored firings are not available.\n"
             + TIMED_LEGEND
             + "Initial marking: p2 P0: 1 (age 0)\n"
             + "1. fire t7 Enter with pck = ssh → p3 P1: 2'ssh@0\n"
             + "2. delay 4 (time 4)\n"
             + "3. fire t11 Forward with pck = ssh → p3 P1: 1'ssh@4, p4 P2: 1'ssh@0\n"
-            + "4. fire t11 Forward with pck = ssh → marking unknown: the engine did not report the marking after this step\n"
-            + "5. delay 1 (time 5) → marking unknown (see above)\n"
+            + "4. fire t11 Forward with pck = ssh\n"
+            + "5. delay 1 (time 5)\n"
             + "End of trace at time 5.\n"
             + "Final marking: unknown\n"
             + "Steps 1-5 of 5 (page 0, the only page).\n",
@@ -313,8 +316,8 @@ public class TraceTextTest {
         trace.add(delay("1"));
         String text = TraceText.render(outcome(doc, trace, "satisfied"), new TestNets.SequentialIds(doc), 0, 25, false);
         // TAPAAL's own firing would silently skip the missing token, as the Animator's checkTokensRemoved notes.
-        assertTrue(text.contains("\n1. fire t11 T1 (consumes p4 P2 (age 2)) → marking unknown: TAPAAL could not replay this step on the net "
-            + "(P2 has no token of age 2 to consume); the net may have changed since the verification\n"
+        assertTrue(text.contains("\n1. fire t11 T1 (consumes p4 P2 (age 2)) → marking unknown: the engine's trace does not match the net "
+            + "(P2 has no token of age 2 to consume)\n"
             + "2. delay 1 (time 1) → marking unknown (see above)\n"
             + "End of trace at time 1.\nFinal marking: unknown\n"), text);
     }

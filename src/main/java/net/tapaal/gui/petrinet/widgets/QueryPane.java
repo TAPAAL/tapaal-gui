@@ -401,7 +401,7 @@ public class QueryPane extends JPanel implements SidePane {
 		listModel.removeElement(queryToRemove);
 	}
 
-	/** The last result an agent got for a query (shown in its tooltip), or null. Set by the agent tools; call on the EDT. */
+	/** The last result an agent got for a query (shown in its tooltip) while the query is unchanged, or null. Set by the agent tools; call on the EDT. */
 	private static java.util.function.Function<TAPNQuery, String> agentResultNote = query -> null;
 
 	public static void setAgentResultNote(java.util.function.Function<TAPNQuery, String> note) {
@@ -433,7 +433,10 @@ public class QueryPane extends JPanel implements SidePane {
 			    String queryToolTipString = getFormattedQueryToolTipString(((TAPNQuery)value).getQuery());
 			    String note = agentResultNote.apply((TAPNQuery)value);
 			    if (note != null) {
-			        queryToolTipString = "<html>" + escapeHtml(((TAPNQuery)value).getQuery()) + "<br>Agent: " + escapeHtml(note) + "</html>";
+			        String query = queryToolTipString.startsWith("<html>")
+			            ? queryToolTipString.substring("<html>".length(), queryToolTipString.length() - "</html>".length())
+			            : escapeHtml(queryToolTipString);
+			        queryToolTipString = "<html>" + query + "<br>Agent: " + escapeHtml(note) + "</html>";
 			    }
                 setToolTipText(queryToolTipString);
             }

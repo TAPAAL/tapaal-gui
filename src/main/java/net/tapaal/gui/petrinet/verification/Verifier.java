@@ -286,6 +286,11 @@ public class Verifier {
     }
 
     public static VerifyTAPNOptions getVerificationOptions(TAPNQuery query, boolean isColored) {
+        return getVerificationOptions(query, isColored, getReducedNetFilePath());
+    }
+
+    /** The engine options for {@code query}, with the engine writing its reduced net to {@code reducedNetFilePath}. */
+    public static VerifyTAPNOptions getVerificationOptions(TAPNQuery query, boolean isColored, String reducedNetFilePath) {
         if (query.getReductionOption() == ReductionOption.VerifyDTAPN) {
             boolean isSmcSimulation = query.isSimulate() && query.getCategory() == TAPNQuery.QueryCategory.SMC;
             boolean unfold = isColored && (query.getTraceOption() != TAPNQuery.TraceOption.NONE || isSmcSimulation) && !query.traceInOriginalNet();
@@ -306,7 +311,7 @@ public class Verifier {
                 query.isUnderApproximationEnabled(),
                 query.approximationDenominator(),
                 query.isStubbornReductionEnabled(),
-                getReducedNetFilePath(),
+                reducedNetFilePath,
                 query.usePartitioning(),
                 query.useColorFixpoint(),
                 unfold,// Unfold net
@@ -323,7 +328,7 @@ public class Verifier {
                 query.isMaxGranularity(),
                 query.getSmcSettings().getNumericPrecision(),
                 query.getSmcSettings().getSmcSeed(),
-                query.traceInOriginalNet()
+                isColored && query.traceInOriginalNet() // --trace-original-net is for colored nets only, as for verifypn
         );
         } else if (query.getReductionOption() == ReductionOption.VerifyPN) {
             boolean unfold = isColored && query.getTraceOption() != TAPNQuery.TraceOption.NONE
@@ -342,7 +347,7 @@ public class Verifier {
                 query.isSiphontrapEnabled(),
                 query.isQueryReductionEnabled() ? TAPNQuery.QueryReductionTime.UnlimitedTime : TAPNQuery.QueryReductionTime.NoTime,
                 query.isStubbornReductionEnabled(),
-                getReducedNetFilePath(),
+                reducedNetFilePath,
                 query.isTarOptionEnabled(),
                 query.isTarjan(),
                 isColored,
@@ -378,25 +383,16 @@ public class Verifier {
     }
 
     public static void createTempFile() {
-        createTempFile(new MessengerImpl());
-    }
-
-    /** Creates the reduced-net file if there is none yet; a failure is reported to {@code messenger}. */
-    public static void createTempFile(dk.aau.cs.Messenger messenger) {
         try {
             if (reducedNetTempFile == null) {
                 reducedNetTempFile = File.createTempFile("reduced-", ".pnml");
             }
         } catch (IOException e) {
-            messenger.displayErrorMessage(
+            new MessengerImpl().displayErrorMessage(
                 e.getMessage(),
                 "Error");
+            return;
         }
-    }
-
-    /** Whether the reduced-net file exists, so {@link #getReducedNetFilePath()} can be called. */
-    public static boolean hasReducedNetFile() {
-        return reducedNetTempFile != null;
     }
 
     public static RunVerificationBase runVerifyTAPNSilent(

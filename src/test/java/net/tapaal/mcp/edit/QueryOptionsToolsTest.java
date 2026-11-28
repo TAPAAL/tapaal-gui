@@ -81,6 +81,7 @@ class QueryOptionsToolsTest {
             var missing = assertThrows(net.tapaal.mcp.tools.ToolException.class, () -> call(timed, "getQueryOptions", "{\"query\": \"Nope\"}"));
             assertTrue(missing.getMessage().startsWith("Net: intro-example") && missing.getMessage().contains("no query `Nope`"), missing.getMessage());
             assertTrue(answer.contains("engine: verifydtapn (verifydtapn | combi"), answer);
+            assertTrue(answer.contains("; combi is an UPPAAL engine (not run by verifyQueries))"), answer);
             assertTrue(answer.contains("symmetry: on (fixed: not settable with verifydtapn)"), answer);
             assertTrue(answer.contains("trace: some (none | some | fastest)"), answer);
             List<String> keys = keys(answer);
@@ -249,6 +250,19 @@ class QueryOptionsToolsTest {
             String noTarjan = set(untimed, "Ltl", "{\"tarjan\": \"off\", \"trace\": \"some\"}");
             assertTrue(noTarjan.contains("search random → heuristic"), noTarjan);
         });
+    }
+
+    @Test
+    void rawOptionsOnANetWithAnOrphanTransitionShowNoDialog() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult orphan = call(tab, "editNet", "{\"operations\": [{\"op\": \"addTransition\", \"name\": \"Orphan\"}]}");
+            assertFalse(orphan.isError(), orphan.text());
+            // counting the tokens composes the net, which notes the orphan transition: not in a dialog (HeadlessException here)
+            String on = set(tab, "Target Reachable", "{\"raw\": \"on\", \"rawOptions\": \"--k-bound 10\"}");
+            assertTrue(on.contains("raw off → on"), on);
+        });
+        for (java.awt.Window w : java.awt.Window.getWindows()) assertFalse(w instanceof java.awt.Dialog && w.isVisible(), w.toString());
     }
 
     @Test

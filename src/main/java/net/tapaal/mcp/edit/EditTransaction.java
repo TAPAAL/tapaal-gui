@@ -34,7 +34,8 @@ import java.util.function.Predicate;
  */
 public final class EditTransaction {
     public static final String IN_SIMULATION = "The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.";
-    public static final String VERIFYING = "A verification is running on this net; wait for it to finish (or ask the user to stop it in TAPAAL) before editing.";
+    public static final String VERIFYING = "An agent verification run is going on in this net; wait for it with getVerificationResults, "
+        + "or stop it with stopVerification, before editing.";
     public static final String UNFINISHED_EDIT = "TAPAAL has an unfinished edit of this net; finish or cancel it in TAPAAL and try again.";
 
     private static volatile Predicate<PetriNetTab> verificationRunning = tab -> false;

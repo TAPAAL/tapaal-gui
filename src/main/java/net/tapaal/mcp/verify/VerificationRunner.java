@@ -1,26 +1,39 @@
 package net.tapaal.mcp.verify;
 
+import com.sun.jna.Platform;
 import dk.aau.cs.Messenger;
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.TapnXmlLoader;
 import dk.aau.cs.model.tapn.Constant;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.RealConstant;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
 import dk.aau.cs.translations.ReductionOption;
+import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.BoundednessAnalysisResult;
 import dk.aau.cs.verification.Boundedness;
 import dk.aau.cs.verification.ModelChecker;
+import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.QueryResult;
 import dk.aau.cs.verification.QueryType;
 import dk.aau.cs.verification.Stats;
+import dk.aau.cs.verification.TAPNComposer;
 import dk.aau.cs.verification.VerificationResult;
+import dk.aau.cs.verification.VerifyTAPN.ExportedVerifyTAPNModel;
+import dk.aau.cs.verification.VerifyTAPN.InteractiveHandle;
+import dk.aau.cs.verification.VerifyTAPN.VerifyCPNExporter;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
+import dk.aau.cs.verification.VerifyTAPN.VerifyTACPNExporter;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
 import net.tapaal.Preferences;
 import net.tapaal.gui.petrinet.TAPNLens;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.verification.Verifier;
 import net.tapaal.gui.petrinet.widgets.QueryPane;
@@ -33,10 +46,13 @@ import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.ui.AgentRunIndicator;
 import pipe.gui.FileFinder;
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.dataLayer.DataLayer;
 
 import javax.swing.SwingUtilities;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -49,18 +65,18 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
  * Runs agent verifications with TAPAAL's own verification code, without any dialog, one run at a time in the whole
- * application ({@link Verifier}'s reduced-net file is shared). A run verifies a list of queries of one tab one after
- * the other on its own thread, against a copy of the net taken on the EDT when the run starts, so the user's later
- * edits cannot reach a translation in progress. While a run is going, agent edits of its tab are refused, TAPAAL shows
- * a non-modal indicator with a Stop button, and each result is added to the query's tooltip.
+ * application. A run verifies a list of queries of one tab one after the other on its own thread (with its own
+ * reduced-net file), against a copy of the net saved on the EDT when the run starts and loaded on the run's thread, so
+ * the user's later edits cannot reach a translation in progress. While a run is going, agent edits of its tab are
+ * refused, TAPAAL shows a non-modal indicator with a Stop button, and each result is added to the query's tooltip.
  *
  * <p>The state (runs, latest outcomes) is shared by all instances; an instance only knows which tab is selected, for
- * {@link TraceSource}. The last {@value #KEEP_RUNS} runs of each tab are kept.
+ * {@link TraceSource}. The last {@value #KEEP_RUNS} runs of each tab are kept, for as long as the tab is: a run refers to
+ * its tab only weakly.
  */
 public final class VerificationRunner implements TraceSource {
     public static final int KEEP_RUNS = 10;
@@ -76,8 +92,11 @@ public final class VerificationRunner implements TraceSource {
     private static final Map<PetriNetTab, List<Run>> RUNS = new WeakHashMap<>();
     /** Per tab the latest finished outcome per query uid. Guarded by LOCK. */
     private static final Map<PetriNetTab, Map<String, QueryOutcome>> LATEST = new WeakHashMap<>();
-    /** The last agent result per query, for the query list's tooltip. EDT only. */
-    private static final Map<TAPNQuery, String> NOTES = new WeakHashMap<>();
+    /** The last agent result per query, for the query list's tooltip, with the query as it was verified. EDT only. */
+    private static final Map<TAPNQuery, Note> NOTES = new WeakHashMap<>();
+
+    private record Note(String text, String verified) {
+    }
 
     private final Workspace workspace;
 
@@ -86,39 +105,67 @@ public final class VerificationRunner implements TraceSource {
     }
 
     static {
-        QueryPane.setAgentResultNote(NOTES::get);
+        QueryPane.setAgentResultNote(VerificationRunner::note);
+    }
+
+    /** The agent's note for the query's tooltip, while the query is as it was verified; an edited query loses it. */
+    private static String note(TAPNQuery query) {
+        Note note = NOTES.get(query);
+        if (note == null) return null;
+        if (!note.verified.equals(verified(query))) {
+            NOTES.remove(query);
+            return null;
+        }
+        return note.text;
+    }
+
+    /** What makes a query's result: its name, text and the options the dialog sets. */
+    private static String verified(TAPNQuery q) {
+        return String.join("|", q.getName(), q.getQuery(), String.valueOf(q.getCategory()), String.valueOf(q.getReductionOption()),
+            String.valueOf(q.getCapacity()), String.valueOf(q.getTraceOption()), String.valueOf(q.getSearchOption()),
+            String.valueOf(q.getRawVerification()), String.valueOf(q.getRawVerificationPrompt()), String.valueOf(q.getSmcSettings()),
+            String.valueOf(q.isOverApproximationEnabled()), String.valueOf(q.isUnderApproximationEnabled()), String.valueOf(q.useReduction()),
+            String.valueOf(q.isActive()));
     }
 
     /** One agent verification run: some queries of one tab, verified in order. */
     public static final class Run {
         private final String id;
-        private final PetriNetTab tab;
+        private final WeakReference<PetriNetTab> tab;
         private final String netName;
-        private final TimedArcPetriNetNetwork network;
-        private final TAPNLens lens;
+        /** The net and queries as TAPAAL saves them, when the run started. */
+        private final String xml;
+        private final TAPNLens tabLens;
         private final List<TAPNQuery> userQueries;
-        /** The queries of the copied net, converted for their engine; null where the query cannot be run. */
-        private final List<TAPNQuery> queries;
         private final QueryOutcome[] outcomes;
         private final CountDownLatch finished = new CountDownLatch(1);
         private volatile boolean stopRequested;
         private volatile int current = -1;
         private AgentVerificationWorker worker; // guarded by this
+        private InteractiveHandle interactive; // guarded by this
+        // Set on the run's thread before the first query is verified:
+        private TimedArcPetriNetNetwork network;
+        private TAPNLens lens;
+        /** The drawings of the copy's components, which the export of colored nets needs (as TAPAAL's own runs have). */
+        private final HashMap<TimedArcPetriNet, DataLayer> guiModels = new HashMap<>();
+        /** The queries of the copied net, converted for their engine; null where the query cannot be run. */
+        private final List<TAPNQuery> queries = new ArrayList<>();
+        /** The run's own reduced-net file for the engines. */
+        private File reducedNetFile;
 
-        private Run(String id, PetriNetTab tab, TimedArcPetriNetNetwork network, TAPNLens lens, List<TAPNQuery> userQueries,
-                    List<TAPNQuery> queries, QueryOutcome[] outcomes) {
+        private Run(String id, PetriNetTab tab, String xml, TAPNLens tabLens, List<TAPNQuery> userQueries, QueryOutcome[] outcomes) {
             this.id = id;
-            this.tab = tab;
+            this.tab = new WeakReference<>(tab);
             this.netName = tab.getTabTitle();
-            this.network = network;
-            this.lens = lens;
+            this.xml = xml;
+            this.tabLens = tabLens;
             this.userQueries = userQueries;
-            this.queries = queries;
             this.outcomes = outcomes;
         }
 
         public String id() { return id; }
-        public PetriNetTab tab() { return tab; }
+        /** The run's tab, or null once it is closed. */
+        public PetriNetTab tab() { return tab.get(); }
         /** The tab's name when the run started. */
         public String netName() { return netName; }
         public boolean isFinished() { return finished.getCount() == 0; }
@@ -141,9 +188,10 @@ public final class VerificationRunner implements TraceSource {
             synchronized (this) {
                 outcomes[i] = outcome;
             }
-            if (outcome.status() == QueryOutcome.Status.FINISHED) {
+            PetriNetTab t = tab();
+            if (outcome.status() == QueryOutcome.Status.FINISHED && t != null) {
                 synchronized (LOCK) {
-                    LATEST.computeIfAbsent(tab, t -> new HashMap<>()).put(outcome.queryUid(), outcome);
+                    LATEST.computeIfAbsent(t, x -> new HashMap<>()).put(outcome.queryUid(), outcome);
                 }
             }
         }
@@ -166,6 +214,7 @@ public final class VerificationRunner implements TraceSource {
     /** The run with this id, if it is still kept. */
     public static Optional<Run> run(String id) {
         synchronized (LOCK) {
+            if (latest != null && latest.id.equals(id)) return Optional.of(latest); // also when its tab is closed
             for (List<Run> runs : RUNS.values()) {
                 for (Run r : runs) {
                     if (r.id.equals(id)) return Optional.of(r);
@@ -187,7 +236,7 @@ public final class VerificationRunner implements TraceSource {
     /** Whether an agent run is going on in {@code tab}. */
     public static boolean isRunningOn(PetriNetTab tab) {
         synchronized (LOCK) {
-            return active != null && active.tab == tab;
+            return active != null && active.tab() == tab;
         }
     }
 
@@ -231,34 +280,29 @@ public final class VerificationRunner implements TraceSource {
         IdSource ids = IdSource.forNetwork(tab.network());
         List<String> uids = new ArrayList<>();
         for (TAPNQuery q : queries) uids.add(ids.ofQuery(q));
-        LoadedModel copy = copyOf(tab);
-        Map<String, TAPNQuery> copiedQueries = new HashMap<>();
-        for (TAPNQuery q : copy.queries()) copiedQueries.put(q.getUid(), q);
-        TAPNLens lens = copy.getLens() != null ? copy.getLens() : tab.lens;
+        String xml = saved(tab);
 
         String id;
         synchronized (LOCK) {
             id = "r" + nextRunNumber++;
         }
-        List<TAPNQuery> converted = new ArrayList<>();
         QueryOutcome[] outcomes = new QueryOutcome[queries.size()];
         for (int i = 0; i < queries.size(); i++) {
             TAPNQuery user = queries.get(i);
-            TAPNQuery q = copiedQueries.get(uids.get(i));
-            String problem = q == null ? "TAPAAL could not copy this query." : unsupported(user, q, copy.network(), lens);
-            TAPNQuery c = problem == null ? Verifier.convertQuery(q, lens, copy.network()) : null;
-            if (c != null && !runsInTapaalEngine(c)) {
-                problem = "It is set to verify with UPPAAL (" + c.getReductionOption() + "), which the agent tools do not run; "
-                    + "ask the user to choose a TAPAAL engine for it in the query dialog.";
-                c = null;
+            String problem = unsupported(user, tab.network());
+            if (problem == null) {
+                TAPNQuery c = Verifier.convertQuery(user, tab.lens, tab.network()); // a copy where it differs
+                if (!runsInTapaalEngine(c)) {
+                    problem = "It is set to verify with UPPAAL (" + c.getReductionOption() + "), which the agent tools do not run; "
+                        + "ask the user to choose a TAPAAL engine for it in the query dialog.";
+                }
             }
-            converted.add(c);
             outcomes[i] = problem == null
                 ? outcome(id, uids.get(i), user.getName(), QueryOutcome.Status.QUEUED)
                 : error(id, uids.get(i), user.getName(), problem);
         }
 
-        Run run = new Run(id, tab, copy.network(), lens, List.copyOf(queries), converted, outcomes);
+        Run run = new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes);
         EditTransaction.setVerificationRunningCheck(VerificationRunner::isRunningOn);
         synchronized (LOCK) {
             if (active != null) throw new ToolException(busyMessage(active));
@@ -277,11 +321,14 @@ public final class VerificationRunner implements TraceSource {
     /** Stops {@code run}: cancels the query being verified, kills its engine, and skips the queries still queued. Call on the EDT. */
     public static void stop(Run run) {
         AgentVerificationWorker worker;
+        InteractiveHandle interactive;
         synchronized (run) {
             run.stopRequested = true;
             worker = run.worker;
+            interactive = run.interactive;
         }
         if (worker != null) worker.stop();
+        if (interactive != null) interactive.stopInteractiveMode();
     }
 
     /** "Run r3 is still verifying q30 (2 of 3) in <net>. ..." */
@@ -298,8 +345,8 @@ public final class VerificationRunner implements TraceSource {
     }
 
     /** Why TAPAAL's Verify button would not verify this query, or null. */
-    private static String unsupported(TAPNQuery user, TAPNQuery q, TimedArcPetriNetNetwork network, TAPNLens lens) {
-        if (!user.isActive()) {
+    private static String unsupported(TAPNQuery q, TimedArcPetriNetNetwork network) {
+        if (!q.isActive()) {
             return "It is not active: it refers to places or transitions of a component that is not active.";
         }
         if (q.getCategory() == TAPNQuery.QueryCategory.SMC && !network.isNonStrict()) {
@@ -318,26 +365,74 @@ public final class VerificationRunner implements TraceSource {
         return null;
     }
 
-    /** A copy of the tab's net and queries, made the way TAPAAL saves and opens files, so it has the same names and uids. */
-    private static LoadedModel copyOf(PetriNetTab tab) throws ToolException {
+    /** The tab's net and queries as TAPAAL saves them; the run loads its copy from this, so it has the same names and uids. Call on the EDT. */
+    private static String saved(PetriNetTab tab) throws ToolException {
         try {
-            String xml = NetDocument.fromTab(tab).toXml();
-            LoadedModel copy = new TapnXmlLoader().load(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
-            if (copy == null) throw new ToolException("TAPAAL could not copy the net for verifying.");
-            return copy;
-        } catch (ToolException e) {
-            throw e;
+            return NetDocument.fromTab(tab).toXml();
         } catch (Exception e) {
-            System.err.println("Copying the net for an agent verification failed:");
+            System.err.println("Saving the net for an agent verification failed:");
             e.printStackTrace();
             throw new ToolException("TAPAAL could not copy the net for verifying (" + e.getMessage() + "). Ask the user to verify it in TAPAAL.");
         }
     }
 
+    /**
+     * Loads the run's copy of the net, converts its queries for their engines and makes the run's reduced-net file. On
+     * the run's thread; false (the queries set to errors) when the run cannot go on.
+     */
+    private static boolean prepare(Run run) {
+        LoadedModel copy;
+        try {
+            copy = new TapnXmlLoader().load(new ByteArrayInputStream(run.xml.getBytes(StandardCharsets.UTF_8)));
+            if (copy == null) throw new IllegalStateException("the copy is empty");
+        } catch (Exception e) {
+            System.err.println("Copying the net for an agent verification failed:");
+            e.printStackTrace();
+            failQueued(run, "TAPAAL could not copy the net for verifying (" + e.getMessage() + "). Ask the user to verify it in TAPAAL.");
+            return false;
+        }
+        run.network = copy.network();
+        run.lens = copy.getLens() != null ? copy.getLens() : run.tabLens;
+        for (Template t : copy.templates()) run.guiModels.put(t.model(), t.guiModel());
+        boolean colored = run.lens.isColored() || run.network.isColored();
+        Map<String, TAPNQuery> copiedQueries = new HashMap<>();
+        for (TAPNQuery q : copy.queries()) copiedQueries.put(q.getUid(), q);
+        for (int i = 0; i < run.outcomes.length; i++) {
+            QueryOutcome o = run.outcome(i);
+            TAPNQuery q = o.status() == QueryOutcome.Status.ERROR ? null : copiedQueries.get(o.queryUid());
+            if (q == null && o.status() != QueryOutcome.Status.ERROR) {
+                run.set(i, error(run.id, o.queryUid(), o.queryName(), "TAPAAL could not copy this query."));
+            }
+            TAPNQuery c = q == null ? null : Verifier.convertQuery(q, run.lens, run.network);
+            // a trace in the original net is for colored nets only; else the trace has no consumed tokens or markings
+            if (c != null && !colored) c.setTraceInOriginalNet(false);
+            run.queries.add(c);
+        }
+        try {
+            run.reducedNetFile = File.createTempFile("agent-reduced-", ".pnml");
+        } catch (IOException | SecurityException e) {
+            failQueued(run, "TAPAAL could not create a temporary file for the engine (" + e.getMessage() + "); ask the user "
+                + "to check the temporary folder (" + System.getProperty("java.io.tmpdir") + ").");
+            return false;
+        }
+        return true;
+    }
+
+    private static void failQueued(Run run, String message) {
+        for (int i = 0; i < run.outcomes.length; i++) {
+            QueryOutcome o = run.outcome(i);
+            if (o.status() == QueryOutcome.Status.QUEUED) run.set(i, error(run.id, o.queryUid(), o.queryName(), message));
+        }
+    }
+
     private static void execute(Run run) {
         try {
+            boolean prepared = prepare(run);
             for (int i = 0; i < run.outcomes.length; i++) {
-                if (run.outcome(i).status() == QueryOutcome.Status.ERROR) continue;
+                if (!prepared || run.outcome(i).status() == QueryOutcome.Status.ERROR) {
+                    showAtQuery(run, i);
+                    continue;
+                }
                 if (run.stopRequested) {
                     run.set(i, outcome(run.id, run.outcome(i).queryUid(), run.outcome(i).queryName(), QueryOutcome.Status.STOPPED));
                     continue;
@@ -357,6 +452,7 @@ public final class VerificationRunner implements TraceSource {
             }
         } finally {
             run.current = -1;
+            if (run.reducedNetFile != null && !run.reducedNetFile.delete()) run.reducedNetFile.deleteOnExit();
             synchronized (LOCK) {
                 if (active == run) active = null;
             }
@@ -428,11 +524,11 @@ public final class VerificationRunner implements TraceSource {
         Supplier<AgentVerificationWorker> start = () -> {
             synchronized (run) {
                 if (run.stopRequested) return null;
-                Verifier.createTempFile(messenger);
-                boolean colored = run.lens != null && run.lens.isColored() || run.network.isColored();
-                var options = Verifier.getVerificationOptions(query, colored);
-                AgentVerificationWorker worker = new AgentVerificationWorker(engine, messenger,
-                    Verifier.hasReducedNetFile() ? Verifier.getReducedNetFilePath() : null);
+                boolean colored = run.lens.isColored() || run.network.isColored();
+                String reducedNet = run.reducedNetFile.getAbsolutePath();
+                if (Platform.isWindows()) reducedNet = "\"" + reducedNet + "\""; // as Verifier.getReducedNetFilePath
+                var options = Verifier.getVerificationOptions(query, colored, reducedNet);
+                AgentVerificationWorker worker = new AgentVerificationWorker(engine, messenger, run.guiModels, reducedNet);
                 run.worker = worker;
                 worker.execute(options, run.network,
                     new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty(), query.getCapacity(), query.getSmcSettings()), query, run.lens);
@@ -462,15 +558,77 @@ public final class VerificationRunner implements TraceSource {
         NetworkMarking initial = null;
         if (trace != null) {
             // where TAPAAL's ApproximationWorker mapped the trace back to: the copied net, or for colored nets an unfolded one
-            boolean colored = run.lens != null && run.lens.isColored() || run.network.isColored();
+            boolean colored = run.lens.isColored() || run.network.isColored();
             traceNetwork = run.network;
             if (colored && result.getUnfoldedModel() != null && result.getUnfoldedModel().value1().parentNetwork() != null) {
                 traceNetwork = result.getUnfoldedModel().value1().parentNetwork();
             }
             initial = traceNetwork.marking().clone();
+            if (traceNetwork == run.network) addColoredMarkings(run, trace, initial);
         }
         return new QueryOutcome(run.id, uid, name, QueryOutcome.Status.FINISHED, describe(result), result.verificationTime(),
             stats(result, engine), trace, traceNetwork, initial, trace != null && traceNetwork != run.network, null);
+    }
+
+    /**
+     * Fills in the markings after the firings of a trace in the original colored net, which the engine reports only with
+     * their bindings: as the simulator does (Animator.addToColoredTrace), TAPAAL's interactive engine fires each binding
+     * from the marking before it. On the run's thread; firings it cannot compute keep no marking (getTrace says so).
+     */
+    private static void addColoredMarkings(Run run, TAPNNetworkTrace trace, NetworkMarking initial) {
+        boolean missing = false;
+        for (TAPNNetworkTraceStep step : trace) {
+            if (step instanceof TAPNNetworkColoredTransitionStep colored && colored.getMarking() == null) missing = true;
+        }
+        if (!missing || run.stopRequested) return;
+        boolean timed = run.lens.isTimed();
+        AgentMessenger ignored = new AgentMessenger();
+        // InteractiveHandle runs verifydtapn for timed nets and verifypn for untimed ones, from the paths TAPAAL knows
+        if (locate(newEngine(timed ? ReductionOption.VerifyDTAPN : ReductionOption.VerifyPN, ignored), ignored) != null) return;
+        ExportedVerifyTAPNModel exported = null;
+        InteractiveHandle engine = null;
+        try {
+            TAPNComposer composer = new TAPNComposer(ignored, run.guiModels, run.lens, false, true);
+            Tuple<TimedArcPetriNet, NameMapping> composed = composer.transformModel(run.network);
+            exported = (timed ? new VerifyTACPNExporter() : new VerifyCPNExporter()).exportModel(composed, composer.getGuiModel());
+            if (exported == null) return;
+            engine = new InteractiveHandle(run.network, composer, composed.value2());
+            synchronized (run) {
+                if (run.stopRequested) return;
+                run.interactive = engine;
+            }
+            if (!engine.startInteractiveMode(exported.modelFile(), timed)) return;
+            NetworkMarking marking = initial;
+            boolean engineAtMarking = false;
+            for (TAPNNetworkTraceStep step : trace) {
+                if (run.stopRequested) return;
+                if (step instanceof TAPNNetworkColoredTransitionStep colored) {
+                    NetworkMarking after = colored.getMarking();
+                    if (after == null) {
+                        if (!engineAtMarking) engine.sendMarking(marking);
+                        after = engine.sendTransition(colored.getTransition(), colored.getBindings());
+                        if (after == null) return;
+                        colored.setMarking(after);
+                        engineAtMarking = true;
+                    } else {
+                        engineAtMarking = false;
+                    }
+                    marking = after;
+                } else if (step instanceof TAPNNetworkTimeDelayStep delay) {
+                    marking = marking.delay(delay.getDelay());
+                    engineAtMarking = false;
+                }
+            }
+        } catch (RuntimeException e) {
+            System.err.println("Computing the markings of a colored trace of agent run " + run.id + " failed:");
+            e.printStackTrace();
+        } finally {
+            synchronized (run) {
+                run.interactive = null;
+            }
+            if (engine != null) engine.stopInteractiveMode();
+            if (exported != null) new File(exported.modelFile()).delete();
+        }
     }
 
     /** The answer in a few words: "satisfied", "not satisfied", "probability 0.42 ± 0.01", ... */
@@ -499,9 +657,10 @@ public final class VerificationRunner implements TraceSource {
         Stats s = result.stats();
         if (s == null || !engine.supportsStats() || result.isSolvedUsingQuerySimplification()) return null;
         if (result.getQueryResult() != null && result.getQueryResult().isCTL) {
+            if (s.getConfigurations() == 0 && s.getMarkings() == 0) return null;
             return String.format(java.util.Locale.ROOT, "%,d configurations, %,d markings explored", s.getConfigurations(), s.getMarkings());
         }
-        if (s.exploredStates() < 0) return null;
+        if (s.exploredStates() < 0 || s.exploredStates() == 0 && s.discoveredStates() == 0 && s.storedStates() == 0) return null;
         return String.format(java.util.Locale.ROOT, "%,d states explored, %,d discovered, %,d stored", s.exploredStates(), s.discoveredStates(), s.storedStates());
     }
 
@@ -517,8 +676,9 @@ public final class VerificationRunner implements TraceSource {
                 default -> null;
             };
             if (note == null) return;
-            NOTES.put(user, note + " (run " + run.id + ")");
-            if (run.tab.getQueryPane() != null) run.tab.getQueryPane().repaint();
+            NOTES.put(user, new Note(note + " (run " + run.id + ")", verified(user)));
+            PetriNetTab tab = run.tab();
+            if (tab != null && tab.getQueryPane() != null) tab.getQueryPane().repaint();
         });
     }
 
@@ -532,17 +692,8 @@ public final class VerificationRunner implements TraceSource {
         return "Agent run " + run.id + ": " + text;
     }
 
-    /**
-     * Makes the engine object for an engine option, reporting to the messenger. Tests replace it to run engine builds
-     * older than the versions TAPAAL requires.
-     */
-    static volatile BiFunction<ReductionOption, Messenger, ModelChecker> engineFactory = VerificationRunner::tapaalEngine;
-
+    /** The engine object for an engine option, reporting to the messenger. */
     static ModelChecker newEngine(ReductionOption option, Messenger messenger) {
-        return engineFactory.apply(option, messenger);
-    }
-
-    private static ModelChecker tapaalEngine(ReductionOption option, Messenger messenger) {
         return switch (option) {
             case VerifyTAPN -> new VerifyTAPN(new FileFinder(), messenger);
             case VerifyPN -> new VerifyPN(new FileFinder(), messenger);
@@ -569,7 +720,8 @@ public final class VerificationRunner implements TraceSource {
                 : engine instanceof VerifyPN ? prefs.getVerifypnLocation() : prefs.getVerifytapnLocation();
             for (String candidate : new String[]{System.getenv(name), saved}) {
                 if (exists(candidate)) {
-                    engine.setPath(candidate);
+                    engine.setPath(candidate); // also saves it as the user's choice ...
+                    savePath(engine, saved); // ... which an environment variable is not (as at TAPAAL's start)
                     if (exists(engine.getPath())) break;
                 }
             }
@@ -583,6 +735,13 @@ public final class VerificationRunner implements TraceSource {
                 + " Ask the user to set the path of a current " + name + " in " + ENGINE_SETTINGS + ".";
         }
         return null;
+    }
+
+    private static void savePath(ModelChecker engine, String path) {
+        Preferences prefs = Preferences.getInstance();
+        if (engine instanceof VerifyDTAPN) prefs.setVerifydtapnLocation(path);
+        else if (engine instanceof VerifyPN) prefs.setVerifypnLocation(path);
+        else prefs.setVerifytapnLocation(path);
     }
 
     private static boolean exists(String path) {
