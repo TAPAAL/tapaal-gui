@@ -221,11 +221,12 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         return null;
     }
 
-    public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, TAPNQuery.QueryCategory queryCategory) {
-        return getQueries(queryFile, network, List.of(queryCategory));
+    /** The queries of an unfolded query file, read with the lens of the net that was unfolded (not TAPAAL's current tab). */
+    public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, TAPNQuery.QueryCategory queryCategory, TAPNLens lens) {
+        return getQueries(queryFile, network, List.of(queryCategory), lens);
     }
-    public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories) {
-        XMLQueryLoader queryLoader = new XMLQueryLoader(queryFile, network, queryCategories);
+    public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories, TAPNLens lens) {
+        XMLQueryLoader queryLoader = new XMLQueryLoader(queryFile, network, queryCategories, network.isColored(), lens);
         try {
             return new ArrayList<>(queryLoader.parseQueries().getQueries());
         } catch (NullPointerException e) {

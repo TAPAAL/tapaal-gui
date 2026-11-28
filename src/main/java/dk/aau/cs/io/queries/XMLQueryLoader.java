@@ -42,6 +42,8 @@ public class XMLQueryLoader extends QueryLoader{
     private final File file;
     private final List<TAPNQuery.QueryCategory> queryCategories;
     private final ArrayList<QueryWrapper> faultyQueries = new ArrayList<QueryWrapper>();
+    // the lens of the net the queries are for; null for that of TAPAAL's current tab
+    private final TAPNLens lens;
 
     public XMLQueryLoader(File file, TimedArcPetriNetNetwork network){
         this(file, network, null);
@@ -52,9 +54,14 @@ public class XMLQueryLoader extends QueryLoader{
 	}
 
     public XMLQueryLoader(File file, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories, boolean isColored){
+        this(file, network, queryCategories, isColored, null);
+    }
+
+    public XMLQueryLoader(File file, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories, boolean isColored, TAPNLens lens){
 		super(network, isColored);
         this.file = file;
         this.queryCategories = queryCategories;
+        this.lens = lens;
     }
 
     @Override
@@ -104,7 +111,7 @@ public class XMLQueryLoader extends QueryLoader{
             // Save query for later use in dialog window
             this.faultyQueries.add(queryWrapper);
 
-            TAPNLens lens = TAPAALGUI.getCurrentTab().getLens();
+            TAPNLens lens = this.lens != null ? this.lens : TAPAALGUI.getCurrentTab().getLens();
             boolean isTimed = (lens != null && lens.isTimed()) || network.isTimed();
             boolean isKnownGame = (lens != null && lens.isGame()); // XXX: This is a hack, not sure why network does not know if it a game, also control tag should used to check if query is a game
             boolean isStochastic = (lens != null && lens.isStochastic());
