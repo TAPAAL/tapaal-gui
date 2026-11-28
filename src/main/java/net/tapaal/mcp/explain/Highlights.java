@@ -183,8 +183,20 @@ public final class Highlights {
         if (target instanceof TAPNQuery) where = "query";
         else if (target instanceof TimedArcPetriNet) where = "component";
         else if (item.component() != null) where = item.component().name();
-        else where = "shared";
+        else where = "shared" + notInShown(target);
         return new Entry(item.number(), title, uid + " · " + where, item.note(), deleted);
+    }
+
+    /** " (not in Sender)" when a shared place or transition is not in the component on the canvas, else "". */
+    private String notInShown(Object target) {
+        Template shown = tab.currentTemplate();
+        if (shown == null) return "";
+        TimedArcPetriNet net = shown.model();
+        boolean in;
+        if (target instanceof dk.aau.cs.model.tapn.SharedPlace sp) in = net.places().contains(sp);
+        else if (target instanceof dk.aau.cs.model.tapn.SharedTransition st) in = st.transitions().stream().anyMatch(t -> t.model() == net);
+        else return "";
+        return in ? "" : " (not in " + net.name() + ")";
     }
 
     static String describe(Object target, String passage, IdSource ids) {

@@ -221,8 +221,10 @@ class HighlightToolsTest {
             Command unshare = new UnsharePlaceCommand(sender, mediumC, new LocalTimedPlace("MediumC_local"), drawn);
             unshare.redo();
             assertEquals(List.of(), h.overlay().badges(), "the local place is not the highlighted shared place");
+            assertTrue(h.entry(h.items().get(0)).detail().endsWith(" · shared (not in Sender)"), h.entry(h.items().get(0)).detail());
             unshare.undo();
             assertSame(mediumC, drawn.underlyingPlace());
+            assertTrue(h.entry(h.items().get(0)).detail().endsWith(" · shared"), h.entry(h.items().get(0)).detail());
             assertEquals(List.of(1), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList(),
                 "the shared place is drawn again and has its badge");
         });
