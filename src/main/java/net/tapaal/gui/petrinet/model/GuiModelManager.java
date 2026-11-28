@@ -57,6 +57,17 @@ public class GuiModelManager {
         pendingEdits = null;
     }
 
+    /** Adds a command that has already been executed to the open transaction, so commit and abort include it. */
+    public void addToTransaction(Command executed) {
+        Require.that(pendingEdits != null, "No transaction in progress");
+        pendingEdits.add(executed);
+    }
+
+    /** True while a transaction collects the edits. */
+    public boolean inTransaction() {
+        return pendingEdits != null;
+    }
+
     private void addCommand(Command c) {
         if (pendingEdits == null) {
             tabContent.getUndoManager().addNewEdit(c);

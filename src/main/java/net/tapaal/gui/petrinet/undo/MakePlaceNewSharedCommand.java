@@ -13,6 +13,7 @@ import net.tapaal.gui.petrinet.editor.SharedPlacesAndTransitionsPanel;
 import pipe.gui.petrinet.PetriNetTab;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInhibitorArc;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
@@ -65,6 +66,11 @@ public class MakePlaceNewSharedCommand implements Command {
 		if(sharedPlace == null){
 			sharedPlace = new SharedPlace(newSharedName, colorType);
 			sharedPlace.setTokenExpression(tokenExpression);
+			// The new shared place takes over the uid of the place it replaces
+			TimedArcPetriNetNetwork network = tapn.parentNetwork();
+			if (network != null) {
+				sharedPlace.setUid(network.uidOf(place, 'p'));
+			}
 		}
 		
 		sharedPanel.addSharedPlace(sharedPlace, multiShare);

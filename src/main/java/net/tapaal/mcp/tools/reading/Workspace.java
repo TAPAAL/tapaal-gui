@@ -4,13 +4,22 @@ import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.petrinet.PetriNetTab;
 
 import java.util.List;
 
-/** What the reading tools need from TAPAAL. Production: {@link GuiWorkspace}; tests: a fake over loaded files. Call on the EDT. */
+/** What the tools need from TAPAAL. Production: {@link GuiWorkspace}; tests: a fake over loaded files. Call on the EDT. */
 public interface Workspace {
     /** The document of the selected tab; throws {@link ReadingTools#NO_NET} when no tab is open. */
     NetDocument selected() throws ToolException;
+
+    /**
+     * The selected tab itself, for the editing tools; throws {@link ReadingTools#NO_NET} when no tab is open.
+     * Workspaces without real tabs (reading-only fakes) keep the default.
+     */
+    default PetriNetTab selectedTab() throws ToolException {
+        throw new ToolException(ReadingTools.NO_NET);
+    }
 
     /** The uids of a document's elements. */
     IdSource ids(NetDocument doc);

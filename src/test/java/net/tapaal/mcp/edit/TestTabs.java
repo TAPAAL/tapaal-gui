@@ -10,6 +10,9 @@ import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TransportArc;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.reading.Workspace;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 
@@ -33,6 +36,32 @@ public final class TestTabs {
     public static PetriNetTab load(String exampleName) throws Exception {
         File file = new File("src/main/resources/Example nets/" + exampleName);
         return onEdt(() -> PetriNetTab.createNewTabFromFile(file));
+    }
+
+    /** A workspace whose selected tab is {@code tab}, for running tools on it. */
+    public static Workspace workspace(PetriNetTab tab) {
+        return new Workspace() {
+            @Override
+            public NetDocument selected() {
+                return NetDocument.fromTab(tab);
+            }
+
+            @Override
+            public PetriNetTab selectedTab() {
+                return tab;
+            }
+
+            @Override
+            public IdSource ids(NetDocument doc) {
+                return IdSource.forNetwork(doc.network());
+            }
+
+            @Override
+            public EditorContext context() {
+                Template shown = tab.currentTemplate();
+                return new EditorContext(List.of(tab.getTabTitle()), 0, selected(), shown == null ? null : shown.model(), List.of());
+            }
+        };
     }
 
     /** Runs {@code task} on the EDT and returns its result; an exception it throws is rethrown here. */

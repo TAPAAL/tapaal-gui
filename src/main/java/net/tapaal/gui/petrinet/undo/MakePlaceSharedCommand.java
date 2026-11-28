@@ -10,6 +10,7 @@ import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
 import pipe.gui.petrinet.PetriNetTab;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInhibitorArc;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
@@ -52,6 +53,11 @@ public class MakePlaceSharedCommand implements Command {
 	
 	@Override
 	public void redo() {
+		// The place's uid is retired; it now names the shared place
+		TimedArcPetriNetNetwork network = tapn.parentNetwork();
+		if (network != null) {
+			network.retireUid(network.uidOf(place, 'p'), network.uidOf(sharedPlace, 'p'));
+		}
 		updateArcs(place, sharedPlace);
 		
 		tapn.remove(place);
@@ -63,6 +69,9 @@ public class MakePlaceSharedCommand implements Command {
 
 	@Override
 	public void undo() {
+		if (tapn.parentNetwork() != null && place.getUid() != null) {
+			tapn.parentNetwork().restoreUid(place.getUid());
+		}
 		updateArcs(sharedPlace, place);
 		tapn.remove(sharedPlace);
 		tapn.add(place, multishare);

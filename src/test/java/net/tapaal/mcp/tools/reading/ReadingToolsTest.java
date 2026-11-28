@@ -60,6 +60,7 @@ class ReadingToolsTest {
         ToolRegistry registry = ToolCatalog.build(new FakeWorkspace(null));
         List<String> names = new ArrayList<>();
         for (Tool tool : registry.all()) {
+            if (!tool.group().equals("reading")) continue;
             names.add(tool.name());
             assertEquals("reading", tool.group());
             assertEquals(ThreadMark.EDT, tool.mark());

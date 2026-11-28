@@ -1,16 +1,23 @@
 package net.tapaal.mcp.edit;
 
+import net.tapaal.gui.petrinet.model.GuiModelManager;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.model.ProblemCollector;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ReadingTools;
 import pipe.gui.petrinet.PetriNetTab;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * One agent edit of one tab: all or none, one undo step, and an answer that ends with the problems the net has afterwards.
  * Every editing tool (editNet, editQueries, replaceText, improveLayout, replaceModel, replaceComponent) runs its changes
- * through {@link #run}. Contract for phase 2; implemented by the edit-core task. Call on the EDT.
+ * through {@link #run}. Call on the EDT.
  *
  * <p>Answer format (the tool result text):
  * <pre>
@@ -24,6 +31,10 @@ import pipe.gui.petrinet.PetriNetTab;
  * error whose text is the exception's message, prefixed by "Nothing was changed: ".
  */
 public final class EditTransaction {
+    public static final String IN_SIMULATION = "The net is in simulation mode; stop the simulation (stopSimulation, or the user leaves it) before editing.";
+    public static final String VERIFYING = "A verification is running on this net; wait for it to finish, or stop it, before editing.";
+
+    private static volatile Predicate<PetriNetTab> verificationRunning = tab -> false;
 
     /** The work of one edit. Make changes through the GuiModelManager of {@link #tab()} or by executing commands and passing them to {@link #record}. */
     @FunctionalInterface
@@ -31,7 +42,18 @@ public final class EditTransaction {
         void run(EditTransaction tx) throws ToolException;
     }
 
-    private EditTransaction() {}
+    private final PetriNetTab tab;
+    private final List<String> lines = new ArrayList<>();
+    private final List<String> added = new ArrayList<>();
+
+    private EditTransaction(PetriNetTab tab) {
+        this.tab = tab;
+    }
+
+    /** Sets how to tell whether a verification is running on a tab (the verifying tools set it); by default none is. */
+    public static void setVerificationRunningCheck(Predicate<PetriNetTab> check) {
+        verificationRunning = check == null ? tab -> false : check;
+    }
 
     /**
      * Runs {@code body} as one undo step on {@code tab}.
@@ -39,22 +61,69 @@ public final class EditTransaction {
      * simulation (stopSimulation, or the user leaves it) before editing.") or a verification is running on it.
      */
     public static ToolResult run(PetriNetTab tab, Body body) throws ToolException {
-        throw new UnsupportedOperationException("implemented by the edit-core task");
+        if (tab.isInAnimationMode()) throw new ToolException(IN_SIMULATION);
+        if (verificationRunning.test(tab)) throw new ToolException(VERIFYING);
+        GuiModelManager manager = tab.guiModelManager;
+        if (manager.inTransaction()) throw new ToolException("TAPAAL is in the middle of another edit of this net; try again.");
+
+        EditTransaction tx = new EditTransaction(tab);
+        manager.startTransaction();
+        try {
+            body.run(tx);
+        } catch (ToolException e) {
+            abort(manager);
+            return ToolResult.error("Nothing was changed: " + e.getMessage());
+        } catch (RuntimeException e) {
+            abort(manager);
+            System.err.println("The agent edit of " + tab.getTabTitle() + " failed:");
+            e.printStackTrace();
+            return ToolResult.error("Nothing was changed: TAPAAL failed while making the edit (" + oneLine(e) + ").");
+        }
+        manager.commit();
+        tab.network().buildConstraints();
+        if (tab.drawingSurface() != null) tab.drawingSurface().repaint();
+        return ToolResult.ok(tx.answer());
     }
 
-    public PetriNetTab tab() { throw new UnsupportedOperationException(); }
+    private static void abort(GuiModelManager manager) {
+        try {
+            manager.abort();
+        } catch (RuntimeException e) {
+            System.err.println("Undoing a failed agent edit failed too:");
+            e.printStackTrace();
+        }
+    }
+
+    private static String oneLine(Throwable e) {
+        String message = e.getMessage();
+        String text = e.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
+        int newline = text.indexOf('\n');
+        return newline < 0 ? text : text.substring(0, newline);
+    }
+
+    private String answer() {
+        NetDocument doc = document();
+        StringBuilder out = new StringBuilder(ReadingTools.header(doc));
+        for (String line : lines) out.append(line).append('\n');
+        if (lines.isEmpty()) out.append("Nothing needed changing.\n");
+        if (!added.isEmpty()) out.append("Added: ").append(String.join(", ", added)).append('\n');
+        out.append(ProblemCollector.render(ProblemCollector.collect(doc, ids()), doc.components().size() > 1));
+        return out.toString();
+    }
+
+    public PetriNetTab tab() { return tab; }
 
     /** The document as it is now (reflects changes made so far in this transaction). */
-    public NetDocument document() { throw new UnsupportedOperationException(); }
+    public NetDocument document() { return NetDocument.fromTab(tab); }
 
-    public IdSource ids() { throw new UnsupportedOperationException(); }
+    public IdSource ids() { return IdSource.forNetwork(tab.network()); }
 
     /** Adds a command that has already been executed (redo() called) to this edit's undo step. */
-    public void record(Command executed) { throw new UnsupportedOperationException(); }
+    public void record(Command executed) { tab.guiModelManager.addToTransaction(executed); }
 
     /** A line for the answer describing one change, e.g. "Deleted place p7 Buf and its 2 arcs." */
-    public void changed(String line) { throw new UnsupportedOperationException(); }
+    public void changed(String line) { lines.add(line); }
 
     /** Reports a new element in the "Added:" line, under {@code label} (the "as" name if given, else the element's name). */
-    public void added(String label, Object element) { throw new UnsupportedOperationException(); }
+    public void added(String label, Object element) { added.add(label + " \u2192 " + ids().of(element)); }
 }

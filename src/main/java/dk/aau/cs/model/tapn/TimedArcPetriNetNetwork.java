@@ -38,6 +38,9 @@ public class TimedArcPetriNetNetwork {
 	private boolean paintNet = true;
 
 	private int nextUid = 1;
+	// In memory only, for messages about elements that are gone: uids handed out, and uids replaced by another element's
+	private final Set<String> seenUids = new HashSet<>();
+	private final Map<String, String> retiredUids = new HashMap<>();
 
 	public TimedArcPetriNetNetwork() {
 		this(new ConstantStore(), List.of(ColorType.COLORTYPE_DOT));
@@ -69,12 +72,44 @@ public class TimedArcPetriNetNetwork {
 	 */
 	public String uidOf(HasUid element, char kind) {
 		if (element.getUid() == null) {
-			if (nextUid >= MAX_UID_NUMBER) {
-				throw new IllegalStateException("The net has used up its element ids.");
-			}
-			element.setUid(kind + Integer.toString(nextUid++));
+			element.setUid(newUid(kind));
 		}
+		seenUids.add(element.getUid());
 		return element.getUid();
+	}
+
+	/** A fresh uid of {@code kind}, not given to any element yet. */
+	public String newUid(char kind) {
+		if (nextUid >= MAX_UID_NUMBER) {
+			throw new IllegalStateException("The net has used up its element ids.");
+		}
+		String uid = kind + Integer.toString(nextUid++);
+		seenUids.add(uid);
+		return uid;
+	}
+
+	/** True if {@code uid} was handed out while this net is open (so if no element has it now, the element was removed). */
+	public boolean wasUidSeen(String uid) {
+		return seenUids.contains(uid);
+	}
+
+	/** Records that the element with uid {@code retired} was replaced by (merged into) the element with uid {@code current}. */
+	public void retireUid(String retired, String current) {
+		retiredUids.put(retired, current);
+	}
+
+	/** Undoes {@link #retireUid}. */
+	public void restoreUid(String retired) {
+		retiredUids.remove(retired);
+	}
+
+	/** The uid of the element {@code uid} was last merged into (following merges), or null if it was not merged. */
+	public String mergedInto(String uid) {
+		String current = retiredUids.get(uid);
+		for (int i = 0; current != null && retiredUids.containsKey(current) && i < retiredUids.size(); i++) {
+			current = retiredUids.get(current);
+		}
+		return current;
 	}
 
 	/**

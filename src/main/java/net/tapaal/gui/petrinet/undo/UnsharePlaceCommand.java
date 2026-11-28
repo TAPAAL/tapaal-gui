@@ -3,6 +3,7 @@ package net.tapaal.gui.petrinet.undo;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInhibitorArc;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
@@ -15,6 +16,9 @@ public class UnsharePlaceCommand implements Command {
 	private final TimedPlace place;
 	private final TimedArcPetriNet tapn;
 	private final TimedPlaceComponent placeComponent;
+	private String placeUid;
+	private String sharedUid;
+	private String sharedNewUid;
 		
 	public UnsharePlaceCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent){
 		Require.that(tapn != null, "tapn cannot be null");
@@ -30,6 +34,7 @@ public class UnsharePlaceCommand implements Command {
 	
 	@Override
 	public void redo() {
+		takeOverUid();
 		updateArcs(sharedPlace, place);
 		
 		tapn.remove(sharedPlace);
@@ -44,6 +49,29 @@ public class UnsharePlaceCommand implements Command {
 		tapn.remove(place);
 		tapn.add(sharedPlace);
 		placeComponent.setUnderlyingPlace(sharedPlace);	
+		if (sharedNewUid != null) {
+			place.setUid(placeUid);
+			sharedPlace.setUid(sharedUid);
+		}
+	}
+
+	/**
+	 * If the shared place is used only in this component, the local place replacing it takes over its uid,
+	 * and the shared place (still declared) gets a fresh one. Otherwise the local place keeps its own uid.
+	 */
+	private void takeOverUid() {
+		TimedArcPetriNetNetwork network = tapn.parentNetwork();
+		if (network == null) return;
+		if (sharedNewUid == null) {
+			for (TimedArcPetriNet other : network.allTemplates()) {
+				if (other != tapn && other.places().contains(sharedPlace)) return;
+			}
+			placeUid = place.getUid();
+			sharedUid = network.uidOf(sharedPlace, 'p');
+			sharedNewUid = network.newUid('p');
+		}
+		place.setUid(sharedUid);
+		sharedPlace.setUid(sharedNewUid);
 	}
 	
 	private void updateArcs(TimedPlace toReplace, TimedPlace replacement) {

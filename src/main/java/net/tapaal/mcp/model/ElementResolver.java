@@ -105,7 +105,7 @@ public final class ElementResolver {
                 if (kind != Kind.ELEMENT && candidates(Kind.ELEMENT).stream().anyMatch(c -> r.equals(c.uid()))) {
                     throw new ToolException("`" + r + "` is not a " + kind.singular + ".");
                 }
-                throw new ToolException("There is no " + kind.singular + " with id `" + r + "`.");
+                throw new ToolException(missingUid(r, kind));
             }
             // Not an id here, but a name: resolve it as one below.
         }
@@ -156,6 +156,22 @@ public final class ElementResolver {
             options.add(m.uid() + (m.component() != null ? " (in " + m.component().name() + ")" : ""));
         }
         throw new ToolException("`" + r + "` is ambiguous: " + joinOptions(options) + ". Use the id or Component.Name.");
+    }
+
+    /** Why no element has uid {@code r}: merged into a shared element, deleted, or never existed. */
+    private String missingUid(String r, Kind kind) {
+        String into = doc.network().mergedInto(r);
+        if (into != null) {
+            for (Resolved candidate : candidates(Kind.ELEMENT)) {
+                if (into.equals(candidate.uid())) {
+                    return "`" + r + "` was merged into shared " + kindOf(candidate.element()) + " " + into + " "
+                        + nameOf(candidate.element()) + "; use " + into + ".";
+                }
+            }
+            return "`" + r + "` was merged into " + into + ", which no longer exists.";
+        }
+        if (doc.network().wasUidSeen(r)) return "`" + r + "` was deleted; it is no longer in the net.";
+        return "There is no " + kind.singular + " with id `" + r + "`.";
     }
 
     /** Every element of the kind, components in order, shared places/transitions with component null. */

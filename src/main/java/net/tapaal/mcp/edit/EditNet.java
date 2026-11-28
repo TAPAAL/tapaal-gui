@@ -1,0 +1,1372 @@
+package net.tapaal.mcp.edit;
+
+import dk.aau.cs.TCTL.visitors.BooleanResult;
+import dk.aau.cs.TCTL.visitors.ContainsSharedPlaceVisitor;
+import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
+import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
+import dk.aau.cs.model.tapn.ConstantStore;
+import dk.aau.cs.model.tapn.ConstantWeight;
+import dk.aau.cs.model.tapn.IntWeight;
+import dk.aau.cs.model.tapn.LocalTimedPlace;
+import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TAPNElement;
+import dk.aau.cs.model.tapn.TimeInterval;
+import dk.aau.cs.model.tapn.TimeInvariant;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import dk.aau.cs.model.tapn.TimedInhibitorArc;
+import dk.aau.cs.model.tapn.TimedInputArc;
+import dk.aau.cs.model.tapn.TimedOutputArc;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import dk.aau.cs.model.tapn.Weight;
+import net.tapaal.gui.petrinet.Template;
+import net.tapaal.gui.petrinet.editor.TemplateExplorer;
+import net.tapaal.gui.petrinet.model.ModelViolation;
+import net.tapaal.gui.petrinet.model.Result;
+import net.tapaal.gui.petrinet.undo.AddTemplateCommand;
+import net.tapaal.gui.petrinet.undo.ChangedInvariantCommand;
+import net.tapaal.gui.petrinet.undo.Command;
+import net.tapaal.gui.petrinet.undo.DeleteQueriesCommand;
+import net.tapaal.gui.petrinet.undo.DeleteSharedPlaceCommand;
+import net.tapaal.gui.petrinet.undo.DeleteSharedTransitionCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTimedInhibitorArcCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTimedInputArcCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTimedOutputArcCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTimedPlaceCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTimedTransitionCommand;
+import net.tapaal.gui.petrinet.undo.DeleteTransportArcCommand;
+import net.tapaal.gui.petrinet.undo.MakePlaceNewSharedCommand;
+import net.tapaal.gui.petrinet.undo.MakePlaceSharedCommand;
+import net.tapaal.gui.petrinet.undo.MakeTransitionNewSharedCommand;
+import net.tapaal.gui.petrinet.undo.MakeTransitionSharedCommand;
+import net.tapaal.gui.petrinet.undo.MovePetriNetObjectCommand;
+import net.tapaal.gui.petrinet.undo.RemoveTemplateCommand;
+import net.tapaal.gui.petrinet.undo.RenameSharedPlaceCommand;
+import net.tapaal.gui.petrinet.undo.RenameSharedTransitionCommand;
+import net.tapaal.gui.petrinet.undo.RenameTemplateCommand;
+import net.tapaal.gui.petrinet.undo.RenameTimedPlaceCommand;
+import net.tapaal.gui.petrinet.undo.RenameTimedTransitionCommand;
+import net.tapaal.gui.petrinet.undo.ToggleTemplateActivationCommand;
+import net.tapaal.gui.petrinet.undo.UnsharePlaceCommand;
+import net.tapaal.gui.petrinet.undo.UnshareTransitionCommand;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.model.ElementResolver;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.reading.Workspace;
+import dk.aau.cs.util.Tuple;
+import pipe.gui.canvas.Grid;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.dataLayer.DataLayer;
+import pipe.gui.petrinet.graphicElements.Arc;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.Place;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+import pipe.gui.petrinet.graphicElements.Transition;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInhibitorArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedOutputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
+
+import java.awt.Point;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The editNet tool: a list of operations on the selected net, run in order as one {@link EditTransaction}
+ * (all or none, one undo step). Edits go through GuiModelManager and the editors' undo commands, so the canvas,
+ * the side panels and the model stay in sync exactly as when the user edits.
+ */
+public final class EditNet {
+    public static final String GROUP = "editing";
+    /** Distance between neighbouring elements placed automatically (TAPAAL's example nets use multiples of 15). */
+    static final int STEP = 90;
+    private static final int MIN_GAP = 60;
+    private static final int MARGIN = 30;
+
+    private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*");
+    private static final Pattern COMPONENT_NAME = Pattern.compile("[a-zA-Z][_a-zA-Z0-9]*");
+    private static final Pattern UID = Pattern.compile("[ptsacq][0-9]+");
+    private static final Pattern WORD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+
+    private static final Map<String, List<String>> FIELDS = new LinkedHashMap<>();
+
+    static {
+        FIELDS.put("addComponent", List.of("name", "as"));
+        FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "near", "x", "y"));
+        FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "near", "x", "y"));
+        FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "weight", "as"));
+        FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "interval", "weight", "urgent", "active", "x", "y"));
+        FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
+        FIELDS.put("share", List.of("target", "sharedName"));
+        FIELDS.put("unshare", List.of("target", "name"));
+    }
+
+    static final String DESCRIPTION = "Edits the selected net: runs a list of operations in order, all or none, as ONE undo step "
+        + "for the user (Ctrl+Z undoes the whole call). Prefer one call with many operations over many calls. Operations "
+        + "(op): addComponent {name}; addPlace {component?, name?, tokens?, invariant? like \"<= 5\"}; addTransition "
+        + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
+        + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
+        + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
+        + "weight (arc), active (component), x, y}; delete {target, alsoDeleteQueries?} (a place or transition takes its "
+        + "arcs with it; deleting an element a query uses is refused unless alsoDeleteQueries is true); share {target, "
+        + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
+        + "name?}. Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
+        + "take an \"as\" name that later operations in the same call can use. component defaults to the component shown "
+        + "on the canvas. Without x and y, new places and transitions are placed next to what they connect to (or to "
+        + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
+        + "Answer: \"Net: name\", one line per change with ids, \"Added: as-name → id, ...\", then the net's problems "
+        + "(\"No problems.\" or one line each; fix them in a following call). On any error nothing is changed and the "
+        + "error names the operation. Example: {\"operations\": [{\"op\": \"addPlace\", \"name\": \"Buffer\", \"tokens\": 1}, "
+        + "{\"op\": \"addTransition\", \"name\": \"Move\", \"as\": \"m\"}, {\"op\": \"addArc\", \"kind\": \"input\", "
+        + "\"from\": \"Buffer\", \"to\": \"m\", \"interval\": \"[1,3]\"}, {\"op\": \"update\", \"target\": \"p3\", "
+        + "\"tokens\": 2}, {\"op\": \"delete\", \"target\": \"t7\"}]}";
+
+    static final String SCHEMA = "{\"type\": \"object\", \"properties\": {\"operations\": {\"type\": \"array\", \"minItems\": 1, "
+        + "\"description\": \"The operations, run in order.\", \"items\": {\"type\": \"object\", \"properties\": {"
+        + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"update\", "
+        + "\"delete\", \"share\", \"unshare\"]}, "
+        + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element, or the new name in update and unshare.\"}, "
+        + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new element.\"}, "
+        + "\"component\": {\"type\": \"string\", \"description\": \"Component (id or name) for a new place or transition.\"}, "
+        + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"Number of tokens (age 0).\"}, "
+        + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
+        + "\"urgent\": {\"type\": \"boolean\"}, "
+        + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"]}, "
+        + "\"from\": {\"type\": \"string\"}, \"to\": {\"type\": \"string\"}, "
+        + "\"via\": {\"type\": \"string\", \"description\": \"The transition of a transport arc.\"}, "
+        + "\"interval\": {\"type\": \"string\", \"description\": \"Arc interval like \\\"[2,5]\\\" or \\\"(0,inf)\\\".\"}, "
+        + "\"weight\": {\"type\": [\"integer\", \"string\"], \"description\": \"Arc weight: an integer >= 1 or a constant name.\"}, "
+        + "\"target\": {\"type\": \"string\", \"description\": \"The element to update, delete, share or unshare.\"}, "
+        + "\"active\": {\"type\": \"boolean\", \"description\": \"Whether a component is active.\"}, "
+        + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
+        + "\"sharedName\": {\"type\": \"string\"}, "
+        + "\"near\": {\"type\": \"string\", \"description\": \"Place the new element next to this element.\"}, "
+        + "\"x\": {\"type\": \"integer\", \"minimum\": 0}, \"y\": {\"type\": \"integer\", \"minimum\": 0}}, "
+        + "\"required\": [\"op\"], \"additionalProperties\": false}}}, "
+        + "\"required\": [\"operations\"], \"additionalProperties\": false}";
+
+    public static Tool tool(Workspace workspace) {
+        return new Tool("editNet", GROUP, DESCRIPTION, SCHEMA, ThreadMark.EDT, args -> {
+            PetriNetTab tab = workspace.selectedTab();
+            List<?> operations = args.get("operations") instanceof List<?> list ? list : List.of();
+            return EditTransaction.run(tab, tx -> new EditNet(tx).apply(operations));
+        });
+    }
+
+    /** A model element and the component it was named in (null for shared elements named without one, and components). */
+    private record Node(Object element, TimedArcPetriNet component) {
+    }
+
+    /** A new element reported in "Added:"; the element is updated when sharing replaces it. */
+    private static final class AddedEntry {
+        final String label;
+        Object element;
+
+        AddedEntry(String label, Object element) {
+            this.label = label;
+            this.element = element;
+        }
+    }
+
+    private final EditTransaction tx;
+    private final PetriNetTab tab;
+    private final TimedArcPetriNetNetwork network;
+    private final Map<String, Node> asNames = new LinkedHashMap<>();
+    private final List<AddedEntry> added = new ArrayList<>();
+    private final List<Supplier<String>> report = new ArrayList<>();
+    /** New places and transitions without x and y, with the element given as near (or null), placed at the end. */
+    private final Map<PlaceTransitionObject, PlaceTransitionObject> toPlace = new LinkedHashMap<>();
+    private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
+
+    private EditNet(EditTransaction tx) {
+        this.tx = tx;
+        this.tab = tx.tab();
+        this.network = tab.network();
+    }
+
+    private void apply(List<?> operations) throws ToolException {
+        if (operations.isEmpty()) throw new ToolException("operations is empty; give at least one operation.");
+        for (int i = 0; i < operations.size(); i++) {
+            Map<?, ?> op = (Map<?, ?>) operations.get(i);
+            String name = String.valueOf(op.get("op"));
+            try {
+                checkFields(name, op);
+                switch (name) {
+                    case "addComponent" -> addComponent(op);
+                    case "addPlace" -> addPlace(op);
+                    case "addTransition" -> addTransition(op);
+                    case "addArc" -> addArc(op);
+                    case "update" -> update(op);
+                    case "delete" -> delete(op);
+                    case "share" -> share(op);
+                    case "unshare" -> unshare(op);
+                    default -> throw new ToolException("unknown op.");
+                }
+            } catch (ToolException e) {
+                throw new ToolException("Operation " + (i + 1) + " (" + name + "): " + lowerFirst(e.getMessage()));
+            } catch (RuntimeException e) {
+                System.err.println("editNet operation " + (i + 1) + " (" + name + ") failed:");
+                e.printStackTrace();
+                String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage().lines().findFirst().orElse("");
+                throw new ToolException("Operation " + (i + 1) + " (" + name + "): TAPAAL refused the change (" + message + ").");
+            }
+        }
+        placeNewElements();
+        IdSource ids = tx.ids();
+        for (Supplier<String> line : report) tx.changed(line.get());
+        for (AddedEntry entry : added) {
+            try {
+                ids.of(entry.element);
+                tx.added(entry.label, entry.element);
+            } catch (IllegalArgumentException deletedAgain) {
+                // added and deleted again in the same call
+            }
+        }
+    }
+
+    private static String lowerFirst(String message) {
+        if (message.length() > 1 && Character.isUpperCase(message.charAt(0)) && Character.isLowerCase(message.charAt(1))) {
+            return Character.toLowerCase(message.charAt(0)) + message.substring(1);
+        }
+        return message;
+    }
+
+    private static void checkFields(String op, Map<?, ?> args) throws ToolException {
+        List<String> fields = FIELDS.get(op);
+        if (fields == null) throw new ToolException("unknown op; the ops are " + String.join(", ", FIELDS.keySet()) + ".");
+        for (Object key : args.keySet()) {
+            if (!"op".equals(key) && !fields.contains(key)) {
+                throw new ToolException("`" + key + "` is not a field of " + op + "; its fields are " + String.join(", ", fields) + ".");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- arguments
+
+    private static String string(Map<?, ?> op, String key) {
+        Object value = op.get(key);
+        return value == null ? null : value.toString().strip();
+    }
+
+    private static String required(Map<?, ?> op, String key) throws ToolException {
+        String value = string(op, key);
+        if (value == null || value.isEmpty()) throw new ToolException("`" + key + "` is missing.");
+        return value;
+    }
+
+    private static Integer integer(Map<?, ?> op, String key) {
+        Object value = op.get(key);
+        return value instanceof Number n ? n.intValue() : null;
+    }
+
+    private static Boolean bool(Map<?, ?> op, String key) {
+        Object value = op.get(key);
+        return value instanceof Boolean b ? b : null;
+    }
+
+    // ---------------------------------------------------------------- resolving
+
+    private IdSource ids() {
+        return tx.ids();
+    }
+
+    private ElementResolver resolver() {
+        return new ElementResolver(tx.document(), ids());
+    }
+
+    private String uid(Object element) {
+        return ids().of(element);
+    }
+
+    /** Resolves an element reference: an "as" name of this call (unless it clashes with a real id or name), else ElementResolver. */
+    private Node node(String ref, ElementResolver.Kind kind) throws ToolException {
+        Node as = asNames.get(ref);
+        if (as != null) {
+            if (!exists(as.element())) throw new ToolException("`" + ref + "` was deleted by an earlier operation of this call.");
+            try {
+                ElementResolver.Resolved real = resolver().resolve(ref, ElementResolver.Kind.ELEMENT);
+                if (real.element() != as.element()) {
+                    throw new ToolException("`" + ref + "` is both the \"as\" name of " + describe(as.element()) + " and the id or name of "
+                        + describe(real.element()) + "; use the ids.");
+                }
+            } catch (ToolException notFound) {
+                if (notFound.getMessage().contains("\"as\" name")) throw notFound;
+            }
+            checkKind(ref, as.element(), kind);
+            return as;
+        }
+        ElementResolver.Resolved resolved = resolver().resolve(ref, kind);
+        return new Node(resolved.element(), resolved.component());
+    }
+
+    private void checkKind(String ref, Object element, ElementResolver.Kind kind) throws ToolException {
+        boolean ok = switch (kind) {
+            case PLACE -> element instanceof TimedPlace;
+            case TRANSITION -> element instanceof TimedTransition || element instanceof SharedTransition;
+            case ARC -> isArc(element);
+            default -> !(element instanceof TAPNQuery);
+        };
+        if (!ok) throw new ToolException("`" + ref + "` is " + describe(element) + ", not a " + kind.name().toLowerCase() + ".");
+    }
+
+    private static boolean isArc(Object element) {
+        return element instanceof TimedInputArc || element instanceof TimedOutputArc || element instanceof TransportArc;
+    }
+
+    private boolean exists(Object element) {
+        try {
+            ids().of(element);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private TimedArcPetriNet component(String ref) throws ToolException {
+        if (ref != null) {
+            Node as = asNames.get(ref);
+            if (as != null && as.element() instanceof TimedArcPetriNet c && exists(c)) return c;
+            return resolver().resolveComponent(ref);
+        }
+        List<TimedArcPetriNet> components = tx.document().components();
+        if (components.size() == 1) return components.get(0);
+        Template shown = tab.currentTemplate();
+        if (shown != null && components.contains(shown.model())) return shown.model();
+        List<String> names = new ArrayList<>();
+        for (TimedArcPetriNet c : components) names.add(uid(c) + " " + c.name());
+        throw new ToolException("the net has several components and none is shown; give `component`, one of " + String.join(", ", names) + ".");
+    }
+
+    /** "place p3 Buf", "transition t5 Send in Sender", "arc a7 (P1 -> T1)", "component c2 Medium". */
+    private String describe(Object element) {
+        String uid = uid(element);
+        if (element instanceof SharedPlace p) return "shared place " + uid + " " + p.name();
+        if (element instanceof TimedPlace p) return "place " + uid + " " + p.name() + where(((LocalTimedPlace) p).model());
+        if (element instanceof SharedTransition t) return "shared transition " + uid + " " + t.name();
+        if (element instanceof TimedTransition t) return "transition " + uid + " " + t.name() + where(t.model());
+        if (element instanceof TimedArcPetriNet c) return "component " + uid + " " + c.name();
+        if (element instanceof TransportArc a) return "transport arc " + uid + " (" + a.source().name() + " -> " + a.transition().name() + " -> " + a.destination().name() + ")" + where(a.model());
+        if (element instanceof TimedInhibitorArc a) return "inhibitor arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
+        if (element instanceof TimedInputArc a) return "input arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
+        if (element instanceof TimedOutputArc a) return "output arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
+        return uid;
+    }
+
+    private String where(TimedArcPetriNet component) {
+        return component != null && tx.document().components().size() > 1 ? " in " + component.name() : "";
+    }
+
+    private void defineAs(Map<?, ?> op, Object element, TimedArcPetriNet component, String defaultLabel) throws ToolException {
+        String as = string(op, "as");
+        if (as != null) {
+            if (!NAME.matcher(as).matches() || UID.matcher(as).matches()) {
+                throw new ToolException("\"as\" name `" + as + "` must be a plain name (letters, digits, _), not an id like p12.");
+            }
+            if (asNames.containsKey(as)) throw new ToolException("\"as\" name `" + as + "` is already used in this call.");
+            try {
+                ElementResolver.Resolved real = resolver().resolve(as, ElementResolver.Kind.ELEMENT);
+                if (real.element() != element) {
+                    throw new ToolException("\"as\" name `" + as + "` is already the name of " + describe(real.element()) + "; choose another.");
+                }
+            } catch (ToolException e) {
+                if (e.getMessage().startsWith("\"as\" name")) throw e;
+            }
+            asNames.put(as, new Node(element, component));
+        }
+        if (as != null || defaultLabel != null) added.add(new AddedEntry(as != null ? as : defaultLabel, element));
+    }
+
+    /** Sharing replaced {@code old} by {@code replacement}: later references to it, and "Added:", follow. */
+    private void replaced(Object old, Object replacement) {
+        asNames.replaceAll((k, node) -> node.element() == old ? new Node(replacement, node.component()) : node);
+        for (AddedEntry entry : added) {
+            if (entry.element == old) entry.element = replacement;
+        }
+    }
+
+    // ---------------------------------------------------------------- GUI objects
+
+    private Template template(TimedArcPetriNet component) {
+        for (Template t : tab.allTemplates()) {
+            if (t.model() == component) return t;
+        }
+        throw new IllegalStateException("component " + component.name() + " has no template");
+    }
+
+    private TimedPlaceComponent placeObject(TimedPlace place, TimedArcPetriNet component) {
+        for (Place p : template(component).guiModel().getPlaces()) {
+            if (p instanceof TimedPlaceComponent tp && tp.underlyingPlace() == place) return tp;
+        }
+        throw new IllegalStateException("place " + place.name() + " is not drawn in " + component.name());
+    }
+
+    private TimedTransitionComponent transitionObject(TimedTransition transition) {
+        for (Transition t : template(transition.model()).guiModel().getTransitions()) {
+            if (t instanceof TimedTransitionComponent tt && tt.underlyingTransition() == transition) return tt;
+        }
+        throw new IllegalStateException("transition " + transition.name() + " is not drawn");
+    }
+
+    private TimedOutputArcComponent arcObject(Object arc, TimedArcPetriNet component) {
+        for (Arc a : template(component).guiModel().getArcs()) {
+            if (underlying(a) == arc) return (TimedOutputArcComponent) a;
+        }
+        throw new IllegalStateException("arc is not drawn");
+    }
+
+    private static Object underlying(Arc a) {
+        if (a instanceof TimedTransportArcComponent t) return t.underlyingTransportArc();
+        if (a instanceof TimedInhibitorArcComponent i) return i.underlyingTimedInhibitorArc();
+        if (a instanceof TimedInputArcComponent i) return i.underlyingTimedInputArc();
+        if (a instanceof TimedOutputArcComponent o) return o.underlyingArc();
+        return null;
+    }
+
+    /** The component the element is in, or null for a shared place or transition named without a component. */
+    private static TimedArcPetriNet componentOf(Node node) {
+        if (node.element() instanceof LocalTimedPlace p) return p.model();
+        if (node.element() instanceof TimedTransition t) return t.model();
+        if (node.element() instanceof TAPNElement e) return e.model();
+        return node.component();
+    }
+
+    private List<TimedArcPetriNet> componentsUsing(SharedPlace place) {
+        List<TimedArcPetriNet> result = new ArrayList<>();
+        for (TimedArcPetriNet c : tx.document().components()) {
+            if (c.places().contains(place)) result.add(c);
+        }
+        return result;
+    }
+
+    private List<TimedTransition> transitionsSharing(SharedTransition shared) {
+        List<TimedTransition> result = new ArrayList<>();
+        for (TimedArcPetriNet c : tx.document().components()) {
+            for (TimedTransition t : c.transitions()) {
+                if (t.sharedTransition() == shared) result.add(t);
+            }
+        }
+        return result;
+    }
+
+    private void execute(Command command) {
+        command.redo();
+        tx.record(command);
+    }
+
+    // ---------------------------------------------------------------- values
+
+    private void checkName(String name, String what) throws ToolException {
+        if (!NAME.matcher(name).matches()) {
+            throw new ToolException("`" + name + "` is not a valid " + what + " name; names are letters, digits and _, not starting with a digit.");
+        }
+        if (what.equals("place") && (name.equalsIgnoreCase("true") || name.equalsIgnoreCase("false"))) {
+            throw new ToolException("a place cannot be named " + name + ".");
+        }
+    }
+
+    private void checkFreeIn(TimedArcPetriNet component, String name) throws ToolException {
+        if (network.isNameUsedForShared(name)) {
+            throw new ToolException("`" + name + "` is already the name of a shared place or transition.");
+        }
+        for (TimedPlace p : component.places()) {
+            if (p.name().equals(name)) throw new ToolException("`" + name + "` is already the name of " + describe(p) + ".");
+        }
+        for (TimedTransition t : component.transitions()) {
+            if (t.name().equals(name)) throw new ToolException("`" + name + "` is already the name of " + describe(t) + ".");
+        }
+    }
+
+    private void requireTimed(String what) throws ToolException {
+        if (!tab.lens.isTimed()) throw new ToolException("the net is untimed, so it has no " + what + ".");
+    }
+
+    private ConstantStore constants() {
+        return network.getConstantStore();
+    }
+
+    private void checkConstants(String text, String what) throws ToolException {
+        Matcher m = WORD.matcher(text);
+        while (m.find()) {
+            String word = m.group();
+            if (!word.equals("inf") && !constants().containsConstantByName(word)) {
+                List<String> names = new ArrayList<>();
+                network.constants().forEach(k -> names.add(k.name()));
+                throw new ToolException(what + " `" + text + "` uses `" + word + "`, which is not a constant. The constants are "
+                    + (names.isEmpty() ? "none" : String.join(", ", names)) + ".");
+            }
+        }
+    }
+
+    private TimeInterval interval(String text) throws ToolException {
+        requireTimed("arc intervals");
+        String compact = text.replace(" ", "");
+        checkConstants(compact, "interval");
+        try {
+            TimeInterval interval = TimeInterval.parse(compact, constants());
+            if (interval == null) throw new IllegalArgumentException();
+            return interval;
+        } catch (RuntimeException e) {
+            throw new ToolException("`" + text + "` is not a valid interval; write it like [2,5], (0,inf) or [0,k] with a constant k, "
+                + "with lower bound <= upper bound.");
+        }
+    }
+
+    private TimeInvariant invariant(String text) throws ToolException {
+        requireTimed("invariants");
+        Matcher m = Pattern.compile("(<=|<)\\s*(\\w+)").matcher(text.strip());
+        if (!m.matches()) {
+            throw new ToolException("`" + text + "` is not a valid invariant; write it like \"<= 5\", \"< 3\", \"< inf\" or \"<= k\" with a constant k.");
+        }
+        String bound = m.group(2);
+        if (!bound.matches("[0-9]+") && !bound.equals("inf") && !constants().containsConstantByName(bound)) {
+            checkConstants(text.strip(), "invariant");
+        }
+        try {
+            TimeInvariant invariant = TimeInvariant.parse(m.group(1) + " " + bound, constants());
+            return invariant == null ? TimeInvariant.LESS_THAN_INFINITY : invariant;
+        } catch (RuntimeException e) {
+            throw new ToolException("`" + text + "` is not a valid invariant; write it like \"<= 5\", \"< 3\", \"< inf\" or \"<= k\" with a constant k.");
+        }
+    }
+
+    private Weight weight(Map<?, ?> op) throws ToolException {
+        Object value = op.get("weight");
+        if (value instanceof Number n) {
+            if (n.intValue() < 1) throw new ToolException("weight must be at least 1.");
+            return new IntWeight(n.intValue());
+        }
+        String text = value.toString().strip();
+        if (text.matches("[0-9]+")) {
+            if (Integer.parseInt(text) < 1) throw new ToolException("weight must be at least 1.");
+            return new IntWeight(Integer.parseInt(text));
+        }
+        checkConstants(text, "weight");
+        return new ConstantWeight(constants().getConstantByName(text));
+    }
+
+    private static String violation(Result<?, ModelViolation> result, String from, String to) {
+        ModelViolation v = result.getErrors().get(0);
+        return switch (v) {
+            case MaxOneArcBetweenPlaceAndTransition -> "there is already an arc from " + from + " to " + to + ".";
+            case MaxOneArcBetweenTransitionAndPlace -> "there is already an arc from " + from + " to " + to + ".";
+            case CantHaveArcBetweenSharedPlaceAndTransition -> "an arc cannot connect a shared place and a shared transition.";
+            default -> lowerFirst(v.getErrorMessage().replace("\u221e", "inf"));
+        };
+    }
+
+    // ---------------------------------------------------------------- positions
+
+    /** The position given by x and y, or null to place the element automatically. */
+    private static Point position(Map<?, ?> op, PlaceTransitionObject current) throws ToolException {
+        Integer x = integer(op, "x");
+        Integer y = integer(op, "y");
+        if (x == null && y == null) return null;
+        if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
+        return new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY());
+    }
+
+    private void autoPlace(Map<?, ?> op, PlaceTransitionObject object, TimedArcPetriNet component) throws ToolException {
+        PlaceTransitionObject near = null;
+        String nearRef = string(op, "near");
+        if (nearRef != null) {
+            Node n = node(nearRef, ElementResolver.Kind.ELEMENT);
+            TimedArcPetriNet c = componentOf(n);
+            if (n.element() instanceof TimedPlace p && (c == component || c == null && component.places().contains(p))) {
+                near = placeObject(p, component);
+            } else if (n.element() instanceof TimedTransition t && t.model() == component) {
+                near = transitionObject(t);
+            } else {
+                throw new ToolException("near `" + nearRef + "` must be a place or transition in component " + component.name() + ".");
+            }
+        }
+        toPlace.put(object, near);
+        layerOf.put(object, template(component).guiModel());
+    }
+
+    private static void moveTo(PetriNetObject object, int x, int y) {
+        boolean grid = Grid.isEnabled();
+        Grid.disableGrid();
+        object.setOriginalX(x);
+        object.setOriginalY(y);
+        if (grid) Grid.enableGrid();
+        object.updateOnMoveOrZoom();
+    }
+
+    /** Places the new elements without x and y: next to their placed neighbours (or near), else right of the component. */
+    private void placeNewElements() {
+        Set<PlaceTransitionObject> pending = new LinkedHashSet<>(toPlace.keySet());
+        for (Map.Entry<PlaceTransitionObject, PlaceTransitionObject> entry : toPlace.entrySet()) {
+            PlaceTransitionObject object = entry.getKey();
+            if (object.isDeleted()) {
+                pending.remove(object);
+                continue;
+            }
+            List<Point> occupied = new ArrayList<>();
+            for (PetriNetObject o : layerOf.get(object).getPlaceTransitionObjects()) {
+                if (o != object && !pending.contains(o)) occupied.add(new Point(o.getOriginalX(), o.getOriginalY()));
+            }
+            Point preferred;
+            PlaceTransitionObject near = entry.getValue();
+            List<Point> before = new ArrayList<>();
+            List<Point> after = new ArrayList<>();
+            for (Arc a : object.getPreset()) {
+                if (!pending.contains(a.getSource())) before.add(new Point(a.getSource().getOriginalX(), a.getSource().getOriginalY()));
+            }
+            for (Arc a : object.getPostset()) {
+                if (!pending.contains(a.getTarget())) after.add(new Point(a.getTarget().getOriginalX(), a.getTarget().getOriginalY()));
+            }
+            if (near != null && !near.isDeleted()) {
+                preferred = new Point(near.getOriginalX() + STEP, near.getOriginalY());
+            } else if (!before.isEmpty()) {
+                preferred = new Point(before.stream().mapToInt(p -> p.x).max().getAsInt() + STEP, (int) before.stream().mapToInt(p -> p.y).average().getAsDouble());
+            } else if (!after.isEmpty()) {
+                preferred = new Point(after.stream().mapToInt(p -> p.x).min().getAsInt() - STEP, (int) after.stream().mapToInt(p -> p.y).average().getAsDouble());
+            } else if (!occupied.isEmpty()) {
+                preferred = new Point(occupied.stream().mapToInt(p -> p.x).max().getAsInt() + STEP, occupied.stream().mapToInt(p -> p.y).min().getAsInt());
+            } else {
+                preferred = new Point(STEP, STEP);
+            }
+            Point spot = freeSpot(snap(preferred), occupied);
+            moveTo(object, spot.x, spot.y);
+            pending.remove(object);
+        }
+    }
+
+    private static Point snap(Point p) {
+        return new Point(Math.max(MARGIN, Math.round(p.x / 15f) * 15), Math.max(MARGIN, Math.round(p.y / 15f) * 15));
+    }
+
+    /** The free grid point nearest to {@code preferred}, trying right and down first on ties. */
+    static Point freeSpot(Point preferred, List<Point> occupied) {
+        int half = STEP / 2;
+        for (int ring = 0; ring < 40; ring++) {
+            Point best = null;
+            double bestDistance = Double.MAX_VALUE;
+            for (int dx = -ring; dx <= ring; dx++) {
+                for (int dy = -ring; dy <= ring; dy++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != ring) continue;
+                    Point candidate = new Point(preferred.x + dx * half, preferred.y + dy * half);
+                    if (candidate.x < MARGIN || candidate.y < MARGIN || !isFree(candidate, occupied)) continue;
+                    // prefer right over left and down over up when equally far
+                    double distance = Math.hypot(dx, dy) + (dx < 0 ? 0.2 : 0) + (dy < 0 ? 0.1 : 0);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = candidate;
+                    }
+                }
+            }
+            if (best != null) return best;
+        }
+        return preferred;
+    }
+
+    private static boolean isFree(Point candidate, List<Point> occupied) {
+        for (Point p : occupied) {
+            if (Math.abs(p.x - candidate.x) < MIN_GAP && Math.abs(p.y - candidate.y) < MIN_GAP) return false;
+        }
+        return true;
+    }
+
+    private Supplier<String> at(PlaceTransitionObject object) {
+        return () -> " at (" + object.getOriginalX() + ", " + object.getOriginalY() + ")";
+    }
+
+    // ---------------------------------------------------------------- operations
+
+    private void addComponent(Map<?, ?> op) throws ToolException {
+        String name = required(op, "name");
+        if (!COMPONENT_NAME.matcher(name).matches()) {
+            throw new ToolException("`" + name + "` is not a valid component name; names are letters, digits and _, starting with a letter.");
+        }
+        if (network.hasTAPNCalled(name)) throw new ToolException("there is already a component named `" + name + "`.");
+        TemplateExplorer explorer = tab.getTemplateExplorer();
+        Template template = explorer.createNewTemplate(name);
+        int index = tx.document().components().size();
+        execute(new AddTemplateCommand(explorer, template, index));
+        tab.getNameGenerator().add(template.model());
+        tab.getNameGenerator().updateTemplateIndex(name);
+        TimedArcPetriNet c = template.model();
+        defineAs(op, c, null, name);
+        report.add(() -> "Added component " + uid(c) + " " + c.name() + ".");
+    }
+
+    private void addPlace(Map<?, ?> op) throws ToolException {
+        TimedArcPetriNet c = component(string(op, "component"));
+        String name = string(op, "name");
+        if (name != null) {
+            checkName(name, "place");
+            checkFreeIn(c, name);
+        }
+        Integer tokens = integer(op, "tokens");
+        TimeInvariant invariant = op.get("invariant") == null ? null : invariant(string(op, "invariant"));
+        Point at = position(op, null);
+
+        DataLayer layer = template(c).guiModel();
+        tab.getNameGenerator().add(c);
+        TimedPlaceComponent object = tab.guiModelManager.addNewTimedPlace(layer, at != null ? at : new Point(MARGIN, MARGIN)).result;
+        TimedPlace place = object.underlyingPlace();
+        if (name != null) {
+            // a new place: setting the name directly is undone with the place
+            place.setName(name);
+            tab.getNameGenerator().updateIndices(c, name);
+        }
+        if (tokens != null && tokens > 0) tab.guiModelManager.addToken(layer, object, tokens);
+        if (invariant != null && !invariant.equals(place.invariant())) execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
+        if (at == null) autoPlace(op, object, c);
+
+        defineAs(op, place, c, place.name());
+        String details = (tokens != null && tokens > 0 ? ", " + tokens + (tokens == 1 ? " token" : " tokens") : "")
+            + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "");
+        Supplier<String> position = at(object);
+        report.add(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".");
+    }
+
+    private void addTransition(Map<?, ?> op) throws ToolException {
+        TimedArcPetriNet c = component(string(op, "component"));
+        String name = string(op, "name");
+        if (name != null) {
+            checkName(name, "transition");
+            checkFreeIn(c, name);
+        }
+        boolean urgent = Boolean.TRUE.equals(bool(op, "urgent"));
+        if (urgent) requireTimed("urgent transitions");
+        Point at = position(op, null);
+
+        DataLayer layer = template(c).guiModel();
+        tab.getNameGenerator().add(c);
+        TimedTransitionComponent object = tab.guiModelManager.addNewTimedTransitions(layer, at != null ? at : new Point(MARGIN, MARGIN), urgent, false).result;
+        TimedTransition transition = object.underlyingTransition();
+        if (name != null) {
+            transition.setName(name);
+            tab.getNameGenerator().updateIndices(c, name);
+        }
+        if (at == null) autoPlace(op, object, c);
+
+        defineAs(op, transition, c, transition.name());
+        Supplier<String> position = at(object);
+        report.add(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + ".");
+    }
+
+    private void addArc(Map<?, ?> op) throws ToolException {
+        String kind = required(op, "kind");
+        String fromRef = required(op, "from");
+        String toRef = required(op, "to");
+        String viaRef = string(op, "via");
+        boolean transport = kind.equals("transport");
+        if (transport && viaRef == null) throw new ToolException("a transport arc needs `via`, the transition it goes through (from=place, via=transition, to=place).");
+        if (!transport && viaRef != null) throw new ToolException("`via` is only for transport arcs.");
+        if (op.get("interval") != null && (kind.equals("output") || kind.equals("inhibitor"))) {
+            throw new ToolException("an " + kind + " arc has no interval; intervals are on input and transport arcs.");
+        }
+        TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
+        Weight weight = op.get("weight") == null ? null : weight(op);
+
+        Node from = node(fromRef, kind.equals("output") ? ElementResolver.Kind.TRANSITION : ElementResolver.Kind.PLACE);
+        Node to = node(transport ? viaRef : toRef, kind.equals("output") ? ElementResolver.Kind.PLACE : ElementResolver.Kind.TRANSITION);
+        Node place = kind.equals("output") ? to : from;
+        Node transition = kind.equals("output") ? from : to;
+        Node destination = transport ? node(toRef, ElementResolver.Kind.PLACE) : null;
+
+        TimedArcPetriNet c = arcComponent(place, transition, destination);
+        TimedTransitionComponent t = transitionObject(concreteTransition(transition, c));
+        TimedPlaceComponent p = placeObject((TimedPlace) place.element(), c);
+        DataLayer layer = template(c).guiModel();
+        String sourceName = kind.equals("output") ? t.underlyingTransition().name() : p.underlyingPlace().name();
+        String targetName = kind.equals("output") ? p.underlyingPlace().name() : t.underlyingTransition().name();
+
+        TimedOutputArcComponent arc;
+        Result<? extends TimedOutputArcComponent, ModelViolation> result = switch (kind) {
+            case "input" -> tab.guiModelManager.addTimedInputArc(layer, p, t, null);
+            case "output" -> tab.guiModelManager.addTimedOutputArc(layer, t, p, null);
+            case "inhibitor" -> tab.guiModelManager.addInhibitorArc(layer, p, t, null);
+            default -> tab.guiModelManager.addTimedTransportArc(layer, p, t, placeObject((TimedPlace) destination.element(), c), null, null);
+        };
+        if (result.hasErrors) {
+            String target = transport ? targetName + " (or from " + targetName + " to " + ((TimedPlace) destination.element()).name() + ")" : targetName;
+            throw new ToolException(violation(result, sourceName, target));
+        }
+        arc = result.result;
+        if (interval != null || weight != null) {
+            TimeInterval newInterval = interval != null ? interval : arc instanceof TimedInputArcComponent in ? in.getGuard() : null;
+            tx.record(arc.setGuardAndWeight(newInterval, weight != null ? weight : arc.getWeight()));
+        }
+        Object model = underlying(arc);
+        defineAs(op, model, c, null);
+        String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "");
+        report.add(() -> "Added " + describe(model) + details + ".");
+    }
+
+    /** The component an arc between these elements goes in; errors when they are in different components. */
+    private TimedArcPetriNet arcComponent(Node place, Node transition, Node destination) throws ToolException {
+        List<Node> nodes = new ArrayList<>(List.of(place, transition));
+        if (destination != null) nodes.add(destination);
+        TimedArcPetriNet c = null;
+        Node first = null;
+        for (Node n : nodes) {
+            TimedArcPetriNet nc = componentOf(n);
+            if (nc == null) continue;
+            if (c != null && nc != c) {
+                throw new ToolException(describe(first.element()) + " is in component " + c.name() + " but " + describe(n.element())
+                    + " is in " + nc.name() + "; an arc connects elements of the same component.");
+            }
+            c = nc;
+            first = n;
+        }
+        if (c == null) {
+            throw new ToolException("all ends of the arc are shared; name the component, like Component.Name, for at least one of them.");
+        }
+        for (Node n : nodes) {
+            if (n.element() instanceof SharedPlace p && !c.places().contains(p)) {
+                throw new ToolException(describe(p) + " is not used in component " + c.name() + "; add a place there and share it with "
+                    + "sharedName " + p.name() + " first.");
+            }
+        }
+        return c;
+    }
+
+    private TimedTransition concreteTransition(Node transition, TimedArcPetriNet c) throws ToolException {
+        if (transition.element() instanceof TimedTransition t) return t;
+        SharedTransition shared = (SharedTransition) transition.element();
+        for (TimedTransition t : transitionsSharing(shared)) {
+            if (t.model() == c) return t;
+        }
+        throw new ToolException(describe(shared) + " is not used in component " + c.name() + ".");
+    }
+
+    private void update(Map<?, ?> op) throws ToolException {
+        String ref = required(op, "target");
+        Node node = node(ref, ElementResolver.Kind.ELEMENT);
+        Object element = node.element();
+        List<String> valid;
+        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "x", "y") : List.of("name", "tokens", "invariant");
+        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "x", "y");
+        else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "x", "y");
+        else if (element instanceof SharedTransition) valid = List.of("name", "urgent");
+        else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
+        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight");
+        else valid = List.of("interval", "weight");
+        List<String> given = new ArrayList<>();
+        for (String field : FIELDS.get("update")) {
+            if (!field.equals("target") && op.get(field) != null) given.add(field);
+        }
+        for (String field : given) {
+            if (!valid.contains(field)) {
+                String kind = describe(element).replaceFirst(" [ptsac][0-9]+.*", "");
+                throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", valid)
+                    + (element instanceof SharedPlace && node.component() == null && (field.equals("x") || field.equals("y"))
+                    ? " (for a position, name the place in one component, like Component.Name)" : "") + ".");
+            }
+        }
+        if (given.isEmpty()) throw new ToolException("nothing to update; give one of " + String.join(", ", valid) + ".");
+
+        String before = describe(element);
+        List<String> changes = new ArrayList<>();
+        if (element instanceof TimedPlace place) updatePlace(op, node, place, changes);
+        else if (element instanceof TimedTransition || element instanceof SharedTransition) updateTransition(op, element, changes);
+        else if (element instanceof TimedArcPetriNet c) updateComponent(op, c, changes);
+        else updateArc(op, element, changes);
+        if (!changes.isEmpty()) report.add(() -> "Updated " + before + ": " + String.join(", ", changes) + ".");
+    }
+
+    private void updatePlace(Map<?, ?> op, Node node, TimedPlace place, List<String> changes) throws ToolException {
+        String name = string(op, "name");
+        if (name != null && !name.equals(place.name())) {
+            checkName(name, "place");
+            if (place instanceof SharedPlace shared) {
+                if (network.isNameUsed(name)) throw new ToolException("`" + name + "` is already the name of a place or transition.");
+                execute(new RenameSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel(), tab, place.name(), name));
+                tab.getNameGenerator().updateIndicesForAllModels(name);
+            } else {
+                TimedArcPetriNet c = ((LocalTimedPlace) place).model();
+                checkFreeIn(c, name);
+                execute(new RenameTimedPlaceCommand(tab, (LocalTimedPlace) place, place.name(), name));
+                tab.getNameGenerator().updateIndices(c, name);
+            }
+            changes.add("renamed to " + name);
+        }
+        Integer tokens = integer(op, "tokens");
+        if (tokens != null && tokens != place.numberOfTokens()) {
+            TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
+            if (c == null) {
+                List<TimedArcPetriNet> using = componentsUsing((SharedPlace) place);
+                if (using.isEmpty()) throw new ToolException(describe(place) + " is not used in any component, so it has no marking to set.");
+                c = using.get(0);
+            }
+            TimedPlaceComponent object = placeObject(place, c);
+            DataLayer layer = template(c).guiModel();
+            int old = place.numberOfTokens();
+            if (tokens > old) tab.guiModelManager.addToken(layer, object, tokens - old);
+            else tab.guiModelManager.removeToken(layer, object, old - tokens);
+            changes.add("tokens " + old + " -> " + tokens);
+        }
+        if (op.get("invariant") != null) {
+            TimeInvariant invariant = invariant(string(op, "invariant"));
+            if (!invariant.equals(place.invariant())) {
+                changes.add("invariant " + place.invariant() + " -> " + invariant);
+                execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
+            }
+        }
+        if (op.get("x") != null || op.get("y") != null) {
+            TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
+            move(op, placeObject(place, c), changes);
+        }
+    }
+
+    private void move(Map<?, ?> op, PlaceTransitionObject object, List<String> changes) throws ToolException {
+        Point to = position(op, object);
+        if (to.x != object.getOriginalX() || to.y != object.getOriginalY()) {
+            execute(new MovePetriNetObjectCommand(object, to, tab.drawingSurface()));
+            changes.add("moved to (" + to.x + ", " + to.y + ")");
+        }
+    }
+
+    private void updateTransition(Map<?, ?> op, Object element, List<String> changes) throws ToolException {
+        String name = string(op, "name");
+        String oldName = element instanceof SharedTransition s ? s.name() : ((TimedTransition) element).name();
+        if (name != null && !name.equals(oldName)) {
+            checkName(name, "transition");
+            if (element instanceof SharedTransition shared) {
+                if (network.isNameUsed(name)) throw new ToolException("`" + name + "` is already the name of a place or transition.");
+                execute(new RenameSharedTransitionCommand(shared, tab, oldName, name, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
+                tab.getNameGenerator().updateIndicesForAllModels(name);
+            } else {
+                TimedTransition t = (TimedTransition) element;
+                if (t.isShared()) {
+                    throw new ToolException(describe(t) + " is shared as " + uid(t.sharedTransition()) + "; rename " + uid(t.sharedTransition())
+                        + " (all components), or unshare it first.");
+                }
+                checkFreeIn(t.model(), name);
+                execute(new RenameTimedTransitionCommand(tab, t, oldName, name));
+                tab.getNameGenerator().updateIndices(t.model(), name);
+            }
+            changes.add("renamed to " + name);
+        }
+        Boolean urgent = bool(op, "urgent");
+        if (urgent != null) {
+            if (urgent) requireTimed("urgent transitions");
+            List<TimedTransition> transitions = element instanceof SharedTransition s ? transitionsSharing(s) : List.of((TimedTransition) element);
+            if (transitions.isEmpty()) throw new ToolException(describe(element) + " is not used in any component.");
+            if (transitions.get(0).isUrgent() != urgent) {
+                // urgency of a shared transition is set through one of its component transitions
+                var result = tab.guiModelManager.toggleUrgentTrans(List.of(transitionObject(transitions.get(0))));
+                if (result.hasErrors) {
+                    throw new ToolException(describe(element) + " cannot be urgent: its incoming arcs must all have the interval [0,inf).");
+                }
+                changes.add(urgent ? "now urgent" : "no longer urgent");
+            }
+        }
+        if (element instanceof TimedTransition t && (op.get("x") != null || op.get("y") != null)) {
+            move(op, transitionObject(t), changes);
+        }
+    }
+
+    private void updateComponent(Map<?, ?> op, TimedArcPetriNet c, List<String> changes) throws ToolException {
+        String name = string(op, "name");
+        if (name != null && !name.equals(c.name())) {
+            if (!COMPONENT_NAME.matcher(name).matches()) {
+                throw new ToolException("`" + name + "` is not a valid component name; names are letters, digits and _, starting with a letter.");
+            }
+            if (network.hasTAPNCalled(name)) throw new ToolException("there is already a component named `" + name + "`.");
+            execute(new RenameTemplateCommand(tab.getTemplateExplorer(), tab, c, c.name(), name));
+            tab.getNameGenerator().updateTemplateIndex(name);
+            changes.add("renamed to " + name);
+        }
+        Boolean active = bool(op, "active");
+        if (active != null && active != c.isActive()) {
+            execute(new ToggleTemplateActivationCommand(tab.getTemplateExplorer(), template(c), active));
+            changes.add(active ? "now active" : "now inactive");
+        }
+    }
+
+    private void updateArc(Map<?, ?> op, Object arc, List<String> changes) throws ToolException {
+        TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
+        Weight weight = op.get("weight") == null ? null : weight(op);
+        TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
+        TimeInterval oldInterval = object instanceof TimedInputArcComponent in ? in.getGuard() : null;
+        Weight oldWeight = object.getWeight();
+        boolean newInterval = interval != null && !interval.equals(oldInterval);
+        boolean newWeight = weight != null && !weight.nameForSaving(true).equals(oldWeight.nameForSaving(true));
+        if (!newInterval && !newWeight) return;
+        tx.record(object.setGuardAndWeight(newInterval ? interval : oldInterval, newWeight ? weight : oldWeight));
+        if (newInterval) changes.add("interval " + oldInterval + " -> " + interval);
+        if (newWeight) changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
+    }
+
+    // ---------------------------------------------------------------- delete
+
+    private void delete(Map<?, ?> op) throws ToolException {
+        Node node = node(required(op, "target"), ElementResolver.Kind.ELEMENT);
+        boolean alsoQueries = Boolean.TRUE.equals(bool(op, "alsoDeleteQueries"));
+        Object element = node.element();
+        String what = describe(element);
+        List<TAPNQuery> queries = queriesUsing(node);
+        if (!queries.isEmpty() && !alsoQueries) {
+            List<String> names = new ArrayList<>();
+            for (TAPNQuery q : queries) names.add(ids().ofQuery(q) + " \"" + q.getName() + "\"");
+            throw new ToolException(what + " is used by " + (queries.size() == 1 ? "query " : "queries ") + String.join(", ", names)
+                + "; change the " + (queries.size() == 1 ? "query" : "queries") + " first, or pass alsoDeleteQueries: true.");
+        }
+        List<String> deletedQueries = new ArrayList<>();
+        for (TAPNQuery q : queries) deletedQueries.add(ids().ofQuery(q) + " \"" + q.getName() + "\"");
+
+        String line;
+        if (element instanceof TimedArcPetriNet c) {
+            line = deleteComponent(c, queries);
+        } else {
+            if (!queries.isEmpty()) execute(new DeleteQueriesCommand(tab, queries));
+            if (element instanceof SharedPlace shared && node.component() == null) {
+                int arcs = 0;
+                for (TimedArcPetriNet c : componentsUsing(shared)) arcs += deleteNode(placeObject(shared, c), template(c));
+                execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
+                line = "Deleted " + what + " from every component" + arcsText(arcs) + ".";
+            } else if (element instanceof TimedPlace place) {
+                TimedArcPetriNet c = componentOf(node);
+                line = "Deleted " + what + (place.isShared() ? " from " + c.name() + " (the shared place stays declared)" : "")
+                    + arcsText(deleteNode(placeObject(place, c), template(c))) + ".";
+            } else if (element instanceof SharedTransition shared) {
+                int arcs = 0;
+                for (TimedTransition t : transitionsSharing(shared)) arcs += deleteNode(transitionObject(t), template(t.model()));
+                execute(new DeleteSharedTransitionCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
+                line = "Deleted " + what + " from every component" + arcsText(arcs) + ".";
+            } else if (element instanceof TimedTransition t) {
+                line = "Deleted " + what + arcsText(deleteNode(transitionObject(t), template(t.model()))) + ".";
+            } else {
+                TimedArcPetriNet c = ((TAPNElement) element).model();
+                deleteObject(arcObject(element, c), template(c));
+                line = "Deleted " + what + ".";
+            }
+        }
+        if (!deletedQueries.isEmpty()) line += " Also deleted " + (deletedQueries.size() == 1 ? "query " : "queries ") + String.join(", ", deletedQueries) + ".";
+        String text = line;
+        report.add(() -> text);
+    }
+
+    private static String arcsText(int arcs) {
+        return arcs == 0 ? "" : " and its " + (arcs == 1 ? "arc" : arcs + " arcs");
+    }
+
+    /** The queries that would break if the element went away. */
+    private List<TAPNQuery> queriesUsing(Node node) {
+        Object element = node.element();
+        List<TAPNQuery> result = new ArrayList<>();
+        for (TAPNQuery q : tab.queries()) {
+            boolean uses = false;
+            if (element instanceof SharedPlace p) {
+                if (node.component() == null) {
+                    BooleanResult found = new BooleanResult(false);
+                    q.getProperty().accept(new ContainsSharedPlaceVisitor(p.name()), found);
+                    uses = found.result();
+                }
+            } else if (element instanceof LocalTimedPlace p) {
+                uses = q.getProperty().containsAtomicPropositionWithSpecificPlaceInTemplate(p.model().name(), p.name());
+            } else if (element instanceof SharedTransition t) {
+                BooleanResult found = new BooleanResult(false);
+                q.getProperty().accept(new ContainsSharedTransitionVisitor(t.name()), found);
+                uses = found.result();
+            } else if (element instanceof TimedTransition t) {
+                uses = !t.isShared() && q.getProperty().containsAtomicPropositionWithSpecificTransitionInTemplate(t.model().name(), t.name());
+            } else if (element instanceof TimedArcPetriNet c) {
+                for (TimedPlace p : c.places()) {
+                    uses |= q.getProperty().containsAtomicPropositionWithSpecificPlaceInTemplate(c.name(), p.name());
+                }
+                for (TimedTransition t : c.transitions()) {
+                    uses |= q.getProperty().containsAtomicPropositionWithSpecificTransitionInTemplate(c.name(), t.name());
+                }
+            }
+            if (uses) result.add(q);
+        }
+        return result;
+    }
+
+    private String deleteComponent(TimedArcPetriNet c, List<TAPNQuery> queries) throws ToolException {
+        List<TimedArcPetriNet> components = tx.document().components();
+        if (components.size() == 1) throw new ToolException(describe(c) + " is the only component; a net needs at least one.");
+        List<Tuple<TimedTransition, SharedTransition>> unshare = new ArrayList<>();
+        for (TimedTransition t : c.transitions()) {
+            if (t.isShared()) unshare.add(new Tuple<>(t, t.sharedTransition()));
+        }
+        String what = describe(c);
+        execute(new RemoveTemplateCommand(tab, tab.getTemplateExplorer(), template(c), components.indexOf(c), queries, unshare));
+        return "Deleted " + what + " with its " + c.places().size() + " places and " + c.transitions().size() + " transitions.";
+    }
+
+    /** Deletes a place or transition and its arcs from its template; returns the number of arcs deleted. */
+    private int deleteNode(PlaceTransitionObject object, Template template) {
+        List<Arc> arcs = new ArrayList<>();
+        object.getPreset().forEach(arcs::add);
+        object.getPostset().forEach(arcs::add);
+        Set<Object> deleted = new LinkedHashSet<>();
+        for (Arc arc : arcs) {
+            if (!arc.isDeleted()) {
+                deleted.add(underlying(arc));
+                deleteObject(arc, template);
+            }
+        }
+        deleteObject(object, template);
+        return deleted.size();
+    }
+
+    /** Like GuiModelManager.deleteObject, but in the element's own template, which need not be the one shown. */
+    private void deleteObject(PetriNetObject object, Template template) {
+        if (object.isDeleted()) return;
+        TimedArcPetriNet model = template.model();
+        DataLayer layer = template.guiModel();
+        Command command;
+        if (object instanceof TimedPlaceComponent p) command = new DeleteTimedPlaceCommand(p, model, layer, tab.queries());
+        else if (object instanceof TimedTransitionComponent t) command = new DeleteTimedTransitionCommand(t, model, layer);
+        else if (object instanceof TimedTransportArcComponent a) command = new DeleteTransportArcCommand(a, a.underlyingTransportArc(), model, layer);
+        else if (object instanceof TimedInhibitorArcComponent a) command = new DeleteTimedInhibitorArcCommand(a, model, layer);
+        else if (object instanceof TimedInputArcComponent a) command = new DeleteTimedInputArcCommand(a, model, layer);
+        else command = new DeleteTimedOutputArcCommand((TimedOutputArcComponent) object, model, layer);
+        execute(command);
+    }
+
+    // ---------------------------------------------------------------- share and unshare
+
+    private void share(Map<?, ?> op) throws ToolException {
+        Node node = node(required(op, "target"), ElementResolver.Kind.ELEMENT);
+        if (node.element() instanceof TimedPlace place) sharePlace(op, place);
+        else if (node.element() instanceof TimedTransition t) shareTransition(op, t);
+        else if (node.element() instanceof SharedTransition t) throw new ToolException(describe(t) + " is already shared.");
+        else throw new ToolException("only places and transitions can be shared, and `" + string(op, "target") + "` is " + describe(node.element()) + ".");
+    }
+
+    private void sharePlace(Map<?, ?> op, TimedPlace target) throws ToolException {
+        if (target.isShared()) throw new ToolException(describe(target) + " is already shared.");
+        LocalTimedPlace place = (LocalTimedPlace) target;
+        TimedArcPetriNet c = place.model();
+        String what = describe(place);
+        String sharedName = string(op, "sharedName") != null ? string(op, "sharedName") : place.name();
+        checkName(sharedName, "place");
+        TimedPlaceComponent object = placeObject(place, c);
+
+        if (network.getSharedPlaceByName(sharedName) instanceof SharedPlace existing) {
+            if (c.places().contains(existing)) throw new ToolException("component " + c.name() + " already uses " + describe(existing) + ".");
+            for (TimedTransition t : c.transitions()) {
+                if (t.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of " + describe(t) + ".");
+            }
+            int tokens = place.numberOfTokens();
+            String sharedUid = uid(existing);
+            execute(new MakePlaceSharedCommand(c, existing, place, object, tab));
+            replaced(place, existing);
+            report.add(() -> what + " joined " + describe(existing) + "; its id is now " + sharedUid
+                + (tokens > 0 ? " (the shared place's marking applies; its " + tokens + " tokens were dropped)" : "") + ".");
+            return;
+        }
+        if (network.isNameUsedForShared(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of a shared transition.");
+        // places with that name in other components join the new shared place, as in the place editor
+        List<TimedPlace> others = new ArrayList<>();
+        for (TimedArcPetriNet d : tx.document().components()) {
+            if (d == c) continue;
+            for (TimedTransition t : d.transitions()) {
+                if (t.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is the name of " + describe(t) + "; choose another sharedName.");
+            }
+            for (TimedPlace p : d.places()) {
+                if (p.name().equals(sharedName)) others.add(p);
+            }
+        }
+        if (!sharedName.equals(place.name())) {
+            checkFreeIn(c, sharedName);
+            execute(new RenameTimedPlaceCommand(tab, place, place.name(), sharedName));
+        }
+        int tokens = place.numberOfTokens();
+        execute(new MakePlaceNewSharedCommand(c, sharedName, place, object, tab, !others.isEmpty()));
+        SharedPlace shared = (SharedPlace) object.underlyingPlace();
+        // the shared place starts empty; it keeps the place's tokens
+        if (shared.numberOfTokens() < tokens) tab.guiModelManager.addToken(template(c).guiModel(), object, tokens - shared.numberOfTokens());
+        replaced(place, shared);
+        List<String> joined = new ArrayList<>();
+        for (TimedPlace other : others) {
+            LocalTimedPlace local = (LocalTimedPlace) other;
+            joined.add(describe(local));
+            TimedArcPetriNet d = local.model();
+            execute(new MakePlaceSharedCommand(d, shared, local, placeObject(local, d), tab, true));
+            replaced(local, shared);
+        }
+        report.add(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
+            + " (same name) joined it") + ".");
+    }
+
+    private void shareTransition(Map<?, ?> op, TimedTransition t) throws ToolException {
+        if (t.isShared()) throw new ToolException(describe(t) + " is already shared as " + describe(t.sharedTransition()) + ".");
+        TimedArcPetriNet c = t.model();
+        String what = describe(t);
+        String sharedName = string(op, "sharedName") != null ? string(op, "sharedName") : t.name();
+        checkName(sharedName, "transition");
+
+        SharedTransition existing = network.getSharedTransitionByName(sharedName);
+        if (existing != null) {
+            for (TimedTransition other : transitionsSharing(existing)) {
+                if (other.model() == c) throw new ToolException("component " + c.name() + " already uses " + describe(existing) + " (" + describe(other) + ").");
+            }
+            for (TimedPlace p : c.places()) {
+                if (p.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of " + describe(p) + ".");
+            }
+            for (TimedTransition other : c.transitions()) {
+                if (other != t && other.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of " + describe(other) + ".");
+            }
+            execute(new MakeTransitionSharedCommand(c, existing, t, tab));
+            report.add(() -> what + " joined " + describe(existing) + ".");
+            return;
+        }
+        if (network.isNameUsedForShared(sharedName)) throw new ToolException("`" + sharedName + "` is already the name of a shared place.");
+        List<TimedTransition> others = new ArrayList<>();
+        for (TimedArcPetriNet d : tx.document().components()) {
+            if (d == c) continue;
+            for (TimedPlace p : d.places()) {
+                if (p.name().equals(sharedName)) throw new ToolException("`" + sharedName + "` is the name of " + describe(p) + "; choose another sharedName.");
+            }
+            for (TimedTransition other : d.transitions()) {
+                if (other.name().equals(sharedName)) others.add(other);
+            }
+        }
+        if (!sharedName.equals(t.name())) {
+            checkFreeIn(c, sharedName);
+            execute(new RenameTimedTransitionCommand(tab, t, t.name(), sharedName));
+        }
+        execute(new MakeTransitionNewSharedCommand(c, sharedName, t, tab, !others.isEmpty()));
+        SharedTransition shared = t.sharedTransition();
+        List<String> joined = new ArrayList<>();
+        for (TimedTransition other : others) {
+            joined.add(describe(other));
+            execute(new MakeTransitionSharedCommand(other.model(), shared, other, tab));
+        }
+        report.add(() -> "Made " + what + " shared: " + describe(shared) + (joined.isEmpty() ? "" : "; " + String.join(", ", joined)
+            + " (same name) joined it") + ".");
+    }
+
+    private void unshare(Map<?, ?> op) throws ToolException {
+        Node node = node(required(op, "target"), ElementResolver.Kind.ELEMENT);
+        String name = string(op, "name");
+        if (node.element() instanceof SharedPlace shared) {
+            unsharePlace(shared, node.component(), name);
+        } else if (node.element() instanceof SharedTransition shared) {
+            List<TimedTransition> using = transitionsSharing(shared);
+            if (using.size() != 1) throw new ToolException(usedIn(describe(shared), using.stream().map(TimedTransition::model).toList(), shared.name()));
+            unshareTransition(using.get(0), name);
+        } else if (node.element() instanceof TimedTransition t && t.isShared()) {
+            unshareTransition(t, name);
+        } else {
+            throw new ToolException(describe(node.element()) + " is not shared.");
+        }
+    }
+
+    private String usedIn(String what, List<TimedArcPetriNet> components, String name) {
+        if (components.isEmpty()) return what + " is not used in any component.";
+        List<String> names = new ArrayList<>();
+        for (TimedArcPetriNet c : components) names.add(c.name());
+        return what + " is used in components " + String.join(", ", names) + "; say which one, like " + names.get(0) + "." + name + ".";
+    }
+
+    private void unsharePlace(SharedPlace shared, TimedArcPetriNet named, String name) throws ToolException {
+        List<TimedArcPetriNet> using = componentsUsing(shared);
+        TimedArcPetriNet c = named;
+        if (c == null) {
+            if (using.size() != 1) throw new ToolException(usedIn(describe(shared), using, shared.name()));
+            c = using.get(0);
+        }
+        boolean onlyHere = using.size() == 1;
+        String what = describe(shared);
+        if (name != null) {
+            checkName(name, "place");
+            if (!(onlyHere && name.equals(shared.name()))) checkFreeIn(c, name);
+        }
+        TimedPlaceComponent object = placeObject(shared, c);
+        DataLayer layer = template(c).guiModel();
+        tab.getNameGenerator().add(c);
+        String temporary = tab.getNameGenerator().getNewPlaceName(c);
+        LocalTimedPlace local = new LocalTimedPlace(temporary, shared.getColorType());
+        int tokens = shared.numberOfTokens();
+        execute(new UnsharePlaceCommand(c, shared, local, object));
+        if (!shared.invariant().equals(TimeInvariant.LESS_THAN_INFINITY)) {
+            execute(new ChangedInvariantCommand(local, local.invariant(), shared.invariant()));
+        }
+        if (onlyHere) {
+            execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
+            if (tokens > 0) tab.guiModelManager.addToken(layer, object, tokens);
+        }
+        String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
+        if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedPlace(local, temporary, finalName, onlyHere ? shared.name() : null, c));
+        replaced(shared, local);
+        TimedArcPetriNet component = c;
+        report.add(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
+            + (onlyHere ? " (the shared place was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
+    }
+
+    /**
+     * Gives the place that replaced a shared place its final name (it starts with a temporary one, as the shared name is
+     * taken until the shared place is removed). When the shared place is gone, queries naming it now name this place.
+     */
+    private final class NameUnsharedPlace implements Command {
+        private final LocalTimedPlace place;
+        private final String temporary;
+        private final String name;
+        private final String sharedName;
+        private final TimedArcPetriNet component;
+        private final Map<TAPNQuery, TAPNQuery> before = new LinkedHashMap<>();
+
+        NameUnsharedPlace(LocalTimedPlace place, String temporary, String name, String sharedName, TimedArcPetriNet component) {
+            this.place = place;
+            this.temporary = temporary;
+            this.name = name;
+            this.sharedName = sharedName;
+            this.component = component;
+        }
+
+        @Override
+        public void redo() {
+            place.setName(name);
+            if (sharedName == null) return;
+            before.clear();
+            MakePlaceSharedVisitor visitor = new MakePlaceSharedVisitor("", sharedName, component.name(), name);
+            for (TAPNQuery query : tab.queries()) {
+                TAPNQuery copy = query.copy();
+                BooleanResult changed = new BooleanResult(false);
+                query.getProperty().accept(visitor, changed);
+                if (changed.result()) before.put(query, copy);
+            }
+        }
+
+        @Override
+        public void undo() {
+            before.forEach(TAPNQuery::set);
+            place.setName(temporary);
+        }
+    }
+
+    private void unshareTransition(TimedTransition t, String name) throws ToolException {
+        SharedTransition shared = t.sharedTransition();
+        TimedArcPetriNet c = t.model();
+        boolean onlyHere = transitionsSharing(shared).size() == 1;
+        String what = describe(shared);
+        if (name != null) {
+            checkName(name, "transition");
+            if (!(onlyHere && name.equals(shared.name()))) checkFreeIn(c, name);
+        }
+        tab.getNameGenerator().add(c);
+        String temporary = tab.getNameGenerator().getNewTransitionName(c);
+        execute(new UnshareTransitionCommand(shared, t));
+        // the transition still has the shared name; rename it first so undoing the deletion can declare the shared transition again
+        execute(new RenameTimedTransitionCommand(tab, t, t.name(), temporary));
+        if (onlyHere) execute(new DeleteSharedTransitionCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
+        String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
+        if (!finalName.equals(temporary)) execute(new RenameTimedTransitionCommand(tab, t, temporary, finalName));
+        report.add(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + c.name() + ": it is now local " + describe(t)
+            + (onlyHere ? " (the shared transition was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
+    }
+}

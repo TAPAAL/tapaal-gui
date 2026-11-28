@@ -1,5 +1,6 @@
 package net.tapaal.mcp.tools;
 
+import net.tapaal.mcp.edit.EditNet;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
@@ -18,6 +19,7 @@ public final class ToolCatalog {
         ChangeTracker changes = new ChangeTracker();
         registry.setAfterCall(() -> changes.snapshot(workspace));
         for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
+        registry.register(EditNet.tool(workspace));
         return registry;
     }
 
