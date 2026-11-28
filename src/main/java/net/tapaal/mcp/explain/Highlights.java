@@ -157,6 +157,36 @@ public final class Highlights {
         return item.number() + " · " + label(item) + (item.note() == null ? "" : " — " + item.note());
     }
 
+    /**
+     * An entry of the notes panel in parts.
+     *
+     * @param title   the name: "Sender_A", "P1 -> T1", "passage \"EF\""
+     * @param detail  the id and where it is: "p6 · Sender", "c1 · component", "q2 · query", "p3 · shared"
+     * @param note    the agent's note, or null
+     * @param deleted whether the item's object is gone
+     */
+    public record Entry(int number, String title, String detail, String note, boolean deleted) {
+    }
+
+    /** The item's entry, with the current names (or the names it had, once deleted). */
+    public Entry entry(Item item) {
+        boolean deleted = !exists(item);
+        String described = deleted ? item.label() : describe(item.target(), item.passage(), IdSource.forNetwork(tab.network()));
+        int space = described.indexOf(' ');
+        String uid = space < 0 ? described : described.substring(0, space);
+        String title = space < 0 ? described : described.substring(space + 1).strip();
+        if (title.length() > 1 && (title.startsWith("(") && title.endsWith(")") || title.startsWith("\"") && title.endsWith("\""))) {
+            title = title.substring(1, title.length() - 1);
+        }
+        Object target = item.target();
+        String where;
+        if (target instanceof TAPNQuery) where = "query";
+        else if (target instanceof TimedArcPetriNet) where = "component";
+        else if (item.component() != null) where = item.component().name();
+        else where = "shared";
+        return new Entry(item.number(), title, uid + " · " + where, item.note(), deleted);
+    }
+
     static String describe(Object target, String passage, IdSource ids) {
         if (target instanceof TAPNQuery q) {
             String uid = ids.ofQuery(q);

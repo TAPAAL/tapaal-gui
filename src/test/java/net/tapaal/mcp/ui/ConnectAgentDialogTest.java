@@ -46,7 +46,7 @@ class ConnectAgentDialogTest {
         try {
             String ok = ConnectAgentDialog.testConnection(server.port(), TOKEN);
             assertTrue(ok.startsWith("OK: TAPAAL "), ok);
-            assertTrue(ok.endsWith(" answered at http://127.0.0.1:" + server.port() + "/mcp."), ok);
+            assertTrue(ok.contains(" answers on http://127.0.0.1:" + server.port() + "/mcp. An agent set up with a different port or token must be updated."), ok);
             assertFalse(ok.contains(TOKEN), ok);
             assertFalse(server.activity().connected(System.currentTimeMillis()), "a test is not an agent connecting");
 

@@ -37,11 +37,13 @@ public final class HighlightTools {
             new Tool("highlight", GROUP,
                 "Points at things in TAPAAL while you explain the net: each item gets a numbered badge (1, 2, 3, ...) next to "
                     + "its place, transition or arc on the canvas, on its query in the query list, or in the canvas corner "
-                    + "for a component, and its note is listed in the Agent highlights panel beside the canvas, where the "
-                    + "user can click it to show the element. A target is an element (id like p12, t5, a7, or a name, or "
+                    + "for a component, and its note is listed in the Agent highlights panel beside the canvas under the "
+                    + "item's name, id and component, where the user can click it to show the element; so the note need not "
+                    + "repeat the name. A target is an element (id like p12, t5, a7, or a name, or "
                     + "Component.Name), a component (c1 or its name), a query (q2 or its name), or a passage of a query's "
                     + "text as {\"query\": \"q2\", \"text\": \"EF\"}. mode=replace (default) removes your earlier highlights, "
-                    + "add appends with the next numbers. The canvas shows the component of the first item. Highlights are "
+                    + "add appends with the next numbers. With replace, when none of the items is on the component shown, "
+                    + "the canvas switches to the component of the first item drawn in one; add never switches it. Highlights are "
                     + "not part of the net: no undo step, nothing saved. Remove them with clearHighlights; replaceModel and "
                     + "replaceComponent clear them, since they replace the elements.",
                 "{\"type\": \"object\", \"properties\": {"
@@ -52,7 +54,7 @@ public final class HighlightTools {
                     + "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"Query id or name.\"}, "
                     + "\"text\": {\"type\": \"string\", \"description\": \"A passage of the query's text, exactly as getModel shows it.\"}}, "
                     + "\"required\": [\"query\", \"text\"], \"additionalProperties\": false}]}, "
-                    + "\"note\": {\"type\": \"string\", \"description\": \"A short note shown with the badge's number.\"}}, "
+                    + "\"note\": {\"type\": \"string\", \"description\": \"A short note shown under the item's name; no need to repeat the name.\"}}, "
                     + "\"required\": [\"target\"], \"additionalProperties\": false}}, "
                     + "\"mode\": {\"type\": \"string\", \"enum\": [\"replace\", \"add\"], \"default\": \"replace\"}}, "
                     + "\"required\": [\"items\"], \"additionalProperties\": false}",
@@ -96,20 +98,22 @@ public final class HighlightTools {
         boolean hadItems = !highlights.items().isEmpty();
         highlights.set(items, add);
 
-        // Show the component of the first item that is drawn in one.
+        // A replace shows the component of the first item drawn in one, unless an item is on the shown component
+        // already; adding never moves the canvas away from what the user (or the agent's last replace) shows.
         TimedArcPetriNet switchedTo = null;
         Highlights.Item firstDrawn = null;
-        for (Highlights.Item item : items) {
-            if (!highlights.componentsOf(item).isEmpty()) {
-                firstDrawn = item;
-                break;
+        if (!add) {
+            Template before = tab.currentTemplate();
+            boolean anyShown = false;
+            for (Highlights.Item item : items) {
+                List<TimedArcPetriNet> components = highlights.componentsOf(item);
+                if (components.isEmpty()) continue;
+                if (firstDrawn == null) firstDrawn = item;
+                if (before != null && components.contains(before.model())) anyShown = true;
             }
-        }
-        if (firstDrawn != null) {
-            List<TimedArcPetriNet> components = highlights.componentsOf(firstDrawn);
-            Template shown = tab.currentTemplate();
-            if ((shown == null || !components.contains(shown.model())) && Highlights.showComponent(tab, components.get(0))) {
-                switchedTo = components.get(0);
+            if (firstDrawn != null && !anyShown) {
+                TimedArcPetriNet target = highlights.componentsOf(firstDrawn).get(0);
+                if (Highlights.showComponent(tab, target)) switchedTo = target;
             }
         }
 

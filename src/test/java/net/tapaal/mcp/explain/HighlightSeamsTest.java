@@ -15,10 +15,7 @@ import pipe.gui.canvas.DrawingSurfaceImpl;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 
-import javax.swing.JList;
 import javax.swing.JScrollPane;
-import javax.swing.event.ListDataEvent;
-import javax.swing.event.ListDataListener;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
@@ -27,7 +24,6 @@ import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -179,17 +175,11 @@ class HighlightSeamsTest {
             ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
             ok(registry, "highlight", "{\"items\": [{\"target\": \"P1\"}, {\"target\": \"P2\"}]}");
             HighlightNotesPanel panel = Highlights.existing(tab).panel();
-            JList<?> list = (JList<?>) ((JScrollPane) panel.getComponent(0)).getViewport().getView();
-            AtomicInteger events = new AtomicInteger();
-            list.getModel().addListDataListener(new ListDataListener() {
-                public void intervalAdded(ListDataEvent e) { events.incrementAndGet(); }
-                public void intervalRemoved(ListDataEvent e) { events.incrementAndGet(); }
-                public void contentsChanged(ListDataEvent e) { events.incrementAndGet(); }
-            });
+            int rebuilds = panel.rebuilds();
             ok(registry, "getContext", "{}");
-            assertEquals(0, events.get(), "nothing changed: the list is kept");
+            assertEquals(rebuilds, panel.rebuilds(), "nothing changed: the entries are kept");
             ok(registry, "editNet", "{\"operations\": [{\"op\": \"delete\", \"target\": \"P1\"}]}");
-            assertTrue(events.get() > 0, "the entry now says deleted: the list is built (and measured) again");
+            assertTrue(panel.rebuilds() > rebuilds, "the entry now says deleted: the entries are built again");
             assertTrue(panel.entries().get(0).contains("(deleted)"));
         });
     }

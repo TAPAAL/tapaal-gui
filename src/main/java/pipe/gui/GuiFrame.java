@@ -10,7 +10,6 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.GridLayout;
 import java.awt.Toolkit;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -578,15 +577,16 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         colorFeatureOptions.addActionListener(changeColorFeatureAction);
         stochasticFeatureOptions.addActionListener(changeStochasticFeatureAction);
 
-        JPanel statusPanel = new JPanel(new BorderLayout());
-        statusPanel.add(statusBar, BorderLayout.CENTER);
-        statusPanel.add(agentStatusSlot, BorderLayout.EAST);
+        // The agent slot and the net type get the width they need; the status text gets the rest (a half of the
+        // row, as before, could clip the agent's run indicator out of sight).
+        JPanel rightPanel = new JPanel(new BorderLayout());
+        rightPanel.add(agentStatusSlot, BorderLayout.CENTER);
+        rightPanel.add(featurePanel, BorderLayout.EAST);
         AgentActivityIndicator.install(agentStatusSlot);
 
-        JPanel bottomPanel = new JPanel();
-        bottomPanel.setLayout(new GridLayout(1, 2));
-        bottomPanel.add(statusPanel);
-        bottomPanel.add(featurePanel);
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.add(statusBar, BorderLayout.CENTER);
+        bottomPanel.add(rightPanel, BorderLayout.EAST);
         getContentPane().add(bottomPanel, BorderLayout.PAGE_END);
 
         // Build menus

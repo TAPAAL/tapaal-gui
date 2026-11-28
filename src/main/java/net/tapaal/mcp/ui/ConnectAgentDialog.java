@@ -1,12 +1,15 @@
 package net.tapaal.mcp.ui;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
@@ -26,7 +29,9 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 
 import net.tapaal.Preferences;
 import net.tapaal.mcp.json.Json;
@@ -48,6 +53,10 @@ public final class ConnectAgentDialog extends JDialog {
         + "Other MCP clients: add an HTTP (streamable) MCP server with the URL shown in Status and the header "
         + "<code>Authorization: Bearer &lt;token&gt;</code> (copy the command to get the token).<br>"
         + "The endpoint only accepts connections from this computer.</html>";
+    /** Shown once the port or the token changed: TAPAAL cannot change what an agent was set up with. */
+    public static final String RECONNECT_NOTICE = "Agents set up for the old port or token can no longer connect. "
+        + "Update them with the command below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
+        + "below, then /mcp).";
     private static ConnectAgentDialog instance;
 
     private final JCheckBox enableBox = new JCheckBox("Let AI agents connect");
@@ -56,6 +65,8 @@ public final class ConnectAgentDialog extends JDialog {
     private final JTextField commandField = new JTextField(60);
     private final JCheckBox showTokenBox = new JCheckBox("Show");
     private final JLabel testLabel = new JLabel(" ");
+    private final JLabel reconnectLabel = new JLabel("<html><body style='width: 460px'><b>" + RECONNECT_NOTICE + "</b></body></html>",
+        UIManager.getIcon("OptionPane.warningIcon"), SwingConstants.LEFT);
     private String lastError;
 
     /** Shows the dialog, creating it on first use. Call on the EDT. */
@@ -99,7 +110,7 @@ public final class ConnectAgentDialog extends JDialog {
 
     /**
      * Calls initialize on the endpoint at 127.0.0.1:{@code port} with {@code token}, as an agent would, and says how it
-     * went: "OK: ..." or "Error: ...". Never contains the token. Blocks for up to a few seconds; call off the EDT.
+     * went: "OK: ..." or "Error: ...". This tests TAPAAL's side only, not the agent's setup. Never contains the token. Blocks for up to a few seconds; call off the EDT.
      */
     public static String testConnection(int port, String token) {
         String url = "http://127.0.0.1:" + port + McpServer.PATH;
@@ -128,7 +139,8 @@ public final class ConnectAgentDialog extends JDialog {
             Object result = parsed instanceof Map ? ((Map<?, ?>) parsed).get("result") : null;
             Object info = result instanceof Map ? ((Map<?, ?>) result).get("serverInfo") : null;
             if (info instanceof Map && "tapaal".equals(((Map<?, ?>) info).get("name"))) {
-                return "OK: TAPAAL " + ((Map<?, ?>) info).get("version") + " answered at " + url + ".";
+                return "OK: TAPAAL " + ((Map<?, ?>) info).get("version") + " answers on " + url
+                    + ". An agent set up with a different port or token must be updated.";
             }
             return "Error: something other than TAPAAL answered at " + url + ".";
         } catch (ConnectException e) {
@@ -181,9 +193,17 @@ public final class ConnectAgentDialog extends JDialog {
         c.gridx = 0;
         c.gridy = 3;
         c.gridwidth = 3;
-        content.add(new JLabel("To connect Claude Code, run this command in a terminal:"), c);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        reconnectLabel.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(new Color(0xD3, 0x54, 0x00), 2), BorderFactory.createEmptyBorder(6, 6, 6, 6)));
+        reconnectLabel.setVisible(false);
+        content.add(reconnectLabel, c);
+        c.fill = GridBagConstraints.NONE;
 
         c.gridy = 4;
+        content.add(new JLabel("To connect Claude Code, run this command in a terminal:"), c);
+
+        c.gridy = 5;
         c.gridwidth = 1;
         c.fill = GridBagConstraints.HORIZONTAL;
         c.weightx = 1;
@@ -199,19 +219,19 @@ public final class ConnectAgentDialog extends JDialog {
         content.add(copyButton, c);
 
         c.gridx = 0;
-        c.gridy = 5;
+        c.gridy = 6;
         c.gridwidth = 3;
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         JButton regenerateButton = new JButton("Regenerate token…");
         regenerateButton.setToolTipText("Make a new token; agents using the old one are refused");
         JButton testButton = new JButton("Test connection");
-        testButton.setToolTipText("Call the endpoint as an agent would");
+        testButton.setToolTipText("Check that TAPAAL answers on its port with its token; it does not check the agent's setup");
         actions.add(regenerateButton);
         actions.add(testButton);
         actions.add(testLabel);
         content.add(actions, c);
 
-        c.gridy = 6;
+        c.gridy = 7;
         content.add(new JLabel(HOW_TO), c);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
@@ -231,6 +251,12 @@ public final class ConnectAgentDialog extends JDialog {
         regenerateButton.addActionListener(e -> regenerateToken());
         testButton.addActionListener(e -> testConnection(testButton));
         closeButton.addActionListener(e -> setVisible(false));
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentHidden(ComponentEvent e) {
+                reconnectLabel.setVisible(false);
+            }
+        });
 
         portField.setText(String.valueOf(Preferences.getInstance().getAgentPort()));
         pack();
@@ -246,6 +272,7 @@ public final class ConnectAgentDialog extends JDialog {
             if (port < 0) {
                 lastError = PORT_ERROR;
             } else {
+                if (port != prefs.getAgentPort()) showReconnectNotice();
                 prefs.setAgentPort(port);
                 startFromPreferences();
             }
@@ -263,10 +290,13 @@ public final class ConnectAgentDialog extends JDialog {
         if (port < 0) {
             lastError = PORT_ERROR;
         } else {
+            int old = McpServerController.getInstance().isRunning() ? McpServerController.getInstance().port()
+                : Preferences.getInstance().getAgentPort();
             Preferences.getInstance().setAgentPort(port);
             if (McpServerController.getInstance().isRunning() && McpServerController.getInstance().port() != port) {
                 startFromPreferences();
             }
+            if (currentPort() != old) showReconnectNotice();
         }
         refresh();
     }
@@ -295,8 +325,14 @@ public final class ConnectAgentDialog extends JDialog {
             lastError = ex.getMessage();
             Preferences.getInstance().setAgentEndpointEnabled(false);
         }
-        testLabel.setText("A new token was made; copy the command again.");
+        testLabel.setText(" ");
+        showReconnectNotice();
         refresh();
+    }
+
+    /** Shows {@link #RECONNECT_NOTICE} until the dialog is closed. */
+    private void showReconnectNotice() {
+        reconnectLabel.setVisible(true);
     }
 
     private void testConnection(JButton testButton) {

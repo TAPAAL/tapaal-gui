@@ -38,8 +38,8 @@ import java.util.WeakHashMap;
  */
 public final class HighlightOverlay extends JComponent {
     static final int BADGE_SIZE = 18;
-    private static final Color FILL = new Color(0xD3, 0x54, 0x00);
-    private static final Color TEXT = Color.WHITE;
+    static final Color FILL = new Color(0xD3, 0x54, 0x00);
+    static final Color TEXT = Color.WHITE;
 
     private final Highlights highlights;
     /** Drawn objects with a badge: when one moves or is resized, the badges are repainted. */

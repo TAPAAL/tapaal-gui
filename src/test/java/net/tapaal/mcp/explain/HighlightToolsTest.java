@@ -112,6 +112,10 @@ class HighlightToolsTest {
             assertEquals(List.of("1 · " + p1Uid + " P1 — the buffer", "2 · " + t0Uid + " T0",
                 "3 · " + qUid + " (passage \"EF\") — reachability", "4 · " + qUid + " \"" + q.getName() + "\""),
                 h.panel().entries());
+            // the panel shows the name in bold, the id and component in grey, and the note under them
+            assertEquals(new Highlights.Entry(1, "P1", p1Uid + " · IntroExample", "the buffer", false), h.entry(h.items().get(0)));
+            assertEquals(new Highlights.Entry(3, "passage \"EF\"", qUid + " · query", "reachability", false), h.entry(h.items().get(2)));
+            assertEquals(new Highlights.Entry(4, q.getName(), qUid + " · query", null, false), h.entry(h.items().get(3)));
             assertSame(h.panel(), tab.getAgentSidePanel());
             assertSame(h.overlay(), tab.drawingSurface().getOverlay());
             assertEquals(new QueryPane.AgentMark("3, 4", List.of("EF")), h.queryMark(q));
@@ -184,6 +188,7 @@ class HighlightToolsTest {
             Highlights h = Highlights.existing(tab);
             assertFalse(h.exists(h.items().get(0)));
             assertEquals("1 · " + p1 + " P1 (deleted) — gone soon", h.panel().entries().get(0));
+            assertEquals(new Highlights.Entry(1, "P1", p1 + " · IntroExample", "gone soon", true), h.entry(h.items().get(0)));
             assertEquals(List.of(2), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
 
             tab.getUndoManager().undo();
@@ -202,21 +207,27 @@ class HighlightToolsTest {
             Highlights.showComponent(tab, sender);
             assertSame(sender, tab.currentTemplate().model());
 
-            String answer = ok(registry, "highlight", "{\"items\": [{\"target\": \"Receiver.Receiver_A\"}, "
-                + "{\"target\": \"Sender.Sender_A\"}, {\"target\": \"MediumA\"}, {\"target\": \"Receiver\"}]}");
+            // a replace with nothing on the shown component shows the first item's component
+            String answer = ok(registry, "highlight", "{\"items\": [{\"target\": \"Receiver.Receiver_A\"}, {\"target\": \"Receiver\"}]}");
             assertSame(receiver, tab.currentTemplate().model());
             assertTrue(answer.contains("The canvas now shows component " + ids(tab).of(receiver) + " Receiver, where item 1 is."), answer);
-            assertTrue(answer.contains("Not on the shown component: 2 in " + ids(tab).of(sender) + " Sender; their badges show"), answer);
+
+            // adding never moves the canvas
+            String added = ok(registry, "highlight", "{\"items\": [{\"target\": \"Sender.Sender_A\"}, {\"target\": \"MediumA\"}], "
+                + "\"mode\": \"add\"}");
+            assertSame(receiver, tab.currentTemplate().model(), "adding keeps the shown component");
+            assertFalse(added.contains("The canvas now shows"), added);
+            assertTrue(added.contains("Not on the shown component: 3 in " + ids(tab).of(sender) + " Sender; their badges show"), added);
 
             Highlights h = Highlights.existing(tab);
             // the shared place is drawn in every component that has it
-            assertTrue(h.componentsOf(h.items().get(2)).containsAll(List.of(sender, receiver)));
-            assertEquals(List.of(1, 3, 4), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
+            assertTrue(h.componentsOf(h.items().get(3)).containsAll(List.of(sender, receiver)));
+            assertEquals(List.of(1, 2, 4), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
 
             Highlights.showComponent(tab, sender);
             assertSame(sender, tab.currentTemplate().model());
             assertSame(h.overlay(), tab.drawingSurface().getOverlay(), "the overlay stays when another component is shown");
-            assertEquals(List.of(2, 3), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
+            assertEquals(List.of(3, 4), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
             assertEquals(4, h.items().size());
 
             // clicking an entry shows its component and selects the element
@@ -224,6 +235,24 @@ class HighlightToolsTest {
             assertSame(receiver, tab.currentTemplate().model());
             PetriNetObject drawn = tab.currentTemplate().guiModel().getPlaceByName("Receiver_A");
             assertTrue(drawn.isSelected());
+        });
+    }
+
+    @Test
+    void aReplaceWithAnItemOnTheShownComponentKeepsTheCanvas() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            TimedArcPetriNet sender = component(tab, "Sender");
+            TimedArcPetriNet receiver = component(tab, "Receiver");
+            Highlights.showComponent(tab, sender);
+
+            String answer = ok(registry, "highlight", "{\"items\": [{\"target\": \"Receiver.Receiver_A\"}, "
+                + "{\"target\": \"Sender.Sender_A\"}]}");
+            assertSame(sender, tab.currentTemplate().model());
+            assertFalse(answer.contains("The canvas now shows"), answer);
+            assertTrue(answer.contains("Not on the shown component: 1 in " + ids(tab).of(receiver) + " Receiver"), answer);
+            assertTrue(registry.get("highlight").description().contains("add never switches it"));
         });
     }
 
