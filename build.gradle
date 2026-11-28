@@ -81,16 +81,19 @@ dependencies {
 test {
     // Headless, so a test that touches the main window fails at once instead of hanging.
     systemProperty 'java.awt.headless', 'true'
+    // Keep tests away from the user's saved TAPAAL settings (see net.tapaal.Preferences.NODE_PROPERTY)
+    systemProperty 'tapaal.prefs.node', 'tapaal-test'
     useJUnitPlatform {
         excludeTags 'gui'
     }
 }
 
 tasks.register('guiTest', Test) {
-    description = 'Runs the tests tagged gui, which load nets with GUI components and need a display.'
+    description = 'Runs the tests tagged gui, which need a display.'
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
+    systemProperty 'tapaal.prefs.node', 'tapaal-test'
     useJUnitPlatform {
         includeTags 'gui'
     }

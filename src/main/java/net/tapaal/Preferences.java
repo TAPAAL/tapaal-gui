@@ -8,6 +8,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.prefs.BackingStoreException;
 
 import org.jdesktop.swingx.MultiSplitLayout.Split;
@@ -20,14 +22,28 @@ import dk.aau.cs.model.tapn.simulation.RandomDelayMode;
 import dk.aau.cs.model.tapn.simulation.ShortestDelayMode;
 
 public class Preferences {
+	/**
+	 * System property naming the preferences node to use instead of the version-specific default,
+	 * e.g. {@code -Dtapaal.prefs.node=tapaal-test}. It is resolved under {@code java.util.prefs.Preferences.userRoot()}.
+	 * It is read once, when the singleton is created, so it must be set before the first {@link #getInstance()}.
+	 * Tests use it so they never touch the user's real settings.
+	 */
+	public static final String NODE_PROPERTY = "tapaal.prefs.node";
+	public static final int DEFAULT_AGENT_PORT = 7347;
+
 	private static Preferences instance = null;
 	private static java.util.prefs.Preferences pref;
 
 	protected Preferences() {
 		// Exists only to defeat instantiation.
-		pref = java.util.prefs.Preferences.userNodeForPackage(this.getClass());
-		// Set subtree to version specific node
-		pref = pref.node(pref.absolutePath() + TAPAAL.VERSION);
+		String override = System.getProperty(NODE_PROPERTY);
+		if (override != null && !override.isBlank()) {
+			pref = java.util.prefs.Preferences.userRoot().node(override);
+		} else {
+			pref = java.util.prefs.Preferences.userNodeForPackage(this.getClass());
+			// Set subtree to version specific node
+			pref = pref.node(pref.absolutePath() + TAPAAL.VERSION);
+		}
 	}
 
 	public void clear(){
@@ -321,6 +337,41 @@ public class Preferences {
 		return pref.getBoolean("showPNMLWarning", true);
 	}
 
+
+	//Agent endpoint (MCP)
+	public void setAgentEndpointEnabled(boolean enabled) {
+		pref.putBoolean("agentEndpoint.enabled", enabled);
+	}
+
+	public boolean getAgentEndpointEnabled() {
+		return pref.getBoolean("agentEndpoint.enabled", false);
+	}
+
+	public void setAgentPort(int port) {
+		pref.putInt("agentEndpoint.port", port);
+	}
+
+	public int getAgentPort() {
+		return pref.getInt("agentEndpoint.port", DEFAULT_AGENT_PORT);
+	}
+
+	/** The bearer token agents must send. Created and saved on first use. */
+	public synchronized String getAgentToken() {
+		String token = pref.get("agentEndpoint.token", "");
+		if (token.isEmpty()) {
+			token = regenerateAgentToken();
+		}
+		return token;
+	}
+
+	/** Replaces the bearer token with a new random one, saves it and returns it. Agents using the old token are locked out. */
+	public synchronized String regenerateAgentToken() {
+		byte[] bytes = new byte[32];
+		new SecureRandom().nextBytes(bytes);
+		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+		pref.put("agentEndpoint.token", token);
+		return token;
+	}
 
 	//Helper functions
 	private void saveSerilizableObject(String key, Serializable o) throws IOException{

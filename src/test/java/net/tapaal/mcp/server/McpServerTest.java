@@ -1,0 +1,430 @@
+package net.tapaal.mcp.server;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import javax.swing.SwingUtilities;
+
+import net.tapaal.mcp.json.Json;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolRegistry;
+import net.tapaal.mcp.tools.ToolResult;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Timeout(60)
+class McpServerTest {
+    private static final String TOKEN = "test-token-not-a-secret";
+    private static final String EDT_SCHEMA = "{\"type\":\"object\",\"properties\":{"
+        + "\"format\":{\"type\":\"string\",\"enum\":[\"summary\",\"xml\"]},"
+        + "\"count\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"format\"]}";
+
+    private static McpServer server;
+    private static HttpClient client;
+    private static URI uri;
+    private static volatile CountDownLatch slowStarted = new CountDownLatch(1);
+    private static volatile CountDownLatch slowRelease = new CountDownLatch(1);
+
+    @BeforeAll
+    static void startServer() throws Exception {
+        // The EDT tool runs via invokeAndWait; never let that bring up the real windowing system in a test.
+        // Takes effect when AWT is not yet initialised in this JVM, as in an ordinary test run.
+        System.setProperty("java.awt.headless", "true");
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new Tool("edtTool", "reading", "Runs on the EDT.", EDT_SCHEMA, ThreadMark.EDT,
+            args -> ToolResult.ok("edt=" + SwingUtilities.isEventDispatchThread() + " format=" + args.get("format"))));
+        registry.register(new Tool("engineTool", "verifying", "Runs on the server thread.", "{\"type\":\"object\"}", ThreadMark.ENGINE,
+            args -> ToolResult.ok("edt=" + SwingUtilities.isEventDispatchThread())));
+        registry.register(new Tool("slowTool", "simulating", "Waits until released.", "{\"type\":\"object\"}", ThreadMark.ENGINE,
+            args -> {
+                slowStarted.countDown();
+                try {
+                    slowRelease.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return ToolResult.ok("slow done");
+            }));
+        registry.register(new Tool("failingTool", "editing", "Fails.",
+            "{\"type\":\"object\",\"properties\":{\"expected\":{\"type\":\"boolean\"}}}", ThreadMark.EDT,
+            args -> {
+                if (Boolean.TRUE.equals(args.get("expected"))) {
+                    throw new ToolException("No net is open.");
+                }
+                throw new IllegalStateException("boom\nsecond line");
+            }));
+
+        server = new McpServer(0, TOKEN, registry, "Use the tools.");
+        server.setBusyWaitMillis(200);
+        server.start();
+        client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        uri = URI.create("http://127.0.0.1:" + server.port() + "/mcp");
+    }
+
+    @AfterAll
+    static void stopServer() {
+        server.stop();
+    }
+
+    @AfterEach
+    void reset() {
+        server.stopped().set(false);
+        server.modalDialogProbe = McpServer::visibleModalDialogTitle;
+    }
+
+    // ---- helpers ----
+
+    private static HttpRequest.Builder request(String body) {
+        return HttpRequest.newBuilder(uri)
+            .timeout(Duration.ofSeconds(15))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("Authorization", "Bearer " + TOKEN)
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+    }
+
+    private static HttpResponse<String> send(HttpRequest request) throws Exception {
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertNoCors(response.headers().map());
+        return response;
+    }
+
+    private static void assertNoCors(Map<String, List<String>> headers) {
+        for (String name : headers.keySet()) {
+            assertFalse(name.toLowerCase(Locale.ROOT).startsWith("access-control-"), "CORS header sent: " + name);
+        }
+    }
+
+    private static Map<?, ?> rpc(String method, String paramsJson) throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\"" + (paramsJson == null ? "" : ",\"params\":" + paramsJson) + "}";
+        HttpResponse<String> response = send(request(body).build());
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals("application/json", response.headers().firstValue("Content-Type").orElse(""));
+        Map<?, ?> m = (Map<?, ?>) Json.parse(response.body());
+        assertEquals("2.0", m.get("jsonrpc"));
+        assertEquals(1L, m.get("id"));
+        return m;
+    }
+
+    private static String callBody(String tool, String argsJson) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + argsJson + "}}";
+    }
+
+    /** Calls a tool and returns {text, isError}. */
+    private static Object[] call(String tool, String argsJson) throws Exception {
+        Map<?, ?> m = rpc("tools/call", "{\"name\":\"" + tool + "\",\"arguments\":" + argsJson + "}");
+        return toolResult(m);
+    }
+
+    private static Object[] toolResult(Map<?, ?> response) {
+        Map<?, ?> result = (Map<?, ?>) response.get("result");
+        List<?> content = (List<?>) result.get("content");
+        assertEquals(1, content.size());
+        Map<?, ?> c = (Map<?, ?>) content.get(0);
+        assertEquals("text", c.get("type"));
+        return new Object[]{c.get("text"), result.get("isError")};
+    }
+
+    /** Sends raw bytes (for headers HttpClient will not let us set) and returns the whole response. */
+    private static String raw(String head) throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(10_000);
+            OutputStream out = socket.getOutputStream();
+            out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+            socket.shutdownOutput();
+            InputStream in = socket.getInputStream();
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            in.transferTo(buffer);
+            String response = buffer.toString(StandardCharsets.ISO_8859_1);
+            assertFalse(response.toLowerCase(Locale.ROOT).contains("access-control-"), "CORS header sent");
+            return response;
+        }
+    }
+
+    // ---- protocol ----
+
+    @Test
+    void initializeEchoesKnownProtocolVersion() throws Exception {
+        Map<?, ?> result = (Map<?, ?>) rpc("initialize",
+            "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}").get("result");
+        assertEquals("2025-03-26", result.get("protocolVersion"));
+        assertEquals(Map.of("tools", Map.of("listChanged", false)), result.get("capabilities"));
+        Map<?, ?> info = (Map<?, ?>) result.get("serverInfo");
+        assertEquals("tapaal", info.get("name"));
+        assertTrue(info.get("version") instanceof String);
+        assertEquals("Use the tools.", result.get("instructions"));
+    }
+
+    @Test
+    void initializeFallsBackToLatestProtocolVersion() throws Exception {
+        Map<?, ?> result = (Map<?, ?>) rpc("initialize", "{\"protocolVersion\":\"1999-01-01\"}").get("result");
+        assertEquals("2025-06-18", result.get("protocolVersion"));
+        result = (Map<?, ?>) rpc("initialize", "{}").get("result");
+        assertEquals("2025-06-18", result.get("protocolVersion"));
+    }
+
+    @Test
+    void ping() throws Exception {
+        assertEquals(Map.of(), rpc("ping", null).get("result"));
+    }
+
+    @Test
+    void notificationGets202WithoutBody() throws Exception {
+        HttpResponse<String> response = send(request("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").build());
+        assertEquals(202, response.statusCode());
+        assertEquals("", response.body());
+        response = send(request("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3}}").build());
+        assertEquals(202, response.statusCode());
+    }
+
+    @Test
+    void unknownMethodIsMethodNotFound() throws Exception {
+        Map<?, ?> error = (Map<?, ?>) rpc("resources/list", null).get("error");
+        assertEquals(-32601L, error.get("code"));
+    }
+
+    @Test
+    void parseErrorAndBatchAreRejected() throws Exception {
+        HttpResponse<String> response = send(request("{\"jsonrpc\":").build());
+        assertEquals(400, response.statusCode());
+        assertEquals(-32700L, ((Map<?, ?>) ((Map<?, ?>) Json.parse(response.body())).get("error")).get("code"));
+
+        response = send(request("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]").build());
+        assertEquals(400, response.statusCode());
+        Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) Json.parse(response.body())).get("error");
+        assertEquals(-32600L, error.get("code"));
+        assertTrue(((String) error.get("message")).startsWith("Batch requests are not supported"));
+    }
+
+    @Test
+    void toolsListShape() throws Exception {
+        Map<?, ?> result = (Map<?, ?>) rpc("tools/list", null).get("result");
+        List<?> tools = (List<?>) result.get("tools");
+        assertEquals(List.of("edtTool", "engineTool", "slowTool", "failingTool"), tools.stream().map(t -> ((Map<?, ?>) t).get("name")).toList());
+        for (Object t : tools) {
+            Map<?, ?> tool = (Map<?, ?>) t;
+            assertEquals(List.of("name", "description", "inputSchema"), List.copyOf(tool.keySet()));
+            assertEquals("object", ((Map<?, ?>) tool.get("inputSchema")).get("type"));
+        }
+        assertEquals(Json.parse(EDT_SCHEMA), ((Map<?, ?>) tools.get(0)).get("inputSchema"));
+    }
+
+    // ---- tool calls ----
+
+    @Test
+    void edtToolRunsOnEdtAndEngineToolDoesNot() throws Exception {
+        Object[] r = call("edtTool", "{\"format\":\"xml\"}");
+        assertEquals("edt=true format=xml", r[0]);
+        assertEquals(false, r[1]);
+        r = call("engineTool", "{}");
+        assertEquals("edt=false", r[0]);
+        assertEquals(false, r[1]);
+    }
+
+    @Test
+    void missingArgumentsMeansEmptyObject() throws Exception {
+        Object[] r = toolResult(rpc("tools/call", "{\"name\":\"engineTool\"}"));
+        assertEquals("edt=false", r[0]);
+    }
+
+    @Test
+    void unknownToolListsValidNames() throws Exception {
+        Map<?, ?> response = rpc("tools/call", "{\"name\":\"getModle\",\"arguments\":{}}");
+        assertFalse(response.containsKey("error"));
+        Object[] r = toolResult(response);
+        assertEquals(true, r[1]);
+        assertEquals("Unknown tool `getModle`. The tools are `edtTool`, `engineTool`, `slowTool`, `failingTool`.", r[0]);
+    }
+
+    @Test
+    void schemaViolationsAreToolErrors() throws Exception {
+        Object[] r = call("edtTool", "{\"format\":\"xml\",\"forma\":\"x\"}");
+        assertEquals(true, r[1]);
+        assertEquals("Unknown argument `forma`. The arguments are `format`, `count`.", r[0]);
+
+        r = call("edtTool", "{\"format\":\"xml\",\"count\":\"3\"}");
+        assertEquals(true, r[1]);
+        assertEquals("Argument `count` must be an integer; got \"3\".", r[0]);
+
+        r = call("edtTool", "{\"format\":\"text\"}");
+        assertEquals(true, r[1]);
+        assertEquals("Argument `format` must be one of \"summary\", \"xml\"; got \"text\".", r[0]);
+
+        r = call("edtTool", "{}");
+        assertEquals("Missing required argument `format`.", r[0]);
+
+        r = call("edtTool", "[]");
+        assertEquals("The arguments must be a JSON object; got an array.", r[0]);
+    }
+
+    @Test
+    void handlerFailuresBecomeToolErrors() throws Exception {
+        Object[] r = call("failingTool", "{\"expected\":true}");
+        assertEquals(true, r[1]);
+        assertEquals("No net is open.", r[0]);
+
+        r = call("failingTool", "{}");
+        assertEquals(true, r[1]);
+        String text = (String) r[0];
+        assertTrue(text.contains("IllegalStateException: boom"), text);
+        assertFalse(text.contains("\n"), text);
+        assertFalse(text.contains("second line"), text);
+        assertFalse(text.contains("\tat "), text);
+    }
+
+    @Test
+    void secondCallWhileBusyGetsBusyMessage() throws Exception {
+        slowStarted = new CountDownLatch(1);
+        slowRelease = new CountDownLatch(1);
+        CompletableFuture<HttpResponse<String>> first = client.sendAsync(request(callBody("slowTool", "{}")).build(), HttpResponse.BodyHandlers.ofString());
+        try {
+            assertTrue(slowStarted.await(5, TimeUnit.SECONDS));
+            Object[] r = call("engineTool", "{}");
+            assertEquals(true, r[1]);
+            assertEquals("TAPAAL is busy with another tool call; try again in a moment.", r[0]);
+            // Calls that do not take the lock still work.
+            assertEquals(Map.of(), rpc("ping", null).get("result"));
+        } finally {
+            slowRelease.countDown();
+        }
+        Object[] r = toolResult((Map<?, ?>) Json.parse(first.get(10, TimeUnit.SECONDS).body()));
+        assertEquals("slow done", r[0]);
+        assertEquals("edt=false", call("engineTool", "{}")[0]);
+    }
+
+    @Test
+    void stoppedFlagAnswersEveryCallWithoutError() throws Exception {
+        server.stopped().set(true);
+        for (String tool : List.of("edtTool", "engineTool", "noSuchTool")) {
+            Object[] r = call(tool, "{\"format\":\"xml\"}");
+            assertEquals(false, r[1]);
+            assertEquals("The user stopped the agent in TAPAAL. Do not retry; ask the user how to continue.", r[0]);
+        }
+        server.stopped().set(false);
+        assertEquals(false, call("edtTool", "{\"format\":\"xml\"}")[1]);
+    }
+
+    @Test
+    void modalDialogBlocksEdtToolsOnly() throws Exception {
+        server.modalDialogProbe = () -> "Save changes";
+        Object[] r = call("edtTool", "{\"format\":\"xml\"}");
+        assertEquals(true, r[1]);
+        assertEquals("TAPAAL is showing a dialog (\"Save changes\"). Close it and try again.", r[0]);
+        assertEquals("edt=false", call("engineTool", "{}")[0]);
+    }
+
+    // ---- security ----
+
+    @Test
+    void missingOrWrongTokenIs401() throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri).POST(HttpRequest.BodyPublishers.ofString(body)).build());
+        assertEquals(401, response.statusCode());
+        assertEquals("Bearer", response.headers().firstValue("WWW-Authenticate").orElse(""));
+
+        response = send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer wrong").POST(HttpRequest.BodyPublishers.ofString(body)).build());
+        assertEquals(401, response.statusCode());
+        assertEquals("Bearer", response.headers().firstValue("WWW-Authenticate").orElse(""));
+
+        response = send(HttpRequest.newBuilder(uri).header("Authorization", TOKEN).POST(HttpRequest.BodyPublishers.ofString(body)).build());
+        assertEquals(401, response.statusCode());
+    }
+
+    @Test
+    void foreignOriginIs403AndLocalOriginsAreAccepted() throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        for (String origin : List.of("http://evil.example.com", "http://localhost.evil.com", "null", "file://", "http://127.0.0.2:80")) {
+            assertEquals(403, send(request(body).header("Origin", origin).build()).statusCode(), origin);
+        }
+        for (String origin : List.of("http://localhost:5173", "https://localhost", "http://127.0.0.1:" + server.port())) {
+            assertEquals(200, send(request(body).header("Origin", origin).build()).statusCode(), origin);
+        }
+    }
+
+    @Test
+    void badHostIs403() throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        String good = raw("POST /mcp HTTP/1.1\r\nHost: localhost:" + server.port() + "\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\nConnection: close\r\n\r\n" + body);
+        assertTrue(good.startsWith("HTTP/1.1 200"), good);
+        String bad = raw("POST /mcp HTTP/1.1\r\nHost: attacker.example:" + server.port() + "\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\nConnection: close\r\n\r\n" + body);
+        assertTrue(bad.startsWith("HTTP/1.1 403"), bad);
+        String wrongPort = raw("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:1\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assertTrue(wrongPort.startsWith("HTTP/1.1 403"), wrongPort);
+    }
+
+    @Test
+    void getIs405WithAllowPost() throws Exception {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + TOKEN).GET().build());
+        assertEquals(405, response.statusCode());
+        assertEquals("POST", response.headers().firstValue("Allow").orElse(""));
+    }
+
+    @Test
+    void otherPathsAre404() throws Exception {
+        HttpResponse<String> response = send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/other"))
+            .header("Authorization", "Bearer " + TOKEN).POST(HttpRequest.BodyPublishers.ofString("{}")).build());
+        assertEquals(404, response.statusCode());
+    }
+
+    @Test
+    void bodyOver4MiBIs413() throws Exception {
+        String response = raw("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Type: application/json\r\nContent-Length: " + (McpServer.MAX_BODY_BYTES + 1) + "\r\nConnection: close\r\n\r\n");
+        assertTrue(response.startsWith("HTTP/1.1 413"), response);
+    }
+
+    @Test
+    void chunkedBodyOver4MiBIs413() throws Exception {
+        byte[] big = new byte[McpServer.MAX_BODY_BYTES + 10];
+        java.util.Arrays.fill(big, (byte) ' ');
+        HttpResponse<String> response = send(request("").POST(HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(big))).build());
+        assertEquals(413, response.statusCode());
+    }
+
+    @Test
+    void refusesToBindAnythingButLoopback() throws Exception {
+        ToolRegistry registry = new ToolRegistry();
+        for (String address : List.of("0.0.0.0", "::", "192.168.1.10")) {
+            InetAddress a = InetAddress.getByName(address);
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new McpServer(a, 0, TOKEN, registry, ""));
+            assertTrue(e.getMessage().contains("only listens on 127.0.0.1"), e.getMessage());
+        }
+        McpServer loopback = new McpServer(InetAddress.getByName("127.0.0.1"), 0, TOKEN, registry, "");
+        loopback.stop();
+    }
+
+    @Test
+    void emptyTokenIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new McpServer(0, "", new ToolRegistry(), ""));
+    }
+}

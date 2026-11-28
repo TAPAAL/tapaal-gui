@@ -1,5 +1,7 @@
 package pipe.gui;
 
+import net.tapaal.mcp.ui.ConnectAgentDialog;
+
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -232,6 +234,11 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     private final GuiAction engineSelectionAction = new GuiAction("Engine selection", "View and modify the location of verification engines", KeyStroke.getKeyStroke('E', shortcutkey)) {
         public void actionPerformed(ActionEvent e) {
             guiFrameController.ifPresent(GuiFrameControllerActions::showEngineDialog);
+        }
+    };
+    private final GuiAction connectAgentAction = new GuiAction("Connect an agent…", "Let AI agents such as Claude Code read, edit, verify and simulate the open net") {
+        public void actionPerformed(ActionEvent e) {
+            ConnectAgentDialog.showDialog();
         }
     };
     private final GuiAction clearPreferencesAction = new GuiAction("Clear all preferences", "Clear all custom preferences to default") {
@@ -902,6 +909,8 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         JMenuItem engineSelection = new JMenuItem(engineSelectionAction);
         toolsMenu.add(engineSelection);
 
+        toolsMenu.add(new JMenuItem(connectAgentAction));
+
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
         return toolsMenu;
@@ -1517,6 +1526,8 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
 
         JMenuItem engineSelection = new JMenuItem(engineSelectionAction);
         toolsMenu.add(engineSelection);
+
+        toolsMenu.add(new JMenuItem(connectAgentAction));
 
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
