@@ -136,7 +136,7 @@ final class NewQuery {
     }
 
     /** What the dialog requires of an engine for a timed net (QueryDialog.rebuildReductionOptions). */
-    private static Set<EngineFeature> required(TCTLAbstractProperty property, TimedArcPetriNetNetwork net, TAPNLens lens,
+    static Set<EngineFeature> required(TCTLAbstractProperty property, TimedArcPetriNetNetwork net, TAPNLens lens,
                                                boolean egOrAf, boolean deadlock, boolean fastestTrace) {
         String text = property.toString();
         int degree = deadlock || egOrAf ? net.getHighestNetDegree() : 0;
@@ -164,7 +164,7 @@ final class NewQuery {
     }
 
     /** The engines the dialog offers for a timed net, in its order (never verifytapn for stochastic nets). */
-    private static List<ReductionOption> supportingEngines(Set<EngineFeature> required, TAPNLens lens) {
+    static List<ReductionOption> supportingEngines(Set<EngineFeature> required, TAPNLens lens) {
         List<ReductionOption> result = new ArrayList<>();
         for (ReductionOption engine : ENGINES) {
             if (lens.isStochastic() && engine == ReductionOption.VerifyTAPN) continue;
@@ -229,7 +229,7 @@ final class NewQuery {
                 && current.reduction() == ReductionOption.VerifyPN && (text.startsWith("AG") || text.startsWith("EF"))
                 && !net.hasInhibitorArcs() && !property.hasNestedPathQuantifiers();
             return new SetQueriesCommand.Options(current.reduction(), search, trace, current.timeDarts(), current.stubborn(), explicitSearch,
-                current.symmetry(), current.overApproximation(), tar);
+                current.symmetry(), current.overApproximation(), tar, current.more());
         }
 
         boolean fastestAllowed = !lens.isGame() && net.isNonStrict() && !deadlock
@@ -276,17 +276,17 @@ final class NewQuery {
         boolean wasDisabled = new HasDeadlockVisitor().hasDeadLock(oldProperty) || oldText.contains("EG") || oldText.contains("AF");
         boolean overApproximation = !lens.isStochastic() && !(deadlock || egOrAf) && (wasDisabled || current.overApproximation());
         return new SetQueriesCommand.Options(engine, search, trace, timeDarts, stubborn, current.explicitSearch(),
-            symmetry, overApproximation, current.tar());
+            symmetry, overApproximation, current.tar(), current.more());
     }
 
     /** Whether the dialog unchecks and disables symmetry reduction for an UPPAAL engine (QueryDialog.refreshSymmetryReduction). */
-    private static boolean symmetryForcedOff(ReductionOption engine, TAPNQuery.TraceOption trace, boolean approximation) {
+    static boolean symmetryForcedOff(ReductionOption engine, TAPNQuery.TraceOption trace, boolean approximation) {
         boolean uppaal = engine == ReductionOption.COMBI || engine == ReductionOption.OPTIMIZEDSTANDARD || engine == ReductionOption.STANDARD
             || engine == ReductionOption.BROADCAST || engine == ReductionOption.DEGREE2BROADCAST;
         return uppaal && (approximation || trace == TAPNQuery.TraceOption.SOME);
     }
 
-    private static boolean supports(ReductionOption engine, EngineFeature feature) {
+    static boolean supports(ReductionOption engine, EngineFeature feature) {
         return EngineSupportOptions.fromReductionOption(engine).supports(feature);
     }
 }

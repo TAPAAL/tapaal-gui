@@ -2,6 +2,8 @@ package net.tapaal.mcp.edit;
 
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
 import dk.aau.cs.translations.ReductionOption;
+import dk.aau.cs.verification.SMCSettings;
+import dk.aau.cs.verification.SMCTraceType;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.petrinet.PetriNetTab;
@@ -11,6 +13,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -32,13 +35,16 @@ import java.util.Set;
  * still finds it. Nothing is put in while a query with the same uid is in the list, so uids never repeat.
  */
 final class SetQueriesCommand implements Command {
-    /** The verification options the query dialog adjusts when the query text changes. */
+    /**
+     * The query's verification options: those the query dialog adjusts when the query text changes, and the {@link More}
+     * options setQueryOptions sets.
+     */
     record Options(ReductionOption reduction, TAPNQuery.SearchOption search, TAPNQuery.TraceOption trace, boolean timeDarts,
-                   boolean stubborn, boolean explicitSearch, boolean symmetry, boolean overApproximation, boolean tar) {
+                   boolean stubborn, boolean explicitSearch, boolean symmetry, boolean overApproximation, boolean tar, More more) {
         static Options of(TAPNQuery q) {
             return new Options(q.getReductionOption(), q.getSearchOption(), q.getTraceOption(), q.useTimeDarts(),
                 q.isStubbornReductionEnabled(), q.useExplicitSearch(), q.useSymmetry(), q.useOverApproximation(),
-                q.isTarOptionEnabled());
+                q.isTarOptionEnabled(), More.of(q));
         }
 
         void applyTo(TAPNQuery q) {
@@ -51,6 +57,83 @@ final class SetQueriesCommand implements Command {
             q.setUseSymmetry(symmetry);
             q.setUseOverApproximation(overApproximation);
             q.setUseTarOption(tar);
+            more.applyTo(q);
+        }
+    }
+
+    /** The other options of the query dialog that setQueryOptions sets. */
+    record More(int capacity, Integer oldCapacity, boolean gcd, boolean pTrie, boolean discreteInclusion,
+                boolean overApproximationEnabled, boolean underApproximationEnabled, int denominator, boolean reduction,
+                boolean coloredReduction, boolean siphonTrap, boolean queryReduction, boolean tarjan, boolean partitioning,
+                boolean colorFixpoint, boolean symmetricVars, boolean traceInOriginalNet, boolean raw, String rawOptions, Smc smc) {
+        static More of(TAPNQuery q) {
+            return new More(q.getCapacity(), q.getOldCapacity(), q.gcdSetting(), q.usePTrie(), q.discreteInclusion(),
+                q.isOverApproximationEnabled(), q.isUnderApproximationEnabled(), q.approximationDenominator(), q.useReduction(),
+                q.useColoredReduction(), q.isSiphontrapEnabled(), q.isQueryReductionEnabled(), q.isTarjan(), q.usePartitioning(),
+                q.useColorFixpoint(), q.useSymmetricVars(), q.traceInOriginalNet(), q.getRawVerification(),
+                q.getRawVerificationPrompt(), Smc.of(q));
+        }
+
+        void applyTo(TAPNQuery q) {
+            q.setCapacity(capacity);
+            q.setOldCapacity(oldCapacity);
+            q.setUseGCD(gcd);
+            q.setUsePTrie(pTrie);
+            q.setDiscreteInclusion(discreteInclusion);
+            q.setUseOverApproximationEnabled(overApproximationEnabled);
+            q.setUseUnderApproximationEnabled(underApproximationEnabled);
+            q.setApproximationDenominator(denominator);
+            q.setUseReduction(reduction);
+            q.setUseColoredReduction(coloredReduction);
+            q.setUseSiphontrap(siphonTrap);
+            q.setUseQueryReduction(queryReduction);
+            q.setUseTarjan(tarjan);
+            q.setUsePartitioning(partitioning);
+            q.setUseColorFixpoint(colorFixpoint);
+            q.setUseSymmetricVars(symmetricVars);
+            q.setTraceInOriginalNet(traceInOriginalNet);
+            q.setRawVerification(raw);
+            q.setRawVerificationPrompt(rawOptions);
+            smc.applyTo(q);
+        }
+    }
+
+    /**
+     * The statistical model checking options. Their settings object is copied, not shared, so that a later change of the
+     * query's settings does not change this snapshot; its observations are kept as they are.
+     */
+    record Smc(TAPNQuery.VerificationType type, boolean parallel, int traces, SMCTraceType traceType, int granularity,
+               boolean maxGranularity, int timeBound, int stepBound, float confidence, float precision, float falsePositives,
+               float falseNegatives, float indifference, float probability, boolean compareToFloat, long numericPrecision,
+               Optional<Long> seed) {
+        static Smc of(TAPNQuery q) {
+            SMCSettings s = q.getSmcSettings() == null ? SMCSettings.Default() : q.getSmcSettings();
+            return new Smc(q.getVerificationType(), q.isParallel(), q.getNumberOfTraces(), q.getSmcTraceType(), q.getGranularity(),
+                q.isMaxGranularity(), s.timeBound, s.stepBound, s.confidence, s.estimationIntervalWidth, s.falsePositives,
+                s.falseNegatives, s.indifferenceWidth, s.geqThan, s.compareToFloat, s.getNumericPrecision(), s.getSmcSeed());
+        }
+
+        void applyTo(TAPNQuery q) {
+            q.setVerificationType(type);
+            q.setParallel(parallel);
+            q.setNumberOfTraces(traces);
+            q.setSmcTraceType(traceType);
+            q.setGranularity(granularity);
+            q.setMaxGranularity(maxGranularity);
+            SMCSettings s = new SMCSettings();
+            s.timeBound = timeBound;
+            s.stepBound = stepBound;
+            s.confidence = confidence;
+            s.estimationIntervalWidth = precision;
+            s.falsePositives = falsePositives;
+            s.falseNegatives = falseNegatives;
+            s.indifferenceWidth = indifference;
+            s.geqThan = probability;
+            s.compareToFloat = compareToFloat;
+            s.setNumericPrecision(numericPrecision);
+            s.setSmcSeed(seed);
+            s.setObservations(q.getSmcSettings() == null ? new ArrayList<>() : q.getSmcSettings().getObservations());
+            q.setSmcSettings(s);
         }
     }
 
