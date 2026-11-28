@@ -27,6 +27,7 @@ import dk.aau.cs.model.tapn.Bound;
 import dk.aau.cs.model.tapn.ConstantBound;
 import dk.aau.cs.model.tapn.ConstantWeight;
 import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.model.tapn.SMCUserDefinedDistribution;
 import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimeInterval;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
@@ -191,6 +192,14 @@ public final class ProblemCollector {
             }
             if (lens.isColored() && t.getGuard() != null && !t.isShared()) {
                 checkGuard(t.getGuard().toString(), ids.of(t), t.name(), c.name());
+            }
+            if (lens.isStochastic() && t.getDistribution() instanceof SMCUserDefinedDistribution custom) {
+                boolean defined = doc.network().userDefinedDistributions().stream()
+                    .anyMatch(d -> d.getName().equals(custom.getName()) && !d.getValues().isEmpty());
+                if (!defined) {
+                    problems.add(Problem.error("custom distribution `" + custom.getName() + "` is not defined or has no values",
+                        ids.of(t), t.name(), c.name()));
+                }
             }
         }
         for (TimedInputArc a : c.inputArcs()) {

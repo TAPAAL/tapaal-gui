@@ -13,6 +13,7 @@ import dk.aau.cs.model.tapn.DoubleProbability;
 import dk.aau.cs.model.tapn.IntWeight;
 import dk.aau.cs.model.tapn.Probability;
 import dk.aau.cs.model.tapn.RealConstant;
+import dk.aau.cs.model.tapn.SMCUserDefinedDistribution;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimeInterval;
@@ -49,6 +50,7 @@ public final class NetSummary {
     public static final int DETAIL_LIMIT = 150;
     private static final int MAX_LISTED_COLORS = 30;
     private static final int MAX_NAME_PAD = 20;
+    private static final int MAX_LISTED_VALUES = 10;
 
     private final NetDocument doc;
     private final IdSource ids;
@@ -158,6 +160,12 @@ public final class NetSummary {
         for (RealConstant c : doc.network().realConstants()) constants.add(c.toString());
         if (!constants.isEmpty()) {
             out.append("Constants: ").append(String.join(", ", constants)).append('\n');
+        }
+
+        if (lens.isStochastic() && !doc.network().userDefinedDistributions().isEmpty()) {
+            List<String> custom = new ArrayList<>();
+            for (SMCUserDefinedDistribution d : doc.network().userDefinedDistributions()) custom.add(customDistributionText(d));
+            out.append("Custom distributions: ").append(String.join("; ", custom)).append('\n');
         }
 
         if (lens.isColored()) {
@@ -392,6 +400,14 @@ public final class NetSummary {
 
     static boolean isDot(ColorType ct) {
         return ct == null || ColorType.COLORTYPE_DOT.getName().equals(ct.getName());
+    }
+
+    /** "D1 = 3 values: 1.5, 2, 3.25 (random start)", the values capped. */
+    public static String customDistributionText(SMCUserDefinedDistribution d) {
+        List<String> values = new ArrayList<>();
+        for (Double v : d.getValues()) values.add(BigDecimal.valueOf(v).stripTrailingZeros().toPlainString());
+        return d.getName() + " = " + plural(values.size(), "value") + (values.isEmpty() ? "" : ": " + joinCapped(values, MAX_LISTED_VALUES))
+            + (d.isRandomStart() ? " (random start)" : "");
     }
 
     static String plural(int n, String word) {

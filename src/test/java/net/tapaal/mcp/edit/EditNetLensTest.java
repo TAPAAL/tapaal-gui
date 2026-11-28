@@ -318,7 +318,8 @@ class EditNetLensTest {
 
             text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": {\"type\": \"poisson\"}}]}");
             assertTrue(text.contains("distribution type `poisson` is not one of constant (value), uniform (a, b), exponential (rate), normal (mean, stddev), "
-                + "gamma (shape, scale), erlang (shape, scale), discreteUniform (a, b), geometric (p), triangular (a, b, c), lognormal (logMean, logStddev)."), text);
+                + "gamma (shape, scale), erlang (shape, scale), discreteUniform (a, b), geometric (p), triangular (a, b, c), lognormal (logMean, logStddev), "
+                + "custom (name, values?, randomStart?)."), text);
             text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": {\"type\": \"normal\", \"parameters\": {\"mean\": 1}}}]}");
             assertTrue(text.contains("a normal distribution needs the parameters mean, stddev; `stddev` is missing."), text);
             text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": {\"type\": \"uniform\", \"parameters\": {\"a\": 3, \"b\": 2}}}]}");

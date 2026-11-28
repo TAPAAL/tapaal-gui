@@ -29,6 +29,7 @@ import dk.aau.cs.model.tapn.SMCNormalDistribution;
 import dk.aau.cs.model.tapn.SMCParameterConstant;
 import dk.aau.cs.model.tapn.SMCTriangularDistribution;
 import dk.aau.cs.model.tapn.SMCUniformDistribution;
+import dk.aau.cs.model.tapn.SMCUserDefinedDistribution;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimeInvariant;
@@ -415,7 +416,7 @@ final class LensFields {
         }
         if (op.get("distribution") != null) {
             if (first.isUrgent()) throw new ToolException(edit.describe(element) + " is urgent, so it fires at once; it has no distribution.");
-            SMCDistribution distribution = distribution(op.get("distribution"));
+            SMCDistribution distribution = distribution(op.get("distribution"), changes);
             SMCDistribution old = first.getDistribution();
             if (!distribution.equals(old)) {
                 execute(new ChangeTransitionDistributionCommand(object, first, distribution));
@@ -479,11 +480,16 @@ final class LensFields {
     private static String distributionTypes() {
         List<String> types = new ArrayList<>();
         DISTRIBUTIONS.forEach((name, spec) -> types.add(name + " (" + String.join(", ", List.of(spec).subList(1, spec.length)) + ")"));
+        types.add("custom (name, values?, randomStart?)");
         return String.join(", ", types);
     }
 
-    /** A distribution from {type, parameters: {name: number or constant}}, checked as the distribution must be. */
-    private SMCDistribution distribution(Object value) throws ToolException {
+    /**
+     * A distribution from {type, parameters: {name: number or constant}}, checked as the distribution must be. A custom
+     * distribution's values define or replace the net's custom distribution of that name; that change is executed here
+     * and added to {@code changes}.
+     */
+    private SMCDistribution distribution(Object value, List<String> changes) throws ToolException {
         if (!(value instanceof Map<?, ?> map)) {
             throw new ToolException("distribution must be an object like {\"type\": \"exponential\", \"parameters\": {\"rate\": 0.5}}.");
         }
@@ -493,6 +499,9 @@ final class LensFields {
             }
         }
         String type = String.valueOf(map.get("type")).strip();
+        if (normalized(type).equals(SMCUserDefinedDistribution.NAME)) {
+            return customDistribution(map.get("parameters") instanceof Map<?, ?> m ? m : Map.of(), changes);
+        }
         String[] spec = null;
         for (Map.Entry<String, String[]> entry : DISTRIBUTIONS.entrySet()) {
             if (normalized(entry.getKey()).equals(normalized(type)) || normalized(entry.getValue()[0]).equals(normalized(type))) spec = entry.getValue();
@@ -565,6 +574,75 @@ final class LensFields {
             default -> null;
         };
         if (problem != null) throw new ToolException("the " + type + " distribution is invalid: " + problem + ".");
+    }
+
+    /**
+     * A custom distribution {name, values?, randomStart?}: the transition samples its delays from the net's list of
+     * values with that name (TAPAAL's "Manage distributions" dialog: a non-empty name, one real number per value).
+     * Values (and randomStart) define the list, or replace it for every transition using it; without values the name
+     * must exist. Unlike the dialog, an empty list and negative values are refused: they give no delay to sample.
+     */
+    private SMCDistribution customDistribution(Map<?, ?> given, List<String> changes) throws ToolException {
+        List<String> names = List.of("name", "values", "randomStart");
+        for (Object key : given.keySet()) {
+            if (!names.contains(key)) {
+                throw new ToolException("a custom distribution has no parameter `" + key + "`; its parameters are name, values and randomStart.");
+            }
+        }
+        String name = given.get("name") == null ? "" : given.get("name").toString().strip();
+        if (name.isEmpty()) {
+            throw new ToolException("a custom distribution needs `name`, like {\"type\": \"custom\", \"parameters\": {\"name\": \"Service\", \"values\": [1.5, 2, 4]}}.");
+        }
+        if (name.matches(".*[<>&\"'].*")) throw new ToolException("custom distribution name `" + name + "` must not contain < > & \" or '.");
+        Object rawStart = given.get("randomStart");
+        if (rawStart != null && !(rawStart instanceof Boolean)) throw new ToolException("randomStart must be true or false.");
+        SMCUserDefinedDistribution old = null;
+        for (SMCUserDefinedDistribution d : network.userDefinedDistributions()) {
+            if (d.getName().equals(name)) old = d;
+        }
+        Object rawValues = given.get("values");
+        if (rawValues == null && old == null) {
+            List<String> defined = new ArrayList<>();
+            for (SMCUserDefinedDistribution d : network.userDefinedDistributions()) defined.add(d.getName());
+            throw new ToolException("there is no custom distribution `" + name + "`; give its values to define it"
+                + (defined.isEmpty() ? "" : ", or use one of " + String.join(", ", defined)) + ".");
+        }
+        List<Double> values = old == null ? new ArrayList<>() : new ArrayList<>(old.getValues());
+        if (rawValues != null) {
+            if (!(rawValues instanceof List<?> list) || list.isEmpty()) {
+                throw new ToolException("values must be a non-empty list of numbers, the delays to sample, like [1.5, 2, 4].");
+            }
+            values = new ArrayList<>();
+            for (Object v : list) {
+                if (!(v instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0) {
+                    throw new ToolException("custom distribution value `" + v + "` is not a number >= 0; values are the delays to sample.");
+                }
+                values.add(n.doubleValue());
+            }
+        }
+        SMCUserDefinedDistribution defined = new SMCUserDefinedDistribution(name, values);
+        defined.setRandomStart(rawStart != null ? (Boolean) rawStart : old != null && old.isRandomStart());
+        if (!defined.equals(old)) {
+            execute(new SetCustomDistributionCommand(network, name, old, defined));
+            changes.add("custom distribution " + NetSummary.customDistributionText(defined)
+                + (old == null ? "" : " (was " + NetSummary.customDistributionText(old).substring(name.length() + 3) + ")"));
+        }
+        return new SMCUserDefinedDistribution(name); // as the transition editor: the transition names the net's list
+    }
+
+    /** Defines or replaces one of the net's custom distributions (the dialog changes them without an undo step). */
+    private record SetCustomDistributionCommand(TimedArcPetriNetNetwork network, String name, SMCUserDefinedDistribution old,
+                                                SMCUserDefinedDistribution now) implements Command {
+        @Override
+        public void redo() {
+            network.add(now);
+        }
+
+        @Override
+        public void undo() {
+            if (old == null) network.removeUserDefinedDistribution(name);
+            else network.add(old);
+        }
     }
 
     // ---------------------------------------------------------------- arcs
