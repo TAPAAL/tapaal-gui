@@ -455,15 +455,15 @@ public final class McpServer {
         }
     }
 
-    /**
-     * Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. Not
-     * after a reading tool: it cannot change the net, and no user edit can come between the before-call hook and it.
-     */
     /** Whether a tool can change the net or the simulation, so that its own changes must not count as the user's. */
     private static boolean changesTheNet(Tool tool) {
         return "simulating".equals(tool.group()) || "editing".equals(tool.group());
     }
 
+    /**
+     * Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. Not
+     * after a reading tool: it cannot change the net, and no user edit can come between the before-call hook and it.
+     */
     private void afterCall(Tool tool) {
         if (ReadingTools.GROUP.equals(tool.group())) return;
         try {
