@@ -208,7 +208,7 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
                     }
                     arcsToDelete.forEach(arc->deleteArc(arc, template));
 
-					Command cmd = new DeleteTimedPlaceCommand(place, template.model(), template.guiModel());
+					Command cmd = new DeleteTimedPlaceCommand(place, template.model(), template.guiModel(), tab.queries());
 					cmd.redo();
 					undoManager.addEdit(cmd);
 				}

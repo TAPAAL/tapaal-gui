@@ -8,7 +8,8 @@ public enum ModelViolation {
     MaxOneArcBetweenPlaceAndTransition("There is already an arc between the selected place and transition"),
     MaxOneArcBetweenTransitionAndPlace("There is already an arc between the selected transition and place"),
     CantHaveArcBetweenSharedPlaceAndTransition("You are attempting to draw an arc between a shared transition and a shared place"),
-    TransportArcUrgentTransitionAndInvariant("Transport arcs going through urgent transitions cannot have an invariant at the destination.");
+    TransportArcUrgentTransitionAndInvariant("Transport arcs going through urgent transitions cannot have an invariant at the destination."),
+    UrgentTransitionNeedsUntimedPreset("Incoming arcs to urgent transitions must have the interval [0,\u221e).");
 
     private final String errorMessage;
 

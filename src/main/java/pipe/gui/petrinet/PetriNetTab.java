@@ -510,6 +510,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         Require.notNull(lens, "Lens can't be null");
 
         tapnNetwork = network;
+        tapnNetwork.getConstantStore().setUndoRedoListener(this::updateConstantsList);
         this.lens = lens;
 
         guiModels.clear();
@@ -750,7 +751,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         }
 		if (transitionFiring == null) {
-            transitionFiring = new TransitionFiringComponent(TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions(), lens, animator);
+            transitionFiring = new TransitionFiringComponent(TAPAALGUI.isShowingDelayEnabledTransitions(), lens, animator);
         }
 
 		boolean floatingDividers = false;

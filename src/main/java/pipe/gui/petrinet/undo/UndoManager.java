@@ -132,6 +132,16 @@ public class UndoManager {
         app.ifPresent(a -> a.setRedoActionEnabled(canRedo));
     }
 
+    /** Number of undo steps that undo() can take, in the current mode (editor or animation). */
+    public int undoableCount() {
+        return getSizeOfBuffer();
+    }
+
+    /** Number of undone steps that redo() can take again, in the current mode (editor or animation). */
+    public int redoableCount() {
+        return getUndoneEdits();
+    }
+
     public void undo() {
         if (getSizeOfBuffer() > 0) {
             int indexOfNextAdd = getIndexOfNextAdd();

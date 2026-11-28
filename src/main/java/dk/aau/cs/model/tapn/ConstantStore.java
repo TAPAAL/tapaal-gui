@@ -17,6 +17,7 @@ public class ConstantStore {
 	private List<Constant> constants = new ArrayList<Constant>();
 	private List<RealConstant> realConstants = new ArrayList<RealConstant>();
 	private int largest = -1;
+	private Runnable undoRedoListener = () -> {};
 
 	public ConstantStore() {
 
@@ -29,6 +30,16 @@ public class ConstantStore {
 	public ConstantStore(List<Constant> constants, List<RealConstant> realConstants){
 		this.constants = constants;
 		this.realConstants = realConstants;
+	}
+
+	/** Sets what runs after a constant edit is undone or redone; the tab showing this store refreshes its constants list. */
+	public void setUndoRedoListener(Runnable listener) {
+		undoRedoListener = listener;
+	}
+
+	/** Called by the constant edit commands after they undo or redo. */
+	public void constantEditUndoneOrRedone() {
+		undoRedoListener.run();
 	}
 
 	public Collection<Constant> getConstants() {

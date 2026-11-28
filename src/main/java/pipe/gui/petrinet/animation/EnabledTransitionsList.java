@@ -140,7 +140,7 @@ public class EnabledTransitionsList extends JPanel{
 		}
 		
 		public String toString(){
-			if(TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions()){
+			if(TAPAALGUI.isShowingDelayEnabledTransitions()){
 				return toString(true);
 			} else {
 				return toString(false);

@@ -39,19 +39,43 @@ public class GuiModelManager {
             throw new RuntimeException("Transaction already in progress");
         }
     }
+    /** Ends the transaction; its edits, if any, become one undo step. */
     public void commit() {
         if (pendingEdits != null && pendingEdits.size() > 0) {
             tabContent.getUndoManager().addNewEdit(new CompundCommand(pendingEdits));
-            pendingEdits = null;
         }
+        pendingEdits = null;
     }
+
+    /** Ends the transaction, undoing its edits (last first) so the model is as before startTransaction. */
     public void abort() {
+        if (pendingEdits != null) {
+            for (int i = pendingEdits.size() - 1; i >= 0; i--) {
+                pendingEdits.get(i).undo();
+            }
+        }
         pendingEdits = null;
     }
 
     private void addCommand(Command c) {
         if (pendingEdits == null) {
             tabContent.getUndoManager().addNewEdit(c);
+        } else {
+            pendingEdits.add(c);
+        }
+    }
+
+    /** Starts a new undo step, unless a transaction is collecting the edits. */
+    private void newEdit() {
+        if (pendingEdits == null) {
+            tabContent.getUndoManager().newEdit();
+        }
+    }
+
+    /** Adds an edit to the current undo step, or to the transaction. */
+    private void addEdit(Command c) {
+        if (pendingEdits == null) {
+            tabContent.getUndoManager().addEdit(c);
         } else {
             pendingEdits.add(c);
         }
@@ -432,7 +456,7 @@ public class GuiModelManager {
                         tabContent.getModel()
                     );
                     cmd.redo();
-                    tabContent.getUndoManager().addEdit(cmd);
+                    addEdit(cmd);
                 }
             }
         } else {
@@ -445,7 +469,7 @@ public class GuiModelManager {
                 Command cmd = null;
                 if (pnObject instanceof TimedPlaceComponent) {
                     TimedPlaceComponent tp = (TimedPlaceComponent) pnObject;
-                    cmd = new DeleteTimedPlaceCommand(tp, tabContent.guiModelToModel.get(tabContent.getModel()), tabContent.getModel());
+                    cmd = new DeleteTimedPlaceCommand(tp, tabContent.guiModelToModel.get(tabContent.getModel()), tabContent.getModel(), tabContent.queries());
                 } else if (pnObject instanceof TimedTransitionComponent) {
                     TimedTransitionComponent transition = (TimedTransitionComponent) pnObject;
                     cmd = new DeleteTimedTransitionCommand(transition, transition.underlyingTransition().model(), tabContent.getModel());
@@ -467,7 +491,7 @@ public class GuiModelManager {
                     throw new RuntimeException("This should not be possible");
                 }
                 cmd.redo();
-                tabContent.getUndoManager().addEdit(cmd);
+                addEdit(cmd);
             }
         }
     }
@@ -503,7 +527,7 @@ public class GuiModelManager {
 
     public void toggleUncontrollableTrans() {
         ArrayList<PetriNetObject> selection = tabContent.drawingSurface().getSelectionObject().getSelection();
-        tabContent.getUndoManager().newEdit();
+        newEdit();
 
         for (PetriNetObject o : selection) {
             if (o instanceof TimedTransitionComponent) {
@@ -511,7 +535,7 @@ public class GuiModelManager {
                 Command cmd = new ToggleTransitionUncontrollableCommand(transition.underlyingTransition(), tabContent);
 
                 cmd.redo();
-                tabContent.getUndoManager().addEdit(cmd);
+                addEdit(cmd);
             }
         }
         tabContent.repaint();
@@ -525,26 +549,41 @@ public class GuiModelManager {
                 transitions.add((TimedTransitionComponent) o);
             }
         }
+
+        var result = toggleUrgentTrans(transitions);
+        if (result.hasErrors) {
+            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), result.getErrors().get(0).getErrorMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /**
+     * Toggles urgency of {@code transitions} as one undo step and returns how many were toggled. Nothing changes, and
+     * the violation is returned, if a transition that would become urgent has an incoming arc with an interval other
+     * than [0,inf).
+     */
+    public Result<Integer, ModelViolation> toggleUrgentTrans(List<TimedTransitionComponent> transitions) {
         if (transitions.isEmpty()) {
-            return;
+            return new Result<>(0);
         }
 
         // Check every transition that would become urgent before changing anything,
         // so the toggle never stops halfway. Making a transition non-urgent is always allowed.
+        var require = new RequirementChecker<ModelViolation>();
         for (TimedTransitionComponent transition : transitions) {
-            if (!transition.underlyingTransition().isUrgent() && !transition.underlyingTransition().hasUntimedPreset()) {
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "Incoming arcs to urgent transitions must have the interval [0,\u221e).", "Error", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
+            require.Not(!transition.underlyingTransition().isUrgent() && !transition.underlyingTransition().hasUntimedPreset(), ModelViolation.UrgentTransitionNeedsUntimedPreset);
+        }
+        if (require.failed()) {
+            return new Result<>(require.getErrors());
         }
 
-        tabContent.getUndoManager().newEdit();
+        newEdit();
         for (TimedTransitionComponent transition : transitions) {
             Command cmd = new ToggleTransitionUrgentCommand(transition.underlyingTransition(), tabContent);
             cmd.redo();
-            tabContent.getUndoManager().addEdit(cmd);
+            addEdit(cmd);
         }
         tabContent.repaint();
+        return new Result<>(transitions.size());
     }
 
 
