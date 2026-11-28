@@ -10,6 +10,7 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
+import net.tapaal.mcp.server.McpServerController;
 import net.tapaal.helpers.Reference.MutableReference;
 import net.tapaal.versioncheck.VersionChecker;
 import net.tapaal.gui.petrinet.animation.DelayEnabledTransitionControl;
@@ -276,6 +277,7 @@ public final class GuiFrameController implements GuiFrameControllerActions{
     @Override
     public void exit() {
         if (showSavePendingChangesDialogForAllTabs()) {
+            McpServerController.getInstance().stop();
             guiFrameDirectAccess.dispose();
             System.exit(0);
         }

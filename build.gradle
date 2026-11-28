@@ -80,6 +80,8 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // Keep tests away from the user's saved TAPAAL settings (see net.tapaal.Preferences.NODE_PROPERTY)
+    systemProperty 'tapaal.prefs.node', 'tapaal-test'
 }
 
 run {

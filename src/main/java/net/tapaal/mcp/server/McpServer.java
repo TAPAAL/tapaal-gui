@@ -1,0 +1,487 @@
+package net.tapaal.mcp.server;
+
+import java.awt.Dialog;
+import java.awt.GraphicsEnvironment;
+import java.awt.Window;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+import javax.swing.SwingUtilities;
+
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import net.tapaal.TAPAAL;
+import net.tapaal.mcp.json.Json;
+import net.tapaal.mcp.json.JsonSchema;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolRegistry;
+import net.tapaal.mcp.tools.ToolResult;
+
+/**
+ * The MCP endpoint: JSON-RPC over streamable HTTP, stateless, answering every POST /mcp with application/json.
+ * <p>
+ * It listens on 127.0.0.1 only, requires the bearer token, rejects foreign Origin and Host headers
+ * (DNS rebinding), never sends CORS headers, and runs one tool call at a time.
+ */
+public final class McpServer {
+    public static final String PATH = "/mcp";
+    public static final List<String> PROTOCOL_VERSIONS = List.of("2025-06-18", "2025-03-26", "2024-11-05");
+    public static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    public static final long DEFAULT_BUSY_WAIT_MILLIS = 5000;
+    public static final String BUSY_MESSAGE = "TAPAAL is busy with another tool call; try again in a moment.";
+    public static final String STOPPED_MESSAGE = "The user stopped the agent in TAPAAL. Do not retry; ask the user how to continue.";
+
+    private static final InetAddress LOOPBACK = loopback();
+    private static final int THREADS = 4;
+
+    private final ToolRegistry registry;
+    private final byte[] expectedAuthorization;
+    private final String instructions;
+    private final HttpServer http;
+    private final ExecutorService executor;
+    private final ReentrantLock callLock = new ReentrantLock(true);
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private volatile long busyWaitMillis = DEFAULT_BUSY_WAIT_MILLIS;
+    /** Returns the title of a visible modal dialog, or null when there is none. Replaceable for tests. */
+    volatile Supplier<String> modalDialogProbe = McpServer::visibleModalDialogTitle;
+
+    /** Binds 127.0.0.1:{@code port} (0 picks a free port). Call {@link #start()} to begin serving. */
+    public McpServer(int port, String token, ToolRegistry registry, String instructions) throws IOException {
+        this(LOOPBACK, port, token, registry, instructions);
+    }
+
+    /**
+     * Like {@link #McpServer(int, String, ToolRegistry, String)} but with an explicit address, which must be 127.0.0.1.
+     *
+     * @throws IllegalArgumentException for any other address, or an empty token
+     * @throws java.net.BindException   if the port is in use
+     */
+    public McpServer(InetAddress bindAddress, int port, String token, ToolRegistry registry, String instructions) throws IOException {
+        if (!LOOPBACK.equals(bindAddress)) {
+            throw new IllegalArgumentException("The agent endpoint only listens on 127.0.0.1; refusing to bind to "
+                + (bindAddress == null ? "null" : bindAddress.getHostAddress()) + ".");
+        }
+        if (token == null || token.isEmpty()) {
+            throw new IllegalArgumentException("The agent endpoint needs a non-empty token.");
+        }
+        this.registry = registry;
+        this.expectedAuthorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+        this.instructions = instructions == null ? "" : instructions;
+        this.http = HttpServer.create(new InetSocketAddress(bindAddress, port), 16);
+        AtomicInteger threadCount = new AtomicInteger();
+        this.executor = Executors.newFixedThreadPool(THREADS, r -> {
+            Thread t = new Thread(r, "tapaal-mcp-" + threadCount.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+        http.setExecutor(executor);
+        http.createContext("/", this::handle);
+    }
+
+    public void start() {
+        http.start();
+    }
+
+    public void stop() {
+        http.stop(0);
+        executor.shutdownNow();
+    }
+
+    /** The port actually bound. */
+    public int port() {
+        return http.getAddress().getPort();
+    }
+
+    /** While set, every tools/call answers {@link #STOPPED_MESSAGE} without running anything. */
+    public AtomicBoolean stopped() {
+        return stopped;
+    }
+
+    /** How long a tools/call waits for the running one to finish before answering {@link #BUSY_MESSAGE}. */
+    public void setBusyWaitMillis(long millis) {
+        this.busyWaitMillis = millis;
+    }
+
+    // ---- HTTP ----
+
+    private void handle(HttpExchange exchange) {
+        try {
+            Headers headers = exchange.getRequestHeaders();
+            if (!hostAllowed(headers.getFirst("Host"))) {
+                sendText(exchange, 403, "Forbidden: the Host header must be 127.0.0.1:" + port() + " or localhost:" + port() + ".");
+                return;
+            }
+            String origin = headers.getFirst("Origin");
+            if (origin != null && !originAllowed(origin)) {
+                sendText(exchange, 403, "Forbidden: requests from origin " + origin + " are not allowed.");
+                return;
+            }
+            if (!PATH.equals(exchange.getRequestURI().getPath())) {
+                sendText(exchange, 404, "Not found. The TAPAAL agent endpoint is POST " + PATH + ".");
+                return;
+            }
+            if (!authorized(headers.getFirst("Authorization"))) {
+                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+                sendText(exchange, 401, "Missing or wrong bearer token. Copy the connection command from Tools > Connect an agent in TAPAAL.");
+                return;
+            }
+            if (!"POST".equals(exchange.getRequestMethod())) {
+                exchange.getResponseHeaders().set("Allow", "POST");
+                sendText(exchange, 405, "Method not allowed. Use POST " + PATH + ".");
+                return;
+            }
+            String body = readBody(exchange);
+            if (body == null) {
+                sendText(exchange, 413, "Request body is larger than " + MAX_BODY_BYTES + " bytes.");
+                return;
+            }
+            Reply reply = process(body);
+            if (reply.json == null) {
+                exchange.sendResponseHeaders(reply.status, -1);
+            } else {
+                send(exchange, reply.status, "application/json", reply.json);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            try {
+                sendText(exchange, 500, "Internal error in TAPAAL's agent endpoint.");
+            } catch (IOException | RuntimeException ignored) {
+                // The response may already have been started; nothing more can be sent.
+            }
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private boolean hostAllowed(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        return h.equals("127.0.0.1:" + port()) || h.equals("localhost:" + port());
+    }
+
+    static boolean originAllowed(String origin) {
+        try {
+            URI uri = new URI(origin);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            return scheme != null && host != null
+                && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1"));
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private boolean authorized(String authorization) {
+        if (authorization == null) return false;
+        return MessageDigest.isEqual(expectedAuthorization, authorization.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The body as UTF-8, or null when it exceeds {@link #MAX_BODY_BYTES}. */
+    private static String readBody(HttpExchange exchange) throws IOException {
+        String length = exchange.getRequestHeaders().getFirst("Content-Length");
+        if (length != null) {
+            try {
+                if (Long.parseLong(length.trim()) > MAX_BODY_BYTES) return null;
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        InputStream in = exchange.getRequestBody();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            out.write(buffer, 0, n);
+            if (out.size() > MAX_BODY_BYTES) return null;
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    private static void sendText(HttpExchange exchange, int status, String text) throws IOException {
+        send(exchange, status, "text/plain; charset=utf-8", text);
+    }
+
+    private static void send(HttpExchange exchange, int status, String contentType, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    // ---- JSON-RPC ----
+
+    /** HTTP status and JSON body; a null body means 202 Accepted with no body. */
+    private static final class Reply {
+        final int status;
+        final String json;
+
+        Reply(int status, String json) {
+            this.status = status;
+            this.json = json;
+        }
+    }
+
+    private static final Reply ACCEPTED = new Reply(202, null);
+
+    private Reply process(String body) {
+        Object message;
+        try {
+            message = Json.parse(body);
+        } catch (Json.ParseException e) {
+            return error(400, null, -32700, "Parse error: " + e.getMessage());
+        }
+        if (message instanceof List) {
+            return error(400, null, -32600, "Batch requests are not supported. Send one JSON-RPC message per HTTP request.");
+        }
+        if (!(message instanceof Map)) {
+            return error(400, null, -32600, "Invalid request: expected a JSON-RPC 2.0 object.");
+        }
+        Map<?, ?> m = (Map<?, ?>) message;
+        Object method = m.get("method");
+        if (method == null && (m.containsKey("result") || m.containsKey("error"))) {
+            return ACCEPTED; // a response from the client; nothing to answer
+        }
+        Object id = m.get("id");
+        if (id != null && !(id instanceof String) && !(id instanceof Long)) {
+            return error(400, null, -32600, "Invalid request: \"id\" must be a string or an integer.");
+        }
+        if (!"2.0".equals(m.get("jsonrpc")) || !(method instanceof String)) {
+            return error(400, id, -32600, "Invalid request: a JSON-RPC 2.0 message needs \"jsonrpc\": \"2.0\" and a string \"method\".");
+        }
+        if (!m.containsKey("id")) {
+            return ACCEPTED; // notification, e.g. notifications/initialized
+        }
+        Object params = m.get("params");
+        if (params != null && !(params instanceof Map)) {
+            return error(200, id, -32602, "Invalid params: \"params\" must be an object.");
+        }
+        Map<?, ?> p = params == null ? Map.of() : (Map<?, ?>) params;
+        switch ((String) method) {
+            case "initialize":
+                return result(id, initialize(p));
+            case "ping":
+                return result(id, new LinkedHashMap<>());
+            case "tools/list":
+                return result(id, listTools());
+            case "tools/call":
+                Object name = p.get("name");
+                if (!(name instanceof String)) {
+                    return error(200, id, -32602, "Invalid params: tools/call needs a string \"name\".");
+                }
+                Object arguments = p.get("arguments");
+                ToolResult r = callTool((String) name, arguments == null ? new LinkedHashMap<String, Object>() : arguments);
+                return result(id, toolResult(r));
+            default:
+                return error(200, id, -32601, "Method not found: " + method + ".");
+        }
+    }
+
+    private Map<String, Object> initialize(Map<?, ?> params) {
+        Object requested = params.get("protocolVersion");
+        String version = requested instanceof String && PROTOCOL_VERSIONS.contains(requested) ? (String) requested : PROTOCOL_VERSIONS.get(0);
+        Map<String, Object> tools = new LinkedHashMap<>();
+        tools.put("listChanged", false);
+        Map<String, Object> capabilities = new LinkedHashMap<>();
+        capabilities.put("tools", tools);
+        Map<String, Object> serverInfo = new LinkedHashMap<>();
+        serverInfo.put("name", "tapaal");
+        serverInfo.put("version", TAPAAL.VERSION);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("protocolVersion", version);
+        result.put("capabilities", capabilities);
+        result.put("serverInfo", serverInfo);
+        if (!instructions.isEmpty()) {
+            result.put("instructions", instructions);
+        }
+        return result;
+    }
+
+    private Map<String, Object> listTools() {
+        List<Object> list = new ArrayList<>();
+        for (Tool tool : registry.all()) {
+            Map<String, Object> t = new LinkedHashMap<>();
+            t.put("name", tool.name());
+            t.put("description", tool.description());
+            t.put("inputSchema", registry.inputSchema(tool.name()));
+            list.add(t);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tools", list);
+        return result;
+    }
+
+    private static Map<String, Object> toolResult(ToolResult r) {
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("type", "text");
+        content.put("text", r.text() == null ? "" : r.text());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("content", List.of(content));
+        result.put("isError", r.isError());
+        return result;
+    }
+
+    private static Reply result(Object id, Object result) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("jsonrpc", "2.0");
+        response.put("id", id);
+        response.put("result", result);
+        return new Reply(200, Json.write(response));
+    }
+
+    private static Reply error(int status, Object id, int code, String message) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", code);
+        error.put("message", message);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("jsonrpc", "2.0");
+        response.put("id", id);
+        response.put("error", error);
+        return new Reply(status, Json.write(response));
+    }
+
+    // ---- Tool calls ----
+
+    ToolResult callTool(String name, Object arguments) {
+        if (stopped.get()) {
+            return ToolResult.ok(STOPPED_MESSAGE);
+        }
+        Tool tool = registry.get(name);
+        if (tool == null) {
+            List<Tool> all = registry.all();
+            if (all.isEmpty()) {
+                return ToolResult.error("Unknown tool `" + name + "`. TAPAAL offers no tools right now.");
+            }
+            String names = all.stream().map(t -> "`" + t.name() + "`").collect(Collectors.joining(", "));
+            return ToolResult.error("Unknown tool `" + name + "`. The tools are " + names + ".");
+        }
+        List<String> errors = JsonSchema.validateArguments(registry.inputSchema(name), arguments);
+        if (!errors.isEmpty()) {
+            return ToolResult.error(String.join("\n", errors));
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> args = (Map<String, Object>) arguments;
+
+        boolean locked;
+        try {
+            locked = callLock.tryLock(busyWaitMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ToolResult.error(BUSY_MESSAGE);
+        }
+        if (!locked) {
+            return ToolResult.error(BUSY_MESSAGE);
+        }
+        try {
+            if (stopped.get()) {
+                return ToolResult.ok(STOPPED_MESSAGE);
+            }
+            if (tool.mark() == ThreadMark.EDT) {
+                String dialog = modalDialogProbe.get();
+                if (dialog != null) {
+                    return ToolResult.error("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+                }
+                return runOnEdt(tool, args);
+            }
+            return invoke(tool, args);
+        } finally {
+            callLock.unlock();
+        }
+    }
+
+    private static ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            return invoke(tool, args);
+        }
+        ToolResult[] out = new ToolResult[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> out[0] = invoke(tool, args));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ToolResult.error("The call to `" + tool.name() + "` was interrupted.");
+        } catch (InvocationTargetException e) {
+            return unexpected(tool, e.getCause());
+        }
+        return out[0];
+    }
+
+    private static ToolResult invoke(Tool tool, Map<String, Object> args) {
+        try {
+            ToolResult r = tool.handler().call(args);
+            if (r == null) {
+                return ToolResult.error("The tool `" + tool.name() + "` returned no result. This is a bug in TAPAAL.");
+            }
+            return r;
+        } catch (ToolException e) {
+            return ToolResult.error(e.getMessage() == null ? "The tool `" + tool.name() + "` failed." : e.getMessage());
+        } catch (Throwable t) {
+            return unexpected(tool, t);
+        }
+    }
+
+    private static ToolResult unexpected(Tool tool, Throwable t) {
+        System.err.println("Agent tool " + tool.name() + " failed:");
+        t.printStackTrace();
+        String detail = t.getClass().getSimpleName();
+        if (t.getMessage() != null && !t.getMessage().isBlank()) {
+            detail += ": " + t.getMessage().strip().lines().findFirst().orElse("");
+        }
+        return ToolResult.error("The tool `" + tool.name() + "` failed unexpectedly (" + detail
+            + "). This is a bug in TAPAAL; the details are in TAPAAL's log.");
+    }
+
+    static String visibleModalDialogTitle() {
+        if (GraphicsEnvironment.isHeadless()) {
+            return null;
+        }
+        for (Window w : Window.getWindows()) {
+            if (w instanceof Dialog && w.isVisible() && ((Dialog) w).isModal()) {
+                String title = ((Dialog) w).getTitle();
+                return title == null || title.isBlank() ? "untitled" : title;
+            }
+        }
+        return null;
+    }
+
+    private static InetAddress loopback() {
+        try {
+            return InetAddress.getByAddress("127.0.0.1", new byte[]{127, 0, 0, 1});
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The only address the endpoint listens on. */
+    public static InetAddress loopbackAddress() {
+        return LOOPBACK;
+    }
+}
