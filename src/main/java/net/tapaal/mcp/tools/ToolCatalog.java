@@ -1,6 +1,8 @@
 package net.tapaal.mcp.tools;
 
 import net.tapaal.mcp.edit.EditNet;
+import net.tapaal.mcp.edit.EditQueries;
+import net.tapaal.mcp.edit.ReplaceText;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
@@ -22,6 +24,8 @@ public final class ToolCatalog {
         for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
         registry.register(EditNet.tool(workspace));
         for (Tool tool : LayoutAndReplaceTools.all(workspace)) registry.register(tool);
+        registry.register(EditQueries.tool(workspace));
+        registry.register(ReplaceText.tool(workspace));
         return registry;
     }
 
