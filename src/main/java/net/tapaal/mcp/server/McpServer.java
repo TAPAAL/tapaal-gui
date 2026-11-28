@@ -414,10 +414,16 @@ public final class McpServer {
             if (tool.mark() == ThreadMark.EDT) {
                 return runOnEdt(tool, args);
             }
-            // The user may edit while this tool runs, so their changes are kept before and after it
+            // The user may edit while this tool runs, so their changes are kept before it. Afterwards a tool that
+            // changes the net itself (simulating, editing) takes the snapshot, so its own changes are not reported as
+            // the user's; any other tool (verifying) keeps the user's changes made while it ran.
             onEdt(this::beforeCall);
             ToolResult result = invoke(tool, args);
-            onEdt(this::beforeCall);
+            if (changesTheNet(tool)) {
+                onEdt(() -> afterCall(tool));
+            } else {
+                onEdt(this::beforeCall);
+            }
             return result;
         } finally {
             callLock.unlock();
@@ -453,6 +459,11 @@ public final class McpServer {
      * Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. Not
      * after a reading tool: it cannot change the net, and no user edit can come between the before-call hook and it.
      */
+    /** Whether a tool can change the net or the simulation, so that its own changes must not count as the user's. */
+    private static boolean changesTheNet(Tool tool) {
+        return "simulating".equals(tool.group()) || "editing".equals(tool.group());
+    }
+
     private void afterCall(Tool tool) {
         if (ReadingTools.GROUP.equals(tool.group())) return;
         try {

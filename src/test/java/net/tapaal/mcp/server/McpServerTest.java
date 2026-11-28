@@ -537,6 +537,66 @@ class McpServerTest {
     }
 
     @Test
+    void anEngineToolsOwnChangesAreNotReportedButTheUsersChangesDuringItAre() throws Exception {
+        NetDocument doc = net.tapaal.mcp.model.TestNets.introExample();
+        IdSource ids = new net.tapaal.mcp.model.TestNets.SequentialIds(doc);
+        Workspace ws = new Workspace() {
+            @Override
+            public NetDocument selected() {
+                return doc;
+            }
+
+            @Override
+            public IdSource ids(NetDocument d) {
+                return ids;
+            }
+
+            @Override
+            public EditorContext context() {
+                return new EditorContext(List.of(doc.name()), 0, doc, null, List.of());
+            }
+        };
+        var component = doc.components().get(0);
+        ToolRegistry registry = ToolCatalog.build(ws);
+        // Like randomSteps: runs off the EDT and changes the net in EDT tasks
+        registry.register(new Tool("agentSteps", "simulating", "Changes T1, as agent simulation steps.", "{\"type\":\"object\"}",
+            ThreadMark.ENGINE, args -> {
+                try {
+                    SwingUtilities.invokeAndWait(() -> component.getTransitionByName("T1").setUrgent(true));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return ToolResult.ok("stepped");
+            }));
+        // Like verifyQueries: runs off the EDT and does not change the net; the user edits meanwhile
+        registry.register(new Tool("agentWaits", "verifying", "Waits while the user changes T0.", "{\"type\":\"object\"}",
+            ThreadMark.ENGINE, args -> {
+                try {
+                    SwingUtilities.invokeAndWait(() -> component.getTransitionByName("T0").setUrgent(true)); // the user
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return ToolResult.ok("waited");
+            }));
+        McpServer local = new McpServer(0, TOKEN, registry, "");
+        try {
+            var noArgs = new java.util.LinkedHashMap<String, Object>();
+            local.callTool("getContext", noArgs);
+
+            assertEquals("stepped", local.callTool("agentSteps", noArgs).text());
+            String afterSteps = local.callTool("getContext", noArgs).text();
+            assertTrue(afterSteps.endsWith("No changes by the user since your last call.\n"), afterSteps);
+
+            assertEquals("waited", local.callTool("agentWaits", noArgs).text());
+            String t0 = ids.of(component.getTransitionByName("T0"));
+            String afterWait = local.callTool("getContext", noArgs).text();
+            assertTrue(afterWait.contains("changed transition " + t0 + " T0: urgent no → yes"), afterWait);
+        } finally {
+            local.stop();
+        }
+    }
+
+    @Test
     void noTabOpenIsAToolErrorEndToEnd() throws Exception {
         Workspace empty = new Workspace() {
             @Override
