@@ -429,6 +429,43 @@ class VerifyingToolsTest {
 
     @Test
     @Tag("engine")
+    void coloredTracesOnTheUnfoldedNet() throws Exception {
+        useEngines();
+        // timed colored (verifydtapn) and untimed colored (verifypn), each with its trace on the unfolded net
+        for (String example : List.of("cpn-packet.tapn", "referendum-colored.tapn")) {
+            PetriNetTab tab = TestTabs.load(example);
+            Tools tools = new Tools(tab);
+            TAPNQuery first = TestTabs.onEdt(() -> tab.queries().iterator().next());
+            TestTabs.runOnEdt(() -> {
+                first.setTraceOption(TAPNQuery.TraceOption.SOME);
+                first.setTraceInOriginalNet(false);
+            });
+            String q = uid(tab, first);
+            String text = tools.verifyToTheEnd("queries", List.of(q));
+            assertTrue(text.contains(": satisfied (") && text.contains("trace available"), example + ": " + text);
+            QueryOutcome o = TestTabs.onEdt(() -> tools.runner.latestFor(q)).orElseThrow();
+            assertTrue(o.traceOnUnfoldedNet(), example);
+            assertNotSame(tab.network(), o.traceNetwork(), example);
+
+            String trace = trace(tab, q);
+            assertFalse(trace.contains("unknown") || trace.contains("not available"), example + ": " + trace);
+            assertTrue(trace.contains("unfolded"), example + ": " + trace);
+            var firing = java.util.regex.Pattern.compile("\\n\\d+\\. fire (\\S+)");
+            var m = firing.matcher(trace);
+            int firings = 0;
+            while (m.find()) {
+                firings++;
+                String fired = m.group(1).substring(m.group(1).lastIndexOf('.') + 1); // "Template.name" when qualified
+                // named as in the unfolded net, which the original colored net does not have
+                assertTrue(o.traceNetwork().allTemplates().stream().anyMatch(t -> t.getTransitionByName(fired) != null),
+                    example + ": " + fired + " in " + trace);
+            }
+            assertTrue(firings > 0, example + ": " + trace);
+        }
+    }
+
+    @Test
+    @Tag("engine")
     void stochasticQueryGivesAnAnswer() throws Exception {
         useEngines();
         PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
