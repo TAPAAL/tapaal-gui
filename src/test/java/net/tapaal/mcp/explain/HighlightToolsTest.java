@@ -203,6 +203,39 @@ class HighlightToolsTest {
     }
 
     @Test
+    void aQueryTheUserEditsInTheQueryDialogKeepsItsHighlightAndUid() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            ok(registry, "getContext", "{}");
+            TAPNQuery old = firstQuery(tab);
+            String qUid = ids(tab).ofQuery(old);
+            ok(registry, "highlight", "{\"items\": [{\"target\": \"" + qUid + "\", \"note\": \"this one\"}]}");
+
+            // What QueryPane.updateQuery does on the query dialog's OK: a new query object in the old one's place
+            TAPNQuery edited = old.copy();
+            edited.setName("Edited by the user");
+            edited.setActive(old.isActive());
+            edited.setUid(old.getUid());
+            @SuppressWarnings("unchecked")
+            javax.swing.DefaultListModel<TAPNQuery> list = (javax.swing.DefaultListModel<TAPNQuery>) tab.getQueryPane().getJList().getModel();
+            list.set(list.indexOf(old), edited);
+
+            Highlights h = Highlights.existing(tab);
+            Highlights.Item item = h.items().get(0);
+            assertTrue(h.exists(item), "the highlight follows the edited query");
+            assertEquals("1 · " + qUid + " \"Edited by the user\" — this one", h.entryText(item));
+            assertEquals(new QueryPane.AgentMark("1", List.of()), h.queryMark(edited));
+            assertNull(h.queryMark(old));
+            assertEquals(qUid, ids(tab).ofQuery(edited), "the agent's id of the query stays the same");
+
+            String context = ok(registry, "getContext", "{}");
+            assertTrue(context.contains("changed query " + qUid), context);
+            assertFalse(context.contains("deleted query " + qUid) || context.contains("added query"), context);
+        });
+    }
+
+    @Test
     void theUsersOwnUndoAndRedoReachThePanelWithoutAToolCall() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         int[] before = new int[1];

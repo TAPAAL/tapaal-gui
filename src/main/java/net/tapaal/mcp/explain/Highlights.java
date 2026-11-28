@@ -105,11 +105,25 @@ public final class Highlights {
         refresh();
     }
 
+    /**
+     * The item's object now. TAPAAL's query dialog replaces an edited query by a new object that keeps its uid, so a
+     * highlighted query is followed by its uid to the query in its place.
+     */
+    private Object target(Item item) {
+        if (!(item.target() instanceof TAPNQuery q)) return item.target();
+        for (TAPNQuery other : tab.queries()) if (other == q) return q;
+        if (q.getUid() != null) {
+            for (TAPNQuery other : tab.queries()) if (q.getUid().equals(other.getUid())) return other;
+        }
+        return q;
+    }
+
     /** Whether the item's object is still in the net. */
     public boolean exists(Item item) {
         Object target = item.target();
         if (target instanceof TAPNQuery q) {
-            for (TAPNQuery other : tab.queries()) if (other == q) return true;
+            Object now = target(item);
+            for (TAPNQuery other : tab.queries()) if (other == now) return true;
             return false;
         }
         if (target instanceof TimedArcPetriNet c) return isComponent(c);
@@ -156,7 +170,7 @@ public final class Highlights {
     /** The item as listed: "p12 Buffer", or with " (deleted)" once its object is gone. Uses the current names. */
     public String label(Item item) {
         if (!exists(item)) return item.label() + " (deleted)";
-        return describe(item.target(), item.passage(), IdSource.forNetwork(tab.network()));
+        return describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
     }
 
     /** "1 · p12 Buffer — the note". */
@@ -178,7 +192,7 @@ public final class Highlights {
     /** The item's entry, with the current names (or the names it had, once deleted). */
     public Entry entry(Item item) {
         boolean deleted = !exists(item);
-        String described = deleted ? item.label() : describe(item.target(), item.passage(), IdSource.forNetwork(tab.network()));
+        String described = deleted ? item.label() : describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
         int space = described.indexOf(' ');
         String uid = space < 0 ? described : described.substring(0, space);
         String title = space < 0 ? described : described.substring(space + 1).strip();
@@ -227,7 +241,7 @@ public final class Highlights {
         List<String> badges = new ArrayList<>();
         List<String> passages = new ArrayList<>();
         for (Item item : items) {
-            if (item.target() != query) continue;
+            if (target(item) != query) continue;
             badges.add(String.valueOf(item.number()));
             if (item.passage() != null) passages.add(item.passage());
         }
@@ -327,7 +341,7 @@ public final class Highlights {
     /** Shows what the item points at, as the user asked by clicking its entry: its component, then selects it. */
     public void show(Item item) {
         if (!exists(item)) return;
-        if (item.target() instanceof TAPNQuery q) {
+        if (target(item) instanceof TAPNQuery q) {
             if (tab.getQueryPane() != null) tab.getQueryPane().getJList().setSelectedValue(q, true);
             return;
         }
