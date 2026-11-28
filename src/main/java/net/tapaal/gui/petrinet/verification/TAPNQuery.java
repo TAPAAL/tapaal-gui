@@ -251,7 +251,7 @@ public class TAPNQuery implements HasUid {
 		this.capacity = capacity;
 	}
 
-	public void setOldCapacity(int capacity) {
+	public void setOldCapacity(Integer capacity) {
 		this.oldCapacity = capacity;
 	}
 
@@ -335,6 +335,11 @@ public class TAPNQuery implements HasUid {
 			&& !new HasDeadlockVisitor().hasDeadLock(property);
 	}
 	
+	/** The GCD setting as chosen, whether or not this query's property allows GCD ({@link #useGCD()}). */
+	public boolean gcdSetting(){
+		return gcd;
+	}
+
 	public void setUseGCD(boolean useGCD){
 		gcd = useGCD;
 	}

@@ -3,6 +3,7 @@ package net.tapaal.mcp.tools;
 import net.tapaal.mcp.edit.AgentUndo;
 import net.tapaal.mcp.edit.EditNet;
 import net.tapaal.mcp.edit.EditQueries;
+import net.tapaal.mcp.edit.QueryOptionsTools;
 import net.tapaal.mcp.edit.ReplaceText;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
@@ -39,6 +40,7 @@ public final class ToolCatalog {
         registry.register(ReplaceText.tool(workspace));
         for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
         registry.register(GetTraceTool.tool(workspace, traces));
+        for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         return registry;
     }
 
