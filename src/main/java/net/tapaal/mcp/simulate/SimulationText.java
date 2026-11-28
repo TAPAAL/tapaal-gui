@@ -90,8 +90,11 @@ final class SimulationText {
         if (animator.getTrace() != null) {
             out.append(now < history.size()
                 ? "A trace is loaded: steps " + (now + 1) + "-" + history.size() + " are its steps ahead; goToStep follows it. "
-                : "A trace is loaded and you are at its end. ");
-            out.append("fire, delay and randomSteps are refused while it is loaded; to simulate freely call stopSimulation, then startSimulation without trace.\n");
+                : "A trace is loaded and you are at its end" + (SimulatingTools.continuesForever(animator.getTrace())
+                    ? " of its listed steps; it goes on (" + (SimulatingTools.loops(animator.getTrace()) ? "repeating its loop" : "delaying forever")
+                        + "), and goToStep or fire and delay along it continue it. " : ". "));
+            out.append("fire and delay only follow its next step; randomSteps is refused while it is loaded; to simulate freely call "
+                + "stopSimulation, then startSimulation without trace.\n");
         } else if (animator.isDisplayingUntimedTrace()) {
             out.append("An untimed trace is loaded (the user loaded it); fire follows it, and a firing that does not is refused.\n");
         } else if (now < history.size()) {
@@ -113,7 +116,9 @@ final class SimulationText {
         List<String> enabled = new ArrayList<>();
         List<String> later = new ArrayList<>();
         List<String> urgent = new ArrayList<>();
-        if (colored) {
+        if (colored && !animator.isUsingInteractiveEngine()) {
+            out.append(SimulatingTools.ENGINE_STOPPED).append('\n');
+        } else if (colored) {
             Map<String, List<Map<Variable, Color>>> now = byLabel(animator.getValidBindings());
             Map<String, List<Map<Variable, Color>>> after = byLabel(animator.getDelayEnabledBindings());
             for (TimedTransition t : transitions) {
@@ -124,10 +129,6 @@ final class SimulationText {
                 } else if (timed && after.containsKey(label)) {
                     later.add(label + " " + bindingDelays(t, after.get(label)));
                 }
-            }
-            if (!animator.isUsingInteractiveEngine()) {
-                out.append("TAPAAL's interactive engine is not running for this colored net, so no transition can fire; "
-                    + "call stopSimulation and startSimulation again.\n");
             }
         } else {
             for (TimedTransition t : transitions) {

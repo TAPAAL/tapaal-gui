@@ -135,8 +135,9 @@ public class Animator {
         return null;
     }
 
+    /** Whether the interactive engine of a colored net was started and its process still runs. */
     public boolean isUsingInteractiveEngine() {
-        return isUsingInteractiveEngine;
+        return isUsingInteractiveEngine && interactiveEngine != null && interactiveEngine.isRunning();
     }
 
     /** Colored nets: the valid bindings of the transitions enabled now, from the interactive engine (null before it answered). */
@@ -630,6 +631,15 @@ public class Animator {
         }
     }
 
+    /** Takes back the current step for good: steps back and removes it (and any steps ahead) from the history. */
+    public void discardCurrentStep() {
+        if (currentMarkingIndex == 0) return;
+        stepBack();
+        tab.getAnimationHistorySidePanel().clearStepsForward(tab.getLens().isColored());
+        removeStoredActions(currentAction + 1);
+        updateAnimationButtonsEnabled();
+    }
+
     /**
      * Steps forward through previously fired transitions
      */
@@ -1012,6 +1022,9 @@ public class Animator {
         NetworkMarking newMarking;
 
         newMarking = interactiveEngine.sendTransition(transition, bindings);
+        if (newMarking == null) {
+            return; // the engine did not answer (it stopped): nothing fired
+        }
         if (interactiveEngine.getLastBindingsResult() != null) {
             validBindingsMap = interactiveEngine.getLastBindingsResult().validBindings;
             delayEnabledBindingsMap = interactiveEngine.getLastBindingsResult().delayEnabledBindings;

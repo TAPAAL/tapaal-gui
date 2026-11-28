@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import pipe.gui.petrinet.PetriNetTab;
 
+import javax.swing.SwingUtilities;
 import java.awt.Dialog;
 import java.awt.Window;
 import java.math.BigDecimal;
@@ -364,6 +365,144 @@ class SimulatingToolsTest {
         String refused = sim.refused("startSimulation", args("trace", q));
         assertTrue(refused.contains("The trace of " + q + " (run r2) was made on the unfolded net"), refused);
         assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+    }
+
+    /** Random delays chosen inside the window after rounding: no stop for a transition not enabled after its delay. */
+    @Test
+    void randomStepsOnFischerKeepToTheWindows() throws Exception {
+        PetriNetTab tab = TestTabs.load("fischer-protocol.tapn");
+        Sim sim = new Sim(tab, null);
+        for (int run = 0; run < 12; run++) {
+            sim.ok("startSimulation", Map.of());
+            String text = sim.ok("randomSteps", args("count", 200L, "maxDelay", 3L));
+            assertFalse(text.contains("not enabled after the delay"), text);
+            assertFalse(text.contains("did not"), text);
+            assertTrue(text.contains("Took 200 random steps") || text.contains("Stopped early: no transition is enabled now or after a delay"), text);
+            assertEquals(sim.steps(), sim.step());
+            TestTabs.runOnEdt(() -> {
+                var history = tab.getAnimator().getActionHistory();
+                for (int i = 0; i < history.size(); i++) {
+                    // every delay is followed by the firing it was for
+                    if (history.get(i) instanceof TAPNNetworkTimeDelayStep) {
+                        assertTrue(i + 1 < history.size() && history.get(i + 1) instanceof TAPNNetworkTimedTransitionStep, "stray delay at " + (i + 1));
+                    }
+                }
+                // the user's history panel lists the same steps
+                assertEquals(history.size() + 1, tab.getAnimationHistorySidePanel().getListModel().size()
+                    - (tab.getAnimationHistorySidePanel().getListModel().lastElement().contains("Deadlock") ? 1 : 0));
+            });
+            sim.ok("stopSimulation", Map.of());
+        }
+    }
+
+    @Test
+    void randomStepsLeaveTheEdtFreeBetweenSteps() throws Exception {
+        PetriNetTab tab = TestTabs.load("fischer-protocol.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        // An EDT task that posts itself again until the run took 3 steps, then leaves simulation mode as the user can.
+        // Were the EDT held for the whole run, it would only run after all 1000 steps.
+        int[] seen = {-1};
+        Runnable[] probe = new Runnable[1];
+        probe[0] = () -> {
+            int steps = tab.getAnimator().getActionHistory().size();
+            if (steps < 3) {
+                SwingUtilities.invokeLater(probe[0]);
+            } else {
+                seen[0] = steps;
+                tab.toggleAnimationMode();
+            }
+        };
+        SwingUtilities.invokeLater(probe[0]);
+        String text = sim.ok("randomSteps", args("count", (long) SimulatingTools.MAX_RANDOM_STEPS, "maxDelay", 3L));
+        TestTabs.runOnEdt(() -> { });
+        assertTrue(seen[0] >= 3 && seen[0] < 2 * SimulatingTools.MAX_RANDOM_STEPS, "seen " + seen[0]);
+        assertTrue(text.contains("Stopped early: the user left simulation mode."), text);
+        assertFalse(text.contains("Simulation mode: step"), text);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+    }
+
+    @Test
+    void randomStepsStopWhenTheUserSimulatesMeanwhile() throws Exception {
+        PetriNetTab tab = TestTabs.load("fischer-protocol.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        Runnable[] probe = new Runnable[1];
+        probe[0] = () -> {
+            if (tab.getAnimator().getActionHistory().size() < 2) SwingUtilities.invokeLater(probe[0]);
+            else tab.getAnimator().stepBack(); // the user clicks step back
+        };
+        SwingUtilities.invokeLater(probe[0]);
+        String text = sim.ok("randomSteps", args("count", (long) SimulatingTools.MAX_RANDOM_STEPS, "maxDelay", 3L));
+        assertTrue(text.contains("Stopped early: the user changed the simulation meanwhile (it is now at step "), text);
+        assertTrue(text.contains("Simulation mode: step"), text);
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void manualTokenChoiceIsRefused() throws Exception {
+        PetriNetTab tab = TestTabs.load("two-phase-locking.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        TestTabs.runOnEdt(() -> tab.getAnimator().setFiringmode("Manual")); // the user's choice in the simulator
+        String enabled = TestTabs.onEdt(() -> {
+            for (TimedTransition t : tab.network().activeTemplates().get(0).transitions()) if (t.isEnabled()) return t.name();
+            return null;
+        });
+        assertTrue(sim.ok("getSimulationState", Map.of()).contains("Token choice: manual (the user chose it)."));
+        assertTrue(sim.refused("fire", args("transition", enabled)).endsWith(SimulatingTools.MANUAL_TOKEN_CHOICE));
+        assertTrue(sim.refused("randomSteps", args("count", 3L)).endsWith(SimulatingTools.MANUAL_TOKEN_CHOICE));
+        assertEquals(0, sim.steps());
+        sim.ok("startSimulation", args("tokenChoice", "oldest"));
+        sim.ok("fire", args("transition", enabled));
+        assertEquals(1, sim.steps());
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aDelayOfZeroChangesNothing() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        String text = sim.ok("delay", args("amount", 0L));
+        assertTrue(text.contains("Nothing changed: a delay of 0."), text);
+        assertEquals(0, sim.steps());
+        assertEquals(1, (int) TestTabs.onEdt(() -> tab.getAnimationHistorySidePanel().getListModel().size()));
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    /** A trace that delays forever goes on past its listed steps, as stepping forward at its end does in the simulator. */
+    @Test
+    void aTraceThatDelaysForeverIsContinued() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        TimedTAPNNetworkTrace trace = new TimedTAPNNetworkTrace(-1);
+        trace.setTraceType(TraceType.EG_DELAY_FOREVER);
+        trace.add(new TAPNNetworkTimeDelayStep(BigDecimal.ONE));
+        QueryOutcome outcome = TestTabs.onEdt(() -> new QueryOutcome("r1", q, "Target Reachable", QueryOutcome.Status.FINISHED, "satisfied",
+            10, null, trace, tab.network(), tab.network().marking(), false, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return Optional.of(outcome); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return Optional.of(outcome); }
+        };
+        Sim sim = new Sim(tab, source);
+        sim.ok("startSimulation", args("trace", q));
+        assertEquals(1, sim.steps());
+        sim.ok("goToStep", args("step", 1L));
+        String end = sim.ok("getSimulationState", Map.of());
+        assertTrue(end.contains("you are at its end of its listed steps; it goes on (delaying forever)"), end);
+        assertTrue(end.contains("fire and delay only follow its next step; randomSteps is refused while it is loaded"), end);
+
+        String further = sim.ok("goToStep", args("step", 4L));
+        assertTrue(further.contains("Went to step 4 of 4."), further);
+        assertTrue(further.contains("time 4"), further);
+        // a delay along the trace continues it too
+        String followed = sim.ok("delay", args("amount", 1L));
+        assertTrue(followed.contains("Followed the loaded trace to step 5."), followed);
+        assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
+        assertTrue(sim.refused("delay", args("amount", 2L)).contains("would leave the loaded trace"));
+        assertTrue(sim.refused("goToStep", args("step", 5000L)).contains("by at most " + SimulatingTools.MAX_RANDOM_STEPS + " steps"));
+        sim.ok("stopSimulation", Map.of());
     }
 
     private static String placeUid(PetriNetTab tab, String place) throws Exception {

@@ -184,7 +184,7 @@ class TrialFixesTest {
 
     @Test
     void theSimulationRefusalNamesNoMissingTool() {
-        assertEquals("The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before editing.", EditTransaction.IN_SIMULATION);
+        assertEquals("The net is in simulation mode; call stopSimulation (or ask the user to leave it) before editing.", EditTransaction.IN_SIMULATION);
         assertFalse(EditTransaction.VERIFYING.contains("stop it,"), EditTransaction.VERIFYING);
     }
 

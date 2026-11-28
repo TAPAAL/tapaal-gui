@@ -254,8 +254,14 @@ public final class VerificationRunner implements TraceSource {
     }
 
     @Override
-    public Optional<QueryOutcome> find(String runId, String queryUid) {
-        return run(runId).flatMap(r -> r.outcomes().stream().filter(o -> o.queryUid().equals(queryUid)).findFirst());
+    public Optional<QueryOutcome> find(String runId, String queryUid) throws ToolException {
+        Optional<Run> run = run(runId);
+        if (run.isPresent() && run.get().tab() != workspace.selectedTab()) {
+            throw new ToolException(run.get().tab() == null
+                ? "Run " + runId + " verified another net (tab " + run.get().netName() + "), whose tab is closed."
+                : "Run " + runId + " verified another net (tab " + run.get().tab().getTabTitle() + "); select that tab first.");
+        }
+        return run.flatMap(r -> r.outcomes().stream().filter(o -> o.queryUid().equals(queryUid)).findFirst());
     }
 
     /**
@@ -269,7 +275,7 @@ public final class VerificationRunner implements TraceSource {
             if (active != null) throw new ToolException(busyMessage(active));
         }
         if (tab.isInAnimationMode()) {
-            throw new ToolException("The net is in simulation mode; ask the user to leave simulation mode in TAPAAL before verifying.");
+            throw new ToolException("The net is in simulation mode; call stopSimulation (or ask the user to leave it) before verifying.");
         }
         String dialog = McpServer.visibleModalDialogTitle();
         if (dialog != null) {

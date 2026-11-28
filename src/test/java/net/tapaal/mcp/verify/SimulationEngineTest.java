@@ -244,4 +244,84 @@ class SimulationEngineTest {
         assertEquals(length, tools.step());
         tools.ok("stopSimulation", Map.of());
     }
+
+    private static boolean historyShowsDeadlock(PetriNetTab tab) throws Exception {
+        return TestTabs.onEdt(() -> {
+            var list = tab.getAnimationHistorySidePanel().getListModel();
+            for (int i = 0; i < list.size(); i++) if (list.get(i).contains("Deadlock")) return true;
+            return false;
+        });
+    }
+
+    /** Entering simulation mode asks for the enabled transitions before the engine runs; the user's history must not keep a false deadlock. */
+    @Test
+    void startingAColoredSimulationShowsNoFalseDeadlock() throws Exception {
+        VerifyingToolsTest.useEngines();
+        for (String net : List.of("cpn-packet.tapn", "referendum-colored.tapn")) {
+            PetriNetTab tab = TestTabs.load(net);
+            Tools tools = new Tools(tab);
+            String started = tools.ok("startSimulation", Map.of());
+            assertFalse(started.contains("Deadlock"), started);
+            assertFalse(historyShowsDeadlock(tab), net);
+            assertEquals(1, (int) TestTabs.onEdt(() -> tab.getAnimationHistorySidePanel().getListModel().size()), net);
+            tools.ok("stopSimulation", Map.of());
+        }
+        // a real deadlock is still shown: the referendum ends when every vote is counted
+        PetriNetTab tab = TestTabs.load("referendum-colored.tapn");
+        Tools tools = new Tools(tab);
+        tools.ok("startSimulation", Map.of());
+        String run = tools.ok("randomSteps", Map.of("count", (long) SimulatingTools.MAX_RANDOM_STEPS));
+        assertTrue(run.contains("Stopped early: deadlock"), run);
+        assertTrue(run.contains("Deadlock: no transition is enabled."), run);
+        assertTrue(historyShowsDeadlock(tab));
+        tools.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aRunOfAnotherTabIsRefused() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab verified = TestTabs.load("intro-example.tapn");
+        Tools first = new Tools(verified);
+        String q = first.verify(query(verified, "Target Reachable"));
+        String runId = TestTabs.onEdt(() -> first.runner.latestFor(q).orElseThrow().runId());
+
+        PetriNetTab other = TestTabs.load("intro-example.tapn"); // the same uids, another tab
+        Tools second = new Tools(other);
+        String expected = "Run " + runId + " verified another net (tab " + TestTabs.onEdt(verified::getTabTitle) + "); select that tab first.";
+        String refused = second.refused("startSimulation", Map.of("trace", q, "runId", runId));
+        assertTrue(refused.endsWith(expected), refused);
+        assertFalse(TestTabs.onEdt(other::isInAnimationMode));
+        Tool getTrace = net.tapaal.mcp.tools.verifying.GetTraceTool.tool(TestTabs.workspace(other), () -> second.runner);
+        ToolException trace = assertThrows(ToolException.class, () -> TestTabs.onEdt(() -> getTrace.handler().call(Map.of("query", q, "runId", runId))));
+        assertTrue(trace.getMessage().endsWith(expected), trace.getMessage());
+        // in its own tab the run's trace loads
+        assertTrue(first.ok("startSimulation", Map.of("trace", q, "runId", runId)).contains("Loaded the trace of " + q));
+        first.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aStoppedEngineIsReportedNotADeadlock() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("referendum-colored.tapn");
+        Tools tools = new Tools(tab);
+        tools.ok("startSimulation", Map.of());
+        List<ProcessHandle> engines = ProcessHandle.current().descendants()
+            .filter(p -> p.info().command().map(c -> c.contains("verifypn")).orElse(false)).toList();
+        assertFalse(engines.isEmpty(), "the interactive engine runs");
+        for (ProcessHandle p : engines) {
+            p.destroyForcibly();
+            p.onExit().get(10, TimeUnit.SECONDS);
+        }
+        String state = tools.ok("getSimulationState", Map.of());
+        assertTrue(state.contains(SimulatingTools.ENGINE_STOPPED), state);
+        assertFalse(state.contains("Deadlock"), state);
+        var some = TestTabs.onEdt(() -> tab.network().activeTemplates().get(0).transitions().get(0).name());
+        assertTrue(tools.refused("fire", Map.of("transition", some)).endsWith(SimulatingTools.ENGINE_STOPPED));
+        assertTrue(tools.refused("randomSteps", Map.of("count", 3L)).endsWith(SimulatingTools.ENGINE_STOPPED));
+        assertEquals(0, tools.steps());
+        tools.ok("stopSimulation", Map.of());
+        String again = tools.ok("startSimulation", Map.of());
+        assertFalse(again.contains(SimulatingTools.ENGINE_STOPPED), again);
+        tools.ok("stopSimulation", Map.of());
+    }
 }

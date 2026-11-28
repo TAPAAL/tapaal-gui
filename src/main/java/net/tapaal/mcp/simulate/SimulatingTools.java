@@ -11,13 +11,16 @@ import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.simulation.ColoredTAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.RandomDelayMode;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
+import dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace;
 import dk.aau.cs.util.IntervalOperations;
+import dk.aau.cs.verification.VerifyTAPN.TraceType;
 import net.tapaal.gui.petrinet.animation.DelayEnabledTransitionControl;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.edit.EditTransaction;
@@ -60,7 +63,12 @@ import java.util.regex.Pattern;
 public final class SimulatingTools {
     public static final String GROUP = "simulating";
     public static final String NOT_SIMULATING = "The net is not in simulation mode; call startSimulation first.";
+    public static final String ENGINE_STOPPED = "TAPAAL's simulation engine stopped; call stopSimulation and startSimulation again.";
+    public static final String MANUAL_TOKEN_CHOICE = "The token choice is manual (chosen by the user in TAPAAL), which makes TAPAAL "
+        + "ask the user which tokens to consume; call startSimulation with tokenChoice oldest, youngest or random first.";
     public static final int MAX_RANDOM_STEPS = 1000;
+    /** The finest delay granularity of TAPAAL's simulator (five decimals). */
+    private static final BigDecimal FINEST_GRANULARITY = new BigDecimal("0.00001");
     private static final Pattern QUERY_UID = Pattern.compile("^q[0-9]+$");
     /** Random steps listed one per line; longer runs show the first and the last ones. */
     private static final int STEPS_LISTED = 40;
@@ -106,17 +114,18 @@ public final class SimulatingTools {
                 ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> delay(tab, decimal(args.get("amount"))))),
             new Tool("randomSteps", GROUP,
                 "Takes random steps like TAPAAL's random simulation: each step picks a random transition that is enabled now or "
-                    + "after some delay, lets a random time within its window pass (at most maxDelay) and fires it. Stops early at "
-                    + "a deadlock. Answers with the steps taken and the final state.",
+                    + "after some delay, lets a random time within its window pass (at most maxDelay) and fires it. The user sees "
+                    + "each step as it is taken. Stops early at a deadlock, or when the user leaves simulation mode or simulates by "
+                    + "hand meanwhile. Answers with the steps taken and the final state.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"count\": {\"type\": \"integer\", \"minimum\": 1, \"maximum\": " + MAX_RANDOM_STEPS + ", \"description\": \"Number of firings.\"}, "
                     + "\"maxDelay\": {\"type\": \"number\", \"minimum\": 0, \"description\": \"Longest delay before a firing; default: no limit.\"}}, "
                     + "\"required\": [\"count\"], \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> randomSteps(tab, ((Number) args.get("count")).intValue(),
-                    args.get("maxDelay") == null ? null : decimal(args.get("maxDelay"))))),
+                ThreadMark.ENGINE, args -> randomSteps(workspace, args)),
             new Tool("goToStep", GROUP,
                 "Goes to a step of the simulation history (0 = the initial marking), back or forward, as clicking it in the "
-                    + "simulator's history does; with a loaded trace, forward follows the trace. Answers with the state.",
+                    + "simulator's history does; with a loaded trace, forward follows the trace, and past its listed steps continues a "
+                    + "trace that repeats a loop or delays forever. Answers with the state.",
                 "{\"type\": \"object\", \"properties\": {\"step\": {\"type\": \"integer\", \"minimum\": 0, \"description\": "
                     + "\"The step to go to.\"}}, \"required\": [\"step\"], \"additionalProperties\": false}",
                 ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> goToStep(tab, ((Number) args.get("step")).intValue()))),
@@ -249,6 +258,9 @@ public final class SimulatingTools {
                     throw new ToolException("TAPAAL could not start its engine for simulating the colored net (" + error
                         + "), so the net stays in the editor.");
                 }
+                // Entering asked for the enabled transitions before the engine ran, and the history showed a deadlock;
+                // the engine's answer shows one again only when there is one.
+                tab.getAnimationHistorySidePanel().setLastShown(TraceType.NOT_EG);
                 animator.updateFireableTransitions();
                 animator.reportBlockingPlaces();
             }
@@ -363,6 +375,7 @@ public final class SimulatingTools {
 
     private static String fire(PetriNetTab tab, Map<String, Object> args) throws ToolException {
         Animator animator = tab.getAnimator();
+        if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(ENGINE_STOPPED);
         animator.updateFireableTransitions(); // the user may have changed things; colored: asks the engine
         SimulationText text = new SimulationText(tab);
         BigDecimal delay = args.get("delay") == null ? BigDecimal.ZERO : decimal(args.get("delay"));
@@ -385,10 +398,7 @@ public final class SimulatingTools {
         if (colored) {
             what = fireColored(tab, text, transition, label, delay, bindingArg);
         } else {
-            if (animator.getFiringmode() == null) {
-                throw new ToolException("The token choice is manual (chosen by the user in TAPAAL), which makes TAPAAL ask the user "
-                    + "which tokens to consume; call startSimulation with tokenChoice oldest, youngest or random first.");
-            }
+            if (animator.getFiringmode() == null) throw new ToolException(MANUAL_TOKEN_CHOICE);
             if (delay.signum() > 0) {
                 String problem = delayProblem(tab, text, delay);
                 if (problem != null) throw new ToolException("Cannot fire " + label + " after a delay of " + SimulationText.number(delay) + ": " + problem);
@@ -399,6 +409,11 @@ public final class SimulatingTools {
             }
             animator.fireTransitionNow(transition);
             what = "Fired " + label;
+            if (delay.signum() > 0 && animator.getCurrentMarkingIndex() == stepBefore + 1) {
+                animator.discardCurrentStep(); // all or none: only the delay happened, take it back
+                throw new ToolException("TAPAAL did not fire " + label + " after the delay of " + SimulationText.number(delay)
+                    + "; the delay was taken back.\n" + text.state());
+            }
         }
         if (animator.getCurrentMarkingIndex() <= stepBefore || animator.getActionHistory().isEmpty()
             || !isFiring(animator.getActionHistory().get(animator.getCurrentMarkingIndex() - 1))) {
@@ -418,10 +433,6 @@ public final class SimulatingTools {
     private static String fireColored(PetriNetTab tab, SimulationText text, TimedTransition transition, String label, BigDecimal delay,
                                       Map<String, Object> bindingArg) throws ToolException {
         Animator animator = tab.getAnimator();
-        if (!animator.isUsingInteractiveEngine()) {
-            throw new ToolException("TAPAAL's interactive engine is not running for this colored net, so nothing can fire; call "
-                + "stopSimulation and startSimulation again.");
-        }
         if (delay.signum() > 0) {
             List<Map<Variable, Color>> now = text.byLabel(animator.getValidBindings()).getOrDefault(label, List.of());
             List<Map<Variable, Color>> later = text.byLabel(animator.getDelayEnabledBindings()).getOrDefault(label, List.of());
@@ -432,13 +443,17 @@ public final class SimulatingTools {
             if (!animator.letTimePass(delay)) {
                 throw new ToolException("TAPAAL did not let " + SimulationText.number(delay) + " pass; nothing changed.");
             }
+            if (!animator.isUsingInteractiveEngine()) {
+                animator.discardCurrentStep();
+                throw new ToolException(ENGINE_STOPPED);
+            }
         }
         Map<TimedTransition, List<Map<Variable, Color>>> valid = animator.getValidBindings();
         List<Map<Variable, Color>> bindings = text.byLabel(valid).getOrDefault(label, List.of());
         if (bindings.isEmpty()) {
             ToolException e = notEnabled(tab, text, transition, label, BigDecimal.ZERO);
             if (delay.signum() > 0) {
-                animator.stepBack(); // all or none: take back the delay (the next step replaces it in the history)
+                animator.discardCurrentStep(); // all or none: take back the delay
                 throw new ToolException(e.getMessage() + " The delay was taken back.");
             }
             throw e;
@@ -447,7 +462,7 @@ public final class SimulatingTools {
         try {
             binding = bindingArg == null ? bindings.get(0) : chooseBinding(text, label, bindings, bindingArg);
         } catch (ToolException e) {
-            if (delay.signum() > 0) animator.stepBack();
+            if (delay.signum() > 0) animator.discardCurrentStep();
             throw new ToolException(e.getMessage() + (delay.signum() > 0 ? " The delay was taken back." : ""));
         }
         TimedTransition member = transition;
@@ -455,6 +470,12 @@ public final class SimulatingTools {
             if (e.getValue() != null && e.getValue().contains(binding) && text.transitionLabel(e.getKey()).equals(label)) member = e.getKey();
         }
         animator.fireColoredTransition(member, binding);
+        if (!animator.isUsingInteractiveEngine()) {
+            if (delay.signum() > 0 && animator.getActionHistory().get(animator.getCurrentMarkingIndex() - 1) instanceof TAPNNetworkTimeDelayStep) {
+                animator.discardCurrentStep();
+            }
+            throw new ToolException(ENGINE_STOPPED);
+        }
         return "Fired " + label + (bindingArg == null && bindings.size() > 1
             ? " (TAPAAL chose 1 of " + bindings.size() + " valid bindings; pass binding to choose)" : "");
     }
@@ -495,9 +516,11 @@ public final class SimulatingTools {
 
     private static String delay(PetriNetTab tab, BigDecimal amount) throws ToolException {
         Animator animator = tab.getAnimator();
+        if (!tab.getLens().isTimed()) throw new ToolException("This net is untimed, so time does not pass in it.");
+        if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(ENGINE_STOPPED);
         animator.updateFireableTransitions();
         SimulationText text = new SimulationText(tab);
-        if (!tab.getLens().isTimed()) throw new ToolException("This net is untimed, so time does not pass in it.");
+        if (amount.signum() == 0) return "Nothing changed: a delay of 0.\n" + text.state();
         String followed = followTrace(tab, text, amount, null, null);
         if (followed != null) return followed;
         String problem = delayProblem(tab, text, amount);
@@ -594,6 +617,7 @@ public final class SimulatingTools {
 
         List<TAPNNetworkTraceStep> history = animator.getActionHistory();
         int now = animator.getCurrentMarkingIndex();
+        extendTrace(animator, now + (delay.signum() > 0 && transition != null ? 2 : 1));
         int at = now;
         if (delay.signum() > 0) {
             if (at < history.size() && history.get(at) instanceof TAPNNetworkTimeDelayStep d && d.getDelay().compareTo(delay) == 0) at++;
@@ -612,6 +636,33 @@ public final class SimulatingTools {
         throw new ToolException(action + " would leave the loaded trace (at step " + now + " of " + history.size() + "; " + next
             + "), and TAPAAL would ask the user to discard it. Follow the trace with goToStep, or call stopSimulation and then "
             + "startSimulation without trace to simulate freely.");
+    }
+
+    /** Whether {@code trace} goes on past its listed steps: it repeats a loop or delays forever. */
+    static boolean continuesForever(TAPNNetworkTrace trace) {
+        return loops(trace) || trace instanceof TimedTAPNNetworkTrace t && t.getTraceType() == TraceType.EG_DELAY_FOREVER
+            || trace instanceof ColoredTAPNNetworkTrace c && c.getTraceType() == TraceType.EG_DELAY_FOREVER;
+    }
+
+    static boolean loops(TAPNNetworkTrace trace) {
+        return trace instanceof TimedTAPNNetworkTrace t && t.getLoopToIndex() != -1
+            || trace instanceof ColoredTAPNNetworkTrace c && c.getLoopToIndex() != -1;
+    }
+
+    /**
+     * Continues a loaded trace that goes on past its listed steps until the history has {@code steps} steps, as the
+     * simulator does when stepping forward at its end; stays at the current step.
+     */
+    private static void extendTrace(Animator animator, int steps) {
+        if (animator.getActionHistory().size() >= steps || !continuesForever(animator.getTrace())) return;
+        int now = animator.getCurrentMarkingIndex();
+        while (animator.getActionHistory().size() < steps) {
+            int size = animator.getActionHistory().size();
+            animator.seekToMarking(size);
+            animator.stepForward();
+            if (animator.getActionHistory().size() == size) break;
+        }
+        animator.seekToMarking(now);
     }
 
     private static boolean matchesFiring(SimulationText text, TAPNNetworkTraceStep step, TimedTransition t, Map<String, Object> binding) {
@@ -652,6 +703,14 @@ public final class SimulatingTools {
     private static String goToStep(PetriNetTab tab, int step) throws ToolException {
         Animator animator = tab.getAnimator();
         int total = animator.getActionHistory().size();
+        if (step > total && continuesForever(animator.getTrace())) {
+            if (step - total > MAX_RANDOM_STEPS) {
+                throw new ToolException("goToStep continues the loaded trace past its listed steps (0-" + total + ") by at most "
+                    + MAX_RANDOM_STEPS + " steps at a time.");
+            }
+            extendTrace(animator, step);
+            total = animator.getActionHistory().size();
+        }
         if (step > total) {
             throw new ToolException("There is no step " + step + ": the history has steps 0-" + total + " (0 is the initial marking).");
         }
@@ -663,68 +722,157 @@ public final class SimulatingTools {
     private record Candidate(TimedTransition transition, TimeInterval window, Map<Variable, Color> binding, BigDecimal delay) {
     }
 
-    private static String randomSteps(PetriNetTab tab, int count, BigDecimal maxDelay) throws ToolException {
+    /** A randomSteps run. Used on the EDT only, one step per EDT task. */
+    private static final class RandomRun {
+        final PetriNetTab tab;
+        final int first;
+        final Random random = new Random();
+        final List<String> lines = new ArrayList<>();
+        /** The step the simulation is at after the run's last step, and the history's size then. */
+        int at;
+        int size;
+        String stop;
+
+        RandomRun(PetriNetTab tab) {
+            this.tab = tab;
+            first = at = tab.getAnimator().getCurrentMarkingIndex();
+            size = tab.getAnimator().getActionHistory().size();
+        }
+    }
+
+    /**
+     * Takes the steps one per EDT task, off the EDT, so TAPAAL shows each step and the user's clicks come in between;
+     * each step reads the live state again and the run stops when the user changed it.
+     */
+    private static ToolResult randomSteps(Workspace workspace, Map<String, Object> args) throws ToolException {
+        RandomRun run = onEdt(() -> {
+            PetriNetTab tab = workspace.selectedTab();
+            try {
+                if (!tab.isInAnimationMode()) throw new ToolException(NOT_SIMULATING);
+                Animator animator = tab.getAnimator();
+                if (animator.getTrace() != null || animator.isDisplayingUntimedTrace()) {
+                    throw new ToolException("A trace is loaded, and random steps would leave it (TAPAAL would ask the user to discard it). "
+                        + "Call stopSimulation and then startSimulation without trace to simulate freely.");
+                }
+                if (!tab.getLens().isColored() && animator.getFiringmode() == null) throw new ToolException(MANUAL_TOKEN_CHOICE);
+                if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(ENGINE_STOPPED);
+                animator.updateFireableTransitions();
+            } catch (ToolException e) {
+                throw new ToolException(header(tab) + e.getMessage());
+            }
+            return new RandomRun(tab);
+        });
+        int count = ((Number) args.get("count")).intValue();
+        BigDecimal maxDelay = args.get("maxDelay") == null ? null : decimal(args.get("maxDelay"));
+        for (int i = 0; i < count && run.stop == null; i++) {
+            onEdt(() -> {
+                randomStep(workspace, run, maxDelay);
+                return null;
+            });
+        }
+        return onEdt(() -> ToolResult.ok(header(run.tab) + randomStepsAnswer(run)));
+    }
+
+    /** Why the run cannot go on from the live state, or null. */
+    private static String interrupted(Workspace workspace, RandomRun run) {
+        PetriNetTab tab = run.tab;
         Animator animator = tab.getAnimator();
-        animator.updateFireableTransitions();
+        try {
+            if (workspace.selectedTab() != tab) return "the user selected another tab.";
+        } catch (ToolException e) {
+            return "the user selected another tab.";
+        }
+        if (!tab.isInAnimationMode()) return "the user left simulation mode.";
+        String dialog = McpServer.visibleModalDialogTitle();
+        if (dialog != null) return "TAPAAL is showing a dialog (\"" + dialog + "\").";
+        if (animator.getCurrentMarkingIndex() != run.at || animator.getActionHistory().size() != run.size) {
+            return "the user changed the simulation meanwhile (it is now at step " + animator.getCurrentMarkingIndex() + " of "
+                + animator.getActionHistory().size() + ").";
+        }
+        if (animator.getTrace() != null || animator.isDisplayingUntimedTrace()) return "a trace was loaded meanwhile.";
+        boolean colored = tab.getLens().isColored();
+        if (!colored && animator.getFiringmode() == null) return "the token choice was set to manual meanwhile.";
+        if (colored && !animator.isUsingInteractiveEngine()) return ENGINE_STOPPED;
+        return null;
+    }
+
+    /** One random step of {@code run}; sets {@code run.stop} instead when the run cannot go on. Call on the EDT. */
+    private static void randomStep(Workspace workspace, RandomRun run, BigDecimal maxDelay) {
+        run.stop = interrupted(workspace, run);
+        if (run.stop != null) return;
+        PetriNetTab tab = run.tab;
+        Animator animator = tab.getAnimator();
         SimulationText text = new SimulationText(tab);
         boolean colored = tab.getLens().isColored();
         boolean timed = tab.getLens().isTimed();
-        if (animator.getTrace() != null || animator.isDisplayingUntimedTrace()) {
-            throw new ToolException("A trace is loaded, and random steps would leave it (TAPAAL would ask the user to discard it). "
-                + "Call stopSimulation and then startSimulation without trace to simulate freely.");
+        List<Candidate> candidates = colored ? coloredCandidates(text, animator, timed, maxDelay) : candidates(text, timed, maxDelay);
+        if (candidates.isEmpty()) {
+            run.stop = deadlock(text, timed, maxDelay);
+            return;
         }
-        if (!colored && animator.getFiringmode() == null) {
-            throw new ToolException("The token choice is manual (chosen by the user in TAPAAL), which makes TAPAAL ask the user "
-                + "which tokens to consume; call startSimulation with tokenChoice oldest, youngest or random first.");
+        Candidate c = candidates.get(run.random.nextInt(candidates.size()));
+        String label = text.transitionLabel(c.transition);
+        BigDecimal delay = c.delay != null ? c.delay : randomDelay(c.transition, c.window);
+        if (delay == null) {
+            run.stop = "TAPAAL's simulator, with its five decimals, has no delay in " + SimulationText.interval(c.window)
+                + " to fire " + label + " after.";
+            return;
         }
-        if (colored && !animator.isUsingInteractiveEngine()) {
-            throw new ToolException("TAPAAL's interactive engine is not running for this colored net, so nothing can fire; call "
-                + "stopSimulation and startSimulation again.");
+        int before = animator.getCurrentMarkingIndex();
+        if (delay.signum() > 0 && !animator.letTimePass(delay)) {
+            run.stop = "TAPAAL did not let " + SimulationText.number(delay) + " pass before firing " + label + ".";
+            return;
         }
-        Random random = new Random();
-        BigDecimal granularity = colored ? BigDecimal.ONE : DelayEnabledTransitionControl.getDefaultGranularity();
-        int firstStep = animator.getCurrentMarkingIndex();
-        List<String> lines = new ArrayList<>();
-        String stop = null;
-        for (int i = 0; i < count; i++) {
-            List<Candidate> candidates = colored ? coloredCandidates(text, animator, timed, maxDelay) : candidates(text, timed, maxDelay);
-            if (candidates.isEmpty()) {
-                stop = deadlock(text, timed, maxDelay);
-                break;
-            }
-            Candidate c = candidates.get(random.nextInt(candidates.size()));
-            BigDecimal delay = c.delay != null ? c.delay
-                : c.window == null ? BigDecimal.ZERO : RandomDelayMode.getInstance().GetDelay(c.transition, c.window, granularity);
-            String label = text.transitionLabel(c.transition);
-            int before = animator.getCurrentMarkingIndex();
-            if (delay.signum() > 0 && !animator.letTimePass(delay)) {
-                stop = "TAPAAL did not let " + SimulationText.number(delay) + " pass before firing " + label + ".";
-                break;
-            }
-            if (colored) {
-                List<Map<Variable, Color>> valid = animator.getValidBindings() == null ? null : animator.getValidBindings().get(c.transition);
-                if (valid == null || !valid.contains(c.binding)) {
-                    stop = label + " was not enabled after the delay of " + SimulationText.number(delay) + ".";
-                    break;
-                }
-                animator.fireColoredTransition(c.transition, c.binding);
-            } else {
-                if (!c.transition.isEnabled()) {
-                    stop = label + " was not enabled after the delay of " + SimulationText.number(delay) + ".";
-                    break;
-                }
-                animator.fireTransitionNow(c.transition);
-            }
-            int after = animator.getCurrentMarkingIndex();
-            if (after <= before || !isFiring(animator.getActionHistory().get(after - 1))) {
-                stop = "TAPAAL did not fire " + label + ".";
-                break;
-            }
-            lines.add((i + 1) + ". " + (delay.signum() > 0 ? "delay " + SimulationText.number(delay) + ", " : "")
-                + text.stepText(animator.getActionHistory().get(after - 1), null));
+        boolean enabled;
+        if (colored) {
+            List<Map<Variable, Color>> valid = animator.getValidBindings() == null ? null : animator.getValidBindings().get(c.transition);
+            enabled = animator.isUsingInteractiveEngine() && valid != null && valid.contains(c.binding);
+            if (enabled) animator.fireColoredTransition(c.transition, c.binding);
+        } else {
+            enabled = c.transition.isEnabled();
+            if (enabled) animator.fireTransitionNow(c.transition);
         }
+        int after = animator.getCurrentMarkingIndex();
+        if (after <= before || !isFiring(animator.getActionHistory().get(after - 1))) {
+            if (after > before) animator.discardCurrentStep(); // no stray delay: the step is all or none
+            run.stop = colored && !animator.isUsingInteractiveEngine() ? ENGINE_STOPPED
+                : enabled ? "TAPAAL did not fire " + label + "."
+                : label + " was not enabled after the delay of " + SimulationText.number(delay) + "; the delay was taken back.";
+            run.at = run.size = animator.getCurrentMarkingIndex();
+            return;
+        }
+        run.at = run.size = after;
+        run.lines.add((run.lines.size() + 1) + ". " + (delay.signum() > 0 ? "delay " + SimulationText.number(delay) + ", " : "")
+            + text.stepText(animator.getActionHistory().get(after - 1), null));
+    }
+
+    /**
+     * A random delay in {@code window} on TAPAAL's simulator's granularity, made finer as the simulator does when the
+     * window starts with a strict bound; null when no delay of at most five decimals is in the window.
+     */
+    private static BigDecimal randomDelay(TimedTransition t, TimeInterval window) {
+        if (window == null) return BigDecimal.ZERO;
+        BigDecimal granularity = DelayEnabledTransitionControl.getDefaultGranularity();
+        BigDecimal lower = IntervalOperations.getRatBound(window.lowerBound()).getBound();
+        while (granularity.compareTo(FINEST_GRANULARITY) >= 0 && !window.isIncluded(lower.add(granularity))
+            && !window.isIncluded(lower)) {
+            granularity = granularity.divide(BigDecimal.TEN);
+        }
+        if (granularity.compareTo(FINEST_GRANULARITY) < 0) return null;
+        // RandomDelayMode checks its window before it rounds down to the granularity, so it may give a strict lower bound
+        for (int tries = 0; tries < 100; tries++) {
+            BigDecimal delay = RandomDelayMode.getInstance().GetDelay(t, window, granularity);
+            if (delay != null && window.isIncluded(delay)) return delay;
+        }
+        BigDecimal least = window.isIncluded(lower) ? lower : lower.add(granularity);
+        return window.isIncluded(least) ? least : null;
+    }
+
+    private static String randomStepsAnswer(RandomRun run) {
+        List<String> lines = run.lines;
+        Animator animator = run.tab.getAnimator();
         StringBuilder out = new StringBuilder("Took ").append(lines.size()).append(lines.size() == 1 ? " random step" : " random steps");
-        if (!lines.isEmpty()) out.append(" (history steps ").append(firstStep + 1).append('-').append(animator.getCurrentMarkingIndex()).append(')');
+        if (!lines.isEmpty()) out.append(" (history steps ").append(run.first + 1).append('-').append(run.at).append(')');
         out.append(lines.isEmpty() ? ".\n" : ":\n");
         for (int i = 0; i < lines.size(); i++) {
             if (lines.size() > STEPS_LISTED && i == 10) {
@@ -733,8 +881,9 @@ public final class SimulatingTools {
             }
             out.append("  ").append(lines.get(i)).append('\n');
         }
-        if (stop != null) out.append("Stopped early: ").append(stop).append('\n');
-        return out.append(text.state()).toString();
+        if (run.stop != null) out.append("Stopped early: ").append(run.stop).append('\n');
+        if (!run.tab.isInAnimationMode()) return out.toString();
+        return out.append(new SimulationText(run.tab).state()).toString();
     }
 
     /** Transitions (not colored) that can fire now or after a delay within {@code maxDelay}, with the delay window. */

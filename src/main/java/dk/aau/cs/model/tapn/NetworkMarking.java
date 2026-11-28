@@ -92,10 +92,14 @@ public class NetworkMarking implements TimedMarking {
 		return true;
 	}
 	
-	// Headless (no main window, so no current tab) the shared place's own network stands in for the selected tab's.
+	// The shared place's own network (the selected tab's in the GUI; right for other tabs and headless too).
 	private static boolean isUsedInTemplates(SharedPlace place) {
-		var tab = TAPAALGUI.getCurrentTab();
-		TimedArcPetriNetNetwork network = tab != null ? tab.network() : place.network();
+		TimedArcPetriNetNetwork network = place.network();
+		if (network == null) {
+			var tab = TAPAALGUI.getCurrentTab();
+			if (tab == null) return true;
+			network = tab.network();
+		}
 		return network.isSharedPlaceUsedInTemplates(place);
 	}
 

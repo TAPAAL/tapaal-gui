@@ -73,13 +73,14 @@ public class InteractiveHandle {
 
             Thread.sleep(100);
             if (!process.isAlive()) {
+                stopInteractiveMode();
                 return false;
             }
 
             var errorStream = new BufferedReader(new InputStreamReader(process.getErrorStream()));
             synchronized (this) {
                 if (stopped) {
-                    return false;
+                    return false; // stopped meanwhile, by stopInteractiveMode
                 }
                 writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
                 reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
@@ -101,8 +102,14 @@ public class InteractiveHandle {
             return true;
         } catch (IOException | InterruptedException e) {
             if (!stopped) e.printStackTrace();
+            stopInteractiveMode(); // a process already started is not left running
             return false;
         }
+    }
+
+    /** Whether the engine's process was started and still runs. */
+    public synchronized boolean isRunning() {
+        return engineProcess != null && engineProcess.isAlive();
     }
 
     // Run with -Ddebug.interactive=true to enable logging
