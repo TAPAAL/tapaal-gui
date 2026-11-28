@@ -67,6 +67,25 @@ public class TimedArcPetriNetNetwork {
 		return element.getUid();
 	}
 
+	/**
+	 * Gives every element without a uid one, in a fixed order (shared places, shared transitions, then per component:
+	 * the component, its places, transitions and arcs, then the queries), so a net loaded twice gets the same uids.
+	 */
+	public void assignMissingUids(Iterable<? extends HasUid> queries) {
+		for (SharedPlace place : sharedPlaces) uidOf(place, 'p');
+		for (SharedTransition transition : sharedTransitions) uidOf(transition, 's');
+		for (TimedArcPetriNet tapn : tapns) {
+			uidOf(tapn, 'c');
+			for (TimedPlace place : tapn.places()) uidOf(place, 'p');
+			for (TimedTransition transition : tapn.transitions()) uidOf(transition, 't');
+			for (TimedInputArc arc : tapn.inputArcs()) uidOf(arc, 'a');
+			for (TimedOutputArc arc : tapn.outputArcs()) uidOf(arc, 'a');
+			for (TimedInhibitorArc arc : tapn.inhibitorArcs()) uidOf(arc, 'a');
+			for (TransportArc arc : tapn.transportArcs()) uidOf(arc, 'a');
+		}
+		for (HasUid query : queries) uidOf(query, 'q');
+	}
+
 	public void addConstantsListener(ConstantsListener listener){
 		constantsListeners.add(listener);
 	}

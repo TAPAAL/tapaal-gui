@@ -23,10 +23,16 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.swing.SwingUtilities;
 
 import net.tapaal.mcp.json.Json;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ToolCatalog;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
@@ -211,6 +217,15 @@ class McpServerTest {
     }
 
     @Test
+    void nullIdIsInvalidRequest() throws Exception {
+        HttpResponse<String> response = send(request("{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}").build());
+        assertEquals(400, response.statusCode());
+        Map<?, ?> m = (Map<?, ?>) Json.parse(response.body());
+        assertEquals(-32600L, ((Map<?, ?>) m.get("error")).get("code"));
+        assertTrue(m.containsKey("id") && m.get("id") == null);
+    }
+
+    @Test
     void parseErrorAndBatchAreRejected() throws Exception {
         HttpResponse<String> response = send(request("{\"jsonrpc\":").build());
         assertEquals(400, response.statusCode());
@@ -333,11 +348,95 @@ class McpServerTest {
 
     @Test
     void modalDialogBlocksEdtToolsOnly() throws Exception {
-        server.modalDialogProbe = () -> "Save changes";
+        AtomicBoolean probedOnEdt = new AtomicBoolean(false);
+        server.modalDialogProbe = () -> {
+            probedOnEdt.set(SwingUtilities.isEventDispatchThread());
+            return "Save changes";
+        };
         Object[] r = call("edtTool", "{\"format\":\"xml\"}");
         assertEquals(true, r[1]);
         assertEquals("TAPAAL is showing a dialog (\"Save changes\"). Close it and try again.", r[0]);
+        assertTrue(probedOnEdt.get(), "the dialog probe runs on the EDT, in the same step as the tool");
         assertEquals("edt=false", call("engineTool", "{}")[0]);
+    }
+
+    @Test
+    void edtCallAbandonedByItsThreadNeverRuns() throws Exception {
+        AtomicBoolean ran = new AtomicBoolean(false);
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new Tool("mark", "reading", "Records that it ran.", "{\"type\":\"object\"}", ThreadMark.EDT,
+            args -> {
+                ran.set(true);
+                return ToolResult.ok("ran");
+            }));
+        McpServer local = new McpServer(0, TOKEN, registry, "");
+        CountDownLatch edtBlocked = new CountDownLatch(1);
+        CountDownLatch releaseEdt = new CountDownLatch(1);
+        SwingUtilities.invokeLater(() -> {
+            edtBlocked.countDown();
+            try {
+                releaseEdt.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            assertTrue(edtBlocked.await(5, TimeUnit.SECONDS));
+            ToolResult[] result = new ToolResult[1];
+            Thread caller = new Thread(() -> result[0] = local.callTool("mark", new java.util.LinkedHashMap<String, Object>()));
+            caller.start();
+            long deadline = System.currentTimeMillis() + 5000;
+            while (caller.getState() != Thread.State.WAITING && System.currentTimeMillis() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(Thread.State.WAITING, caller.getState(), "the call waits for the EDT");
+            caller.interrupt(); // what stop() does to the server's threads
+            caller.join(5000);
+            assertEquals(true, result[0].isError());
+            assertEquals("The call to `mark` was interrupted.", result[0].text());
+        } finally {
+            releaseEdt.countDown();
+            local.stop();
+        }
+        SwingUtilities.invokeAndWait(() -> { });
+        assertFalse(ran.get(), "the queued call is skipped once its caller gave up");
+    }
+
+    @Test
+    void noTabOpenIsAToolErrorEndToEnd() throws Exception {
+        Workspace empty = new Workspace() {
+            @Override
+            public NetDocument selected() throws ToolException {
+                throw new ToolException(ReadingTools.NO_NET);
+            }
+
+            @Override
+            public IdSource ids(NetDocument doc) {
+                throw new AssertionError("no document");
+            }
+
+            @Override
+            public EditorContext context() throws ToolException {
+                throw new ToolException(ReadingTools.NO_NET);
+            }
+        };
+        McpServer local = new McpServer(0, TOKEN, ToolCatalog.build(empty), ToolCatalog.instructions());
+        local.start();
+        try {
+            URI localUri = URI.create("http://127.0.0.1:" + local.port() + "/mcp");
+            for (String tool : List.of("getContext", "getModel")) {
+                HttpResponse<String> response = send(HttpRequest.newBuilder(localUri)
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + TOKEN)
+                    .POST(HttpRequest.BodyPublishers.ofString(callBody(tool, "{}"))).build());
+                assertEquals(200, response.statusCode(), response.body());
+                Object[] r = toolResult((Map<?, ?>) Json.parse(response.body()));
+                assertEquals(true, r[1], tool);
+                assertEquals(ReadingTools.NO_NET, r[0], tool);
+            }
+        } finally {
+            local.stop();
+        }
     }
 
     // ---- security ----
@@ -409,6 +508,22 @@ class McpServerTest {
         java.util.Arrays.fill(big, (byte) ' ');
         HttpResponse<String> response = send(request("").POST(HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(big))).build());
         assertEquals(413, response.statusCode());
+    }
+
+    @Test
+    void noCorsHeadersOnAnyStatus() throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        String origin = "http://localhost:5173";
+        // send() and raw() fail on any Access-Control-* header; this covers every status the endpoint answers with
+        assertEquals(200, send(request(body).header("Origin", origin).build()).statusCode());
+        assertEquals(401, send(HttpRequest.newBuilder(uri).header("Origin", origin).POST(HttpRequest.BodyPublishers.ofString(body)).build()).statusCode());
+        assertEquals(403, send(request(body).header("Origin", "http://evil.example.com").build()).statusCode());
+        assertEquals(404, send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/other"))
+            .header("Origin", origin).header("Authorization", "Bearer " + TOKEN).POST(HttpRequest.BodyPublishers.ofString(body)).build()).statusCode());
+        assertEquals(405, send(HttpRequest.newBuilder(uri).header("Origin", origin).header("Authorization", "Bearer " + TOKEN).GET().build()).statusCode());
+        String tooLarge = raw("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nOrigin: " + origin + "\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Type: application/json\r\nContent-Length: " + (McpServer.MAX_BODY_BYTES + 1) + "\r\nConnection: close\r\n\r\n");
+        assertTrue(tooLarge.startsWith("HTTP/1.1 413"), tooLarge);
     }
 
     @Test

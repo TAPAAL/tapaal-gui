@@ -56,6 +56,8 @@ public class TapnXmlLoader {
 	private boolean firstPlaceRenameWarning = true;
 	private final IdResolver idResolver = new IdResolver();
 	private static final Pattern UID_PATTERN = Pattern.compile("[ptsacq][1-9][0-9]{0,8}");
+	/** Uid numbers from this one up are dropped, so the counter (at most this number) still fits the 9 digits accepted. */
+	private static final int MAX_UID_NUMBER = 999_999_999;
 	private final Map<Arc, String> arcUids = new LinkedHashMap<>();
     private final Collection<String> messages = new ArrayList<>(10);
     int groupPlaceHolder = 1;
@@ -1180,8 +1182,9 @@ public class TapnXmlLoader {
 	}
 
 	/**
-	 * Drops malformed uids and duplicates (the first holder in document order keeps the uid), so the dropped
-	 * elements get fresh uids later, and moves the uid counter past every uid in use and past the saved counter.
+	 * Drops malformed uids and duplicates (the first holder in document order keeps the uid), moves the uid counter
+	 * past every uid in use and past the saved counter, and then gives every element without a uid a fresh one in a
+	 * fixed order, so loading an unsaved net again gives the same uids.
 	 */
 	static void repairUids(TimedArcPetriNetNetwork network, Iterable<? extends HasUid> queries, Document doc) {
 		UidRepair repair = new UidRepair();
@@ -1204,6 +1207,7 @@ public class TapnXmlLoader {
 			savedNextUid = Integer.parseInt(nextUid);
 		}
 		network.setNextUid(Math.max(savedNextUid, repair.maxNumber + 1));
+		network.assignMissingUids(queries);
 	}
 
 	private static class UidRepair {
@@ -1217,12 +1221,17 @@ public class TapnXmlLoader {
 				element.setUid(null);
 				return;
 			}
+			int number = Integer.parseInt(uid.substring(1));
+			if (number >= MAX_UID_NUMBER) {
+				element.setUid(null);
+				return;
+			}
 			HasUid holder = holders.putIfAbsent(uid, element);
 			if (holder != null && holder != element) {
 				element.setUid(null);
 				return;
 			}
-			maxNumber = Math.max(maxNumber, Integer.parseInt(uid.substring(1)));
+			maxNumber = Math.max(maxNumber, number);
 		}
 	}
 

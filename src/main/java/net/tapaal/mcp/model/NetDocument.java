@@ -80,7 +80,7 @@ public final class NetDocument {
         return result;
     }
 
-    /** The document as TAPAAL saves it (.tapn XML). In simulation mode the initial marking is written, as when saving. */
+    /** The document as TAPAAL saves it (.tapn XML, with uids). In simulation mode the initial marking is written, as when saving. */
     public String toXml() throws Exception {
         NetworkMarking current = null;
         if (initialMarking != null) {
@@ -89,6 +89,7 @@ public final class NetDocument {
         }
         try {
             var writer = new TimedArcPetriNetNetworkWriter(network, templates, queries, network.constants(), lens);
+            writer.setWriteUids(true);
             return writer.savePNML().toString(StandardCharsets.UTF_8);
         } finally {
             if (current != null) network.setMarking(current);

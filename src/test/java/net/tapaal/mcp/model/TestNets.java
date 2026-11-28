@@ -35,8 +35,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Test nets: the shipped examples (loading needs TAPAAL's GUI classes, so a display), and nets built from the model
- * classes alone (headless). Elements get predictable ids from {@link SequentialIds}, so tests do not depend on {@link Ids}.
+ * Test nets: the shipped examples, and nets built from the model classes alone. Elements get predictable ids from
+ * {@link SequentialIds}, so tests do not depend on {@link Ids}.
  */
 public final class TestNets {
     private TestNets() {}

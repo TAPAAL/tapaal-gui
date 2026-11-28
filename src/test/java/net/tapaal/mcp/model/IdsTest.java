@@ -1,6 +1,7 @@
 package net.tapaal.mcp.model;
 
 import dk.aau.cs.io.LoadedModel;
+import dk.aau.cs.io.PNMLoader;
 import dk.aau.cs.io.TapnXmlLoader;
 import dk.aau.cs.io.TimedArcPetriNetNetworkWriter;
 import dk.aau.cs.model.tapn.*;
@@ -101,7 +102,7 @@ class IdsTest {
         LoadedModel model = loadExample(example);
         Map<Object, Character> elements = elements(model);
         for (Object element : elements.keySet()) {
-            assertNull(((HasUid) element).getUid(), "files without uids load without uids: " + element);
+            assertNotNull(((HasUid) element).getUid(), "files without uids get uids when loaded: " + element);
         }
 
         Map<Object, String> uids = assignAll(model);
@@ -243,17 +244,114 @@ class IdsTest {
         TimedArcPetriNet tapn = net.allTemplates().get(0);
         assertEquals("c7", tapn.getUid());
         assertEquals("p3", tapn.getPlaceByName("P0").getUid());
-        assertNull(tapn.getPlaceByName("P1").getUid());
-        assertNull(tapn.getPlaceByName("P2").getUid());
-        assertNull(tapn.getPlaceByName("P3").getUid());
-        assertNull(tapn.getTransitionByName("T0").getUid());
         assertEquals("t5", tapn.getTransitionByName("T1").getUid());
         assertEquals("a2", tapn.inputArcs().iterator().next().getUid());
-        assertNull(tapn.outputArcs().iterator().next().getUid());
-        assertEquals(8, net.nextUid(), "missing nextUid is max + 1");
+        // The dropped uids are replaced in document order, counting on from the highest uid in use (7)
+        assertEquals("p8", tapn.getPlaceByName("P1").getUid());
+        assertEquals("p9", tapn.getPlaceByName("P2").getUid());
+        assertEquals("p10", tapn.getPlaceByName("P3").getUid());
+        assertEquals("t11", tapn.getTransitionByName("T0").getUid());
+        assertEquals("a12", tapn.outputArcs().iterator().next().getUid());
+        assertEquals(13, net.nextUid());
+    }
 
-        assertEquals("p8", Ids.of(net, tapn.getPlaceByName("P1")));
-        assertEquals("t9", Ids.of(net, tapn.getTransitionByName("T0")));
+    @Test
+    void uidlessFileGetsTheSameUidsOnEveryLoadWhateverIsReadFirst() throws Exception {
+        LoadedModel first = loadExample("alternating-bit-protocol-components.tapn");
+        assignAll(first);
+        LoadedModel second = loadExample("alternating-bit-protocol-components.tapn");
+        // Read the second load's elements in the opposite order; lazy assignment would number them differently
+        List<Object> reversed = new ArrayList<>(elements(second).keySet());
+        Collections.reverse(reversed);
+        for (Object element : reversed) Ids.of(second.network(), element);
+
+        assertEquals(uidsByName(first), uidsByName(second));
+        assertEquals(first.network().nextUid(), second.network().nextUid());
+        TimedArcPetriNet firstComponent = second.network().allTemplates().get(0);
+        assertEquals(second.network().sharedPlaces().size() + second.network().sharedTransitions().size() + 1,
+            Integer.parseInt(firstComponent.getUid().substring(1)), "shared places and transitions are numbered first");
+    }
+
+    @Test
+    void pnmlImportGetsUidsInDocumentOrder() throws Exception {
+        LoadedModel model = new PNMLoader().load(new ByteArrayInputStream("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <pnml xmlns="http://www.pnml.org/version-2009/grammar/pnml">
+              <net id="N" type="http://www.pnml.org/version-2009/grammar/ptnet">
+                <page id="page0">
+                  <place id="A"><name><text>A</text></name><initialMarking><text>1</text></initialMarking></place>
+                  <place id="B"><name><text>B</text></name></place>
+                  <transition id="T"><name><text>T</text></name></transition>
+                  <arc id="a1" source="A" target="T"/>
+                  <arc id="a2" source="T" target="B"/>
+                </page>
+              </net>
+            </pnml>
+            """.getBytes(StandardCharsets.UTF_8)));
+        TimedArcPetriNet tapn = model.network().allTemplates().get(0);
+        assertEquals("c1", tapn.getUid());
+        assertEquals("p2", tapn.getPlaceByName("A").getUid());
+        assertEquals("p3", tapn.getPlaceByName("B").getUid());
+        assertEquals("t4", tapn.getTransitionByName("T").getUid());
+        assertEquals("a5", tapn.inputArcs().iterator().next().getUid());
+        assertEquals("a6", tapn.outputArcs().iterator().next().getUid());
+        assertEquals(7, model.network().nextUid());
+    }
+
+    @Test
+    void uidNumbersAtTheCeilingAreDroppedSoTheCounterStaysInRange() throws Exception {
+        // The highest uid kept is 999999998, so the counter becomes 999999999: still 9 digits, accepted on reload
+        LoadedModel highest = load("""
+            <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+            <pnml xmlns="http://www.informatik.hu-berlin.de/top/pnml/ptNetb">
+              <net active="true" id="N" type="P/T net" uid="c1">
+                <place id="P0" name="P0" initialMarking="0" invariant="&lt; inf" uid="p999999998"/>
+              </net>
+            </pnml>
+            """);
+        assertEquals("p999999998", highest.network().allTemplates().get(0).getPlaceByName("P0").getUid());
+        assertEquals(999_999_999, highest.network().nextUid());
+        assertEquals(999_999_999, load(save(highest, List.of())).network().nextUid());
+
+        // 999999999 itself is dropped (and replaced), and a 10-digit saved counter is ignored
+        LoadedModel tooHigh = load("""
+            <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+            <pnml xmlns="http://www.informatik.hu-berlin.de/top/pnml/ptNetb" nextUid="1000000000">
+              <net active="true" id="N" type="P/T net" uid="c1">
+                <place id="P0" name="P0" initialMarking="0" invariant="&lt; inf" uid="p999999999"/>
+              </net>
+            </pnml>
+            """);
+        assertEquals("p2", tooHigh.network().allTemplates().get(0).getPlaceByName("P0").getUid());
+        assertEquals(3, tooHigh.network().nextUid());
+    }
+
+    @Test
+    void defaultWriterWritesNoUids() throws Exception {
+        LoadedModel model = loadExample("alternating-bit-protocol-transport.tapn");
+        assignAll(model);
+        String xml = new TimedArcPetriNetNetworkWriter(model.network(), model.templates(), model.queries(),
+            model.network().constants()).savePNML().toString(StandardCharsets.UTF_8);
+        assertEquals(List.of(), uidAttributes(xml), "engine input and exports carry no uids");
+    }
+
+    @Test
+    void netDocumentXmlRoundTripsEveryUidAndTheCounter() throws Exception {
+        LoadedModel model = loadExample("alternating-bit-protocol-transport.tapn");
+        TAPNQuery extra = model.queries().iterator().next().copy();
+        Ids.of(model.network(), extra); // raises the counter past the uids that are saved
+        NetDocument doc = NetDocument.fromLoadedModel("abp", model);
+        String xml = doc.toXml();
+        assertTrue(xml.contains("nextUid=\"" + model.network().nextUid() + "\""), "the counter is written");
+
+        LoadedModel reloaded = load(xml);
+        Map<String, String> before = uidsByName(model);
+        assertFalse(before.containsValue(null));
+        assertEquals(before, uidsByName(reloaded));
+        assertEquals(model.network().nextUid(), reloaded.network().nextUid());
+
+        TimedArcPetriNet component = model.network().allTemplates().get(0);
+        assertTrue(doc.componentXml(component).contains("uid=\"" + component.getUid() + "\""));
     }
 
     @Test
@@ -266,7 +364,7 @@ class IdsTest {
               </net>
             </pnml>
             """);
-        assertEquals(40, model.network().nextUid());
-        assertEquals("c40", Ids.of(model.network(), model.network().allTemplates().get(0)));
+        assertEquals("c40", model.network().allTemplates().get(0).getUid(), "the component without a uid gets the saved counter");
+        assertEquals(41, model.network().nextUid());
     }
 }

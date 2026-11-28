@@ -124,6 +124,7 @@ public class PNMLoader {
 
         network.setPaintNet(isNetDrawable());
         tapn.setCheckNames(true);
+        network.assignMissingUids(List.of());
 
         return new LoadedModel(network, List.of(template), new ArrayList<TAPNQuery>(), new ArrayList<>(), lens);
     }

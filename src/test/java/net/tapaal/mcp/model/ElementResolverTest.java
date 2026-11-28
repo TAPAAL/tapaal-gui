@@ -91,6 +91,48 @@ class ElementResolverTest {
     }
 
     @Test
+    void idThatIsAlsoTheNameOfAnotherPlaceIsAmbiguous() throws Exception {
+        TimedArcPetriNet receiver = doc.components().get(1);
+        receiver.add(new LocalTimedPlace("p5"));
+        assertEquals("`p5` is ambiguous: id p5 is place `Ready`, and place p15 (in Receiver) is named `p5`. Use the id, or Component.Name.",
+            error("p5", Kind.PLACE));
+        assertEquals("p15", resolver.resolve("Receiver.p5", Kind.PLACE).uid());
+        assertEquals("p5", resolver.resolve("Sender.Ready", Kind.PLACE).uid());
+        // An id of another kind that names a place is just the name
+        receiver.add(new LocalTimedPlace("t7"));
+        assertEquals("p16", resolver.resolve("t7", Kind.PLACE).uid());
+    }
+
+    @Test
+    void idThatIsTheElementsOwnNameIsNotAmbiguous() throws Exception {
+        TimedArcPetriNet receiver = doc.components().get(1);
+        LocalTimedPlace place = new LocalTimedPlace("p15");
+        receiver.add(place);
+        assertSame(place, resolver.resolve("p15", Kind.PLACE).element());
+        // A shared transition is no conflict with the component transitions that share it
+        assertInstanceOf(SharedTransition.class, resolver.resolve("s14", Kind.TRANSITION).element());
+    }
+
+    @Test
+    void componentIdThatIsAlsoTheNameOfAnotherComponentIsAmbiguous() throws Exception {
+        var network = new dk.aau.cs.model.tapn.TimedArcPetriNetNetwork();
+        var main = new TimedArcPetriNet("Main");
+        var named = new TimedArcPetriNet("c1");
+        network.add(main);
+        network.add(named);
+        var twoComponents = new NetDocument("two", network,
+            java.util.List.of(new net.tapaal.gui.petrinet.Template(main, null, null), new net.tapaal.gui.petrinet.Template(named, null, null)),
+            java.util.List.of(), null, null);
+        var r = new ElementResolver(twoComponents, new TestNets.SequentialIds(twoComponents));
+        assertEquals("`c1` is ambiguous: id c1 is component `Main`, and component c2 is named `c1`. Use the id.",
+            assertThrows(ToolException.class, () -> r.resolveComponent("c1")).getMessage());
+        assertEquals("`c1` is ambiguous: id c1 is component `Main`, and component c2 is named `c1`. Use the id, or Component.Name.",
+            assertThrows(ToolException.class, () -> r.resolve("c1", Kind.ELEMENT)).getMessage());
+        assertSame(named, r.resolveComponent("c2"));
+        assertSame(main, r.resolveComponent("Main"));
+    }
+
+    @Test
     void longChoiceListsAreCut() {
         TimedArcPetriNet receiver = doc.components().get(1);
         for (int i = 0; i < 40; i++) receiver.add(new LocalTimedPlace("Q" + i));

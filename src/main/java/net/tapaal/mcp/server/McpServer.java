@@ -275,6 +275,9 @@ public final class McpServer {
         if (id != null && !(id instanceof String) && !(id instanceof Long)) {
             return error(400, null, -32600, "Invalid request: \"id\" must be a string or an integer.");
         }
+        if (m.containsKey("id") && id == null) {
+            return error(400, null, -32600, "Invalid request: \"id\" must not be null.");
+        }
         if (!"2.0".equals(m.get("jsonrpc")) || !(method instanceof String)) {
             return error(400, id, -32600, "Invalid request: a JSON-RPC 2.0 message needs \"jsonrpc\": \"2.0\" and a string \"method\".");
         }
@@ -406,10 +409,6 @@ public final class McpServer {
                 return ToolResult.ok(STOPPED_MESSAGE);
             }
             if (tool.mark() == ThreadMark.EDT) {
-                String dialog = modalDialogProbe.get();
-                if (dialog != null) {
-                    return ToolResult.error("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
-                }
                 return runOnEdt(tool, args);
             }
             return invoke(tool, args);
@@ -418,20 +417,34 @@ public final class McpServer {
         }
     }
 
-    private static ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
+    private ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
         if (SwingUtilities.isEventDispatchThread()) {
-            return invoke(tool, args);
+            return invokeUnlessDialog(tool, args);
         }
+        // Set when this thread stops waiting (e.g. stop() interrupts it): the queued call must then not run at all.
+        AtomicBoolean cancelled = new AtomicBoolean(false);
         ToolResult[] out = new ToolResult[1];
         try {
-            SwingUtilities.invokeAndWait(() -> out[0] = invoke(tool, args));
+            SwingUtilities.invokeAndWait(() -> {
+                if (!cancelled.get()) out[0] = invokeUnlessDialog(tool, args);
+            });
         } catch (InterruptedException e) {
+            cancelled.set(true);
             Thread.currentThread().interrupt();
             return ToolResult.error("The call to `" + tool.name() + "` was interrupted.");
         } catch (InvocationTargetException e) {
             return unexpected(tool, e.getCause());
         }
         return out[0];
+    }
+
+    /** Runs an EDT tool, unless a modal dialog is open; call on the EDT so the dialog cannot appear in between. */
+    private ToolResult invokeUnlessDialog(Tool tool, Map<String, Object> args) {
+        String dialog = modalDialogProbe.get();
+        if (dialog != null) {
+            return ToolResult.error("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        }
+        return invoke(tool, args);
     }
 
     private static ToolResult invoke(Tool tool, Map<String, Object> args) {

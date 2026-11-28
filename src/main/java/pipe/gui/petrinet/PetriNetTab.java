@@ -570,6 +570,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         templateExplorer.updateTemplateList();
 
         constantsPanel.setNetwork(tapnNetwork);
+        // Loaders already do this; it covers every other way a net reaches a tab
+        network.assignMissingUids(tapnqueries);
 
         if (network.paintNet()) {
             this.setRightComponent(drawingSurfaceScroller);

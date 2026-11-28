@@ -33,14 +33,18 @@ public class Preferences {
 
 	private static Preferences instance = null;
 	private static java.util.prefs.Preferences pref;
+	/** The agent endpoint settings; not version specific, so the token survives upgrading TAPAAL. */
+	private static java.util.prefs.Preferences agentPref;
 
 	protected Preferences() {
 		// Exists only to defeat instantiation.
 		String override = System.getProperty(NODE_PROPERTY);
 		if (override != null && !override.isBlank()) {
 			pref = java.util.prefs.Preferences.userRoot().node(override);
+			agentPref = pref.node("agent");
 		} else {
 			pref = java.util.prefs.Preferences.userNodeForPackage(this.getClass());
+			agentPref = pref.node("agent");
 			// Set subtree to version specific node
 			pref = pref.node(pref.absolutePath() + TAPAAL.VERSION);
 		}
@@ -49,6 +53,7 @@ public class Preferences {
 	public void clear(){
 		try {
 			pref.clear();
+			agentPref.clear();
 		} catch (BackingStoreException e) {
 			e.printStackTrace();
 		}
@@ -340,24 +345,24 @@ public class Preferences {
 
 	//Agent endpoint (MCP)
 	public void setAgentEndpointEnabled(boolean enabled) {
-		pref.putBoolean("agentEndpoint.enabled", enabled);
+		agentPref.putBoolean("agentEndpoint.enabled", enabled);
 	}
 
 	public boolean getAgentEndpointEnabled() {
-		return pref.getBoolean("agentEndpoint.enabled", false);
+		return agentPref.getBoolean("agentEndpoint.enabled", false);
 	}
 
 	public void setAgentPort(int port) {
-		pref.putInt("agentEndpoint.port", port);
+		agentPref.putInt("agentEndpoint.port", port);
 	}
 
 	public int getAgentPort() {
-		return pref.getInt("agentEndpoint.port", DEFAULT_AGENT_PORT);
+		return agentPref.getInt("agentEndpoint.port", DEFAULT_AGENT_PORT);
 	}
 
 	/** The bearer token agents must send. Created and saved on first use. */
 	public synchronized String getAgentToken() {
-		String token = pref.get("agentEndpoint.token", "");
+		String token = agentPref.get("agentEndpoint.token", "");
 		if (token.isEmpty()) {
 			token = regenerateAgentToken();
 		}
@@ -369,7 +374,7 @@ public class Preferences {
 		byte[] bytes = new byte[32];
 		new SecureRandom().nextBytes(bytes);
 		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-		pref.put("agentEndpoint.token", token);
+		agentPref.put("agentEndpoint.token", token);
 		return token;
 	}
 

@@ -68,7 +68,7 @@ class ReadingToolsTest {
             assertTrue(schema.toString().contains("\"type\":\"object\""), tool.name());
         }
         assertEquals(List.of("getContext", "getModel", "getComponent", "checkSyntax"), names);
-        assertTrue(ToolCatalog.instructions().startsWith("These tools work on the Petri net the user has open in TAPAAL"));
+        assertTrue(ToolCatalog.instructions().startsWith("These tools read the Petri net the user has open in TAPAAL"));
         assertTrue(ToolCatalog.instructions().contains("Start with getContext"));
     }
 

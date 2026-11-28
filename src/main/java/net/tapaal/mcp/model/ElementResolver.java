@@ -58,11 +58,20 @@ public final class ElementResolver {
 
     public TimedArcPetriNet resolveComponent(String ref) throws ToolException {
         String r = ref == null ? "" : ref.strip();
+        TimedArcPetriNet byId = null;
+        TimedArcPetriNet byName = null;
         List<String> names = new ArrayList<>();
         for (TimedArcPetriNet c : doc.components()) {
-            if (r.equals(ids.of(c)) || r.equals(c.name())) return c;
+            if (r.equals(ids.of(c))) byId = c;
+            if (r.equals(c.name())) byName = c;
             names.add(c.name());
         }
+        if (byId != null && byName != null && byId != byName) {
+            throw new ToolException("`" + r + "` is ambiguous: id " + r + " is component `" + byId.name() + "`, and component "
+                + ids.of(byName) + " is named `" + r + "`. Use the id.");
+        }
+        if (byId != null) return byId;
+        if (byName != null) return byName;
         throw new ToolException("There is no component `" + r + "`. The components are " + quoted(names) + ".");
     }
 
@@ -71,13 +80,34 @@ public final class ElementResolver {
         if (r.isEmpty()) throw new ToolException("No " + kind.singular + " given.");
 
         if (UID.matcher(r).matches()) {
+            Resolved byId = null;
+            List<Resolved> byName = new ArrayList<>();
             for (Resolved candidate : candidates(kind)) {
-                if (r.equals(candidate.uid())) return candidate;
+                if (byId == null && r.equals(candidate.uid())) byId = candidate;
+                if (r.equals(nameOf(candidate.element())) && byName.stream().noneMatch(m -> m.element() == candidate.element())) {
+                    byName.add(candidate);
+                }
             }
-            if (kind != Kind.ELEMENT && candidates(Kind.ELEMENT).stream().anyMatch(c -> r.equals(c.uid()))) {
-                throw new ToolException("`" + r + "` is not a " + kind.singular + ".");
+            if (byId != null) {
+                Object element = byId.element();
+                // The same element under its name, or a component transition sharing the shared transition, is no conflict.
+                byName.removeIf(m -> m.element() == element
+                    || m.element() instanceof TimedTransition t && t.isShared() && t.sharedTransition() == element);
+                if (byName.isEmpty()) return byId;
+                List<String> others = new ArrayList<>();
+                for (Resolved m : byName) {
+                    others.add(kindOf(m.element()) + " " + m.uid() + (m.component() != null ? " (in " + m.component().name() + ")" : ""));
+                }
+                throw new ToolException("`" + r + "` is ambiguous: id " + r + " is " + kindOf(element) + " `" + nameOf(element) + "`, and "
+                    + joinOptions(others) + (others.size() == 1 ? " is" : " are") + " named `" + r + "`. Use the id, or Component.Name.");
             }
-            throw new ToolException("There is no " + kind.singular + " with id `" + r + "`.");
+            if (byName.isEmpty()) {
+                if (kind != Kind.ELEMENT && candidates(Kind.ELEMENT).stream().anyMatch(c -> r.equals(c.uid()))) {
+                    throw new ToolException("`" + r + "` is not a " + kind.singular + ".");
+                }
+                throw new ToolException("There is no " + kind.singular + " with id `" + r + "`.");
+            }
+            // Not an id here, but a name: resolve it as one below.
         }
 
         if (kind == Kind.ARC) {
@@ -171,6 +201,15 @@ public final class ElementResolver {
         if (element instanceof TimedArcPetriNet c) return c.name();
         if (element instanceof TAPNQuery q) return q.getName();
         return null;
+    }
+
+    private static String kindOf(Object element) {
+        if (element instanceof TimedPlace) return "place";
+        if (element instanceof TimedTransition) return "transition";
+        if (element instanceof SharedTransition) return "shared transition";
+        if (element instanceof TimedArcPetriNet) return "component";
+        if (element instanceof TAPNQuery) return "query";
+        return "arc";
     }
 
     private static String quoted(List<String> names) {

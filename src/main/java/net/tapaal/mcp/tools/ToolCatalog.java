@@ -19,13 +19,12 @@ public final class ToolCatalog {
     }
 
     public static String instructions() {
-        return "These tools work on the Petri net the user has open in TAPAAL; they always act on the selected tab, "
+        return "These tools read the Petri net the user has open in TAPAAL; they always act on the selected tab, "
             + "and every answer starts with the name of the net it acted on. Start with getContext, and call it again "
             + "whenever the user says \"this\", \"here\" or \"the selected ...\", since the user may have switched tabs or "
-            + "selected other elements. Elements are named by stable ids such as p12 (place), t3 (transition), "
-            + "s2 (shared transition), a7 (arc), c1 (component) and q1 (query), shown in every output; ids never change "
-            + "and are never reused, so you can keep using them. Names also work where they are unique, and "
-            + "Component.Name works always. When you change the net, prefer one batched change over many small calls: "
-            + "every change is one undo step for the user.";
+            + "selected other elements. Elements are named by ids such as p12 (place), t3 (transition), "
+            + "s2 (shared transition), a7 (arc), c1 (component) and q1 (query), shown in every output; an id stays the same "
+            + "while the net is open and, once the net is saved, across sessions. Names also work where they are unique, and "
+            + "Component.Name works always.";
     }
 }

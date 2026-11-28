@@ -11,6 +11,7 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
 import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.ui.ConnectAgentDialog;
 import net.tapaal.helpers.Reference.MutableReference;
 import net.tapaal.versioncheck.VersionChecker;
 import net.tapaal.gui.petrinet.animation.DelayEnabledTransitionControl;
@@ -178,8 +179,11 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
     @Override
     public void clearPreferences() {
+        // The agent endpoint's token and settings are cleared too, so agents must not stay connected
+        McpServerController.getInstance().stop();
         // Clear persistent storage
         Preferences.getInstance().clear();
+        ConnectAgentDialog.refreshFromPreferences();
         // Engines reset individually to remove preferences for already setup engines
         Verifyta.reset();
         VerifyTAPN.reset();

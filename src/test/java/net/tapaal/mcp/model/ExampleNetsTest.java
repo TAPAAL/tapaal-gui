@@ -13,8 +13,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The building blocks on the shipped example nets. Loading a .tapn file creates TAPAAL's GUI components, so like the
- * other loader tests this needs a display (it does not run with java.awt.headless=true).
+ * The building blocks on the shipped example nets, loaded with TapnXmlLoader; runs headless.
  */
 class ExampleNetsTest {
 

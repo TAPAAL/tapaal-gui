@@ -51,4 +51,21 @@ class PreferencesAgentTest {
         assertNotEquals(token, fresh);
         assertEquals(fresh, p.getAgentToken());
     }
+
+    @Test
+    void agentSettingsLiveInTheVersionIndependentAgentNodeAndAreCleared() throws Exception {
+        Preferences p = Preferences.getInstance();
+        String token = p.getAgentToken();
+        p.setAgentPort(8124);
+        java.util.prefs.Preferences node = java.util.prefs.Preferences.userRoot().node(System.getProperty(Preferences.NODE_PROPERTY));
+        java.util.prefs.Preferences agent = node.node("agent");
+        assertEquals(token, agent.get("agentEndpoint.token", ""));
+        assertEquals(8124, agent.getInt("agentEndpoint.port", 0));
+        assertEquals("", node.get("agentEndpoint.token", ""), "not in the main (version specific) node");
+
+        p.clear();
+        assertEquals("", agent.get("agentEndpoint.token", ""), "clearing all preferences clears the agent settings too");
+        assertEquals(Preferences.DEFAULT_AGENT_PORT, p.getAgentPort());
+        assertNotEquals(token, p.getAgentToken());
+    }
 }

@@ -45,6 +45,15 @@ public final class ConnectAgentDialog extends JDialog {
         instance.toFront();
     }
 
+    /** Updates the dialog (if it was ever shown) to the endpoint's state and the saved settings. Call on the EDT. */
+    public static void refreshFromPreferences() {
+        if (instance != null) {
+            instance.lastError = null;
+            instance.portField.setText(String.valueOf(Preferences.getInstance().getAgentPort()));
+            instance.refresh();
+        }
+    }
+
     /** The command that registers this TAPAAL with Claude Code. */
     public static String claudeCommand(int port, String token) {
         return "claude mcp add --transport http tapaal http://127.0.0.1:" + port + "/mcp --header \"Authorization: Bearer " + token + "\"";
