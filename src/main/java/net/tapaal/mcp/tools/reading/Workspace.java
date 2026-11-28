@@ -19,6 +19,23 @@ public interface Workspace {
     EditorContext context() throws ToolException;
 
     /**
+     * Every open tab in tab order, with an object that stays the same for the tab while it is open, for tracking the
+     * user's changes. The default gives only the selected tab, keyed by its network; none when no tab is open.
+     */
+    default List<OpenTab> openTabs() {
+        try {
+            NetDocument doc = selected();
+            return List.of(new OpenTab(doc.network(), doc, true));
+        } catch (ToolException e) {
+            return List.of();
+        }
+    }
+
+    /** An open tab: {@code key} identifies it (compared with ==), {@code selected} when it is the selected tab. */
+    record OpenTab(Object key, NetDocument document, boolean selected) {
+    }
+
+    /**
      * @param tabNames       names of the open tabs, in tab order
      * @param selectedIndex  index of the selected tab in {@code tabNames}
      * @param document       the selected tab's document

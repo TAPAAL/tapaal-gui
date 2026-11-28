@@ -59,9 +59,19 @@ public class TimedArcPetriNetNetwork {
 		this.nextUid = Math.max(this.nextUid, nextUid);
 	}
 
-	/** The uid of {@code element}, first assigning it {@code kind} followed by the next counter value if it has none. */
+	/** Uid numbers stay below this, the largest the loader keeps (9 digits), so a saved uid is never dropped and reused. */
+	public static final int MAX_UID_NUMBER = 999_999_999;
+
+	/**
+	 * The uid of {@code element}, first assigning it {@code kind} followed by the next counter value if it has none.
+	 *
+	 * @throws IllegalStateException when every uid number below {@link #MAX_UID_NUMBER} is taken
+	 */
 	public String uidOf(HasUid element, char kind) {
 		if (element.getUid() == null) {
+			if (nextUid >= MAX_UID_NUMBER) {
+				throw new IllegalStateException("The net has used up its element ids.");
+			}
 			element.setUid(kind + Integer.toString(nextUid++));
 		}
 		return element.getUid();

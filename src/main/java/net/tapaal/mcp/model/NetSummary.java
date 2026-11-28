@@ -211,7 +211,7 @@ public final class NetSummary {
         return name.replace("UPPAAL: ", "UPPAAL ");
     }
 
-    private static String colorTypeText(ColorType ct) {
+    static String colorTypeText(ColorType ct) {
         if (ct instanceof ProductType product) {
             List<String> parts = new ArrayList<>();
             for (ColorType part : product.getConstituents()) parts.add(part.getName());

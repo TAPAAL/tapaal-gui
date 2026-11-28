@@ -20,11 +20,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -411,31 +413,87 @@ public final class McpServer {
             if (tool.mark() == ThreadMark.EDT) {
                 return runOnEdt(tool, args);
             }
-            return invoke(tool, args);
+            ToolResult result = invoke(tool, args);
+            if (SwingUtilities.isEventDispatchThread()) {
+                afterCall();
+            } else if (!Thread.currentThread().isInterrupted()) {
+                try {
+                    SwingUtilities.invokeAndWait(this::afterCall);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (InvocationTargetException e) {
+                    e.getCause().printStackTrace(); // afterCall catches everything; never fail the call
+                }
+            }
+            return result;
         } finally {
             callLock.unlock();
         }
     }
 
+    /** Runs the registry's after-call hook (the snapshot of the user's changes); on the EDT, never failing the call. */
+    private void afterCall() {
+        try {
+            registry.afterCall().run();
+        } catch (Throwable t) {
+            System.err.println("Taking the snapshot for tracking the user's changes failed:");
+            t.printStackTrace();
+        }
+    }
+
+    private static final int PENDING = 0;
+    private static final int RUNNING = 1;
+    private static final int ABANDONED = 2;
+
+    /**
+     * Runs an EDT tool and then the after-call hook in one EDT task, so no user edit can slip in between. A caller that
+     * is interrupted while the task is still queued abandons it (it then never runs) and answers "interrupted"; once the
+     * EDT has claimed the task, the caller waits for its result, so a call that ran is never reported as interrupted.
+     */
     private ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
         if (SwingUtilities.isEventDispatchThread()) {
-            return invokeUnlessDialog(tool, args);
+            ToolResult result = invokeUnlessDialog(tool, args);
+            afterCall();
+            return result;
         }
-        // Set when this thread stops waiting (e.g. stop() interrupts it): the queued call must then not run at all.
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        ToolResult[] out = new ToolResult[1];
+        AtomicInteger state = new AtomicInteger(PENDING);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<ToolResult> out = new AtomicReference<>();
+        SwingUtilities.invokeLater(() -> {
+            if (!state.compareAndSet(PENDING, RUNNING)) return;
+            try {
+                out.set(invokeUnlessDialog(tool, args));
+                afterCall();
+            } catch (Throwable t) {
+                out.set(unexpected(tool, t));
+            } finally {
+                done.countDown();
+            }
+        });
         try {
-            SwingUtilities.invokeAndWait(() -> {
-                if (!cancelled.get()) out[0] = invokeUnlessDialog(tool, args);
-            });
+            done.await();
         } catch (InterruptedException e) {
-            cancelled.set(true);
+            if (state.compareAndSet(PENDING, ABANDONED)) {
+                Thread.currentThread().interrupt();
+                return ToolResult.error("The call to `" + tool.name() + "` was interrupted.");
+            }
+            awaitUninterruptibly(done);
             Thread.currentThread().interrupt();
-            return ToolResult.error("The call to `" + tool.name() + "` was interrupted.");
-        } catch (InvocationTargetException e) {
-            return unexpected(tool, e.getCause());
         }
-        return out[0];
+        return out.get();
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     /** Runs an EDT tool, unless a modal dialog is open; call on the EDT so the dialog cannot appear in between. */

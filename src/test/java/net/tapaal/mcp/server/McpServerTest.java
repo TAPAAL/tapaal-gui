@@ -403,6 +403,127 @@ class McpServerTest {
     }
 
     @Test
+    void edtCallInterruptedWhileRunningWaitsForItsResult() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new Tool("work", "editing", "Runs until released.", "{\"type\":\"object\"}", ThreadMark.EDT,
+            args -> {
+                started.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return ToolResult.ok("worked");
+            }));
+        McpServer local = new McpServer(0, TOKEN, registry, "");
+        try {
+            ToolResult[] result = new ToolResult[1];
+            boolean[] interruptedAfter = new boolean[1];
+            Thread caller = new Thread(() -> {
+                result[0] = local.callTool("work", new java.util.LinkedHashMap<String, Object>());
+                interruptedAfter[0] = Thread.currentThread().isInterrupted();
+            });
+            caller.start();
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            caller.interrupt(); // the EDT already claimed the call: the caller must not report it as interrupted
+            caller.join(300);
+            assertTrue(caller.isAlive(), "the caller waits for the running call");
+            release.countDown();
+            caller.join(5000);
+            assertFalse(result[0].isError());
+            assertEquals("worked", result[0].text());
+            assertTrue(interruptedAfter[0], "the interrupt is kept for the caller");
+        } finally {
+            release.countDown();
+            local.stop();
+        }
+    }
+
+    @Test
+    void afterCallHookRunsOnTheEdtAfterEveryCallAndNeverFailsIt() throws Exception {
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new Tool("edt", "reading", "On the EDT.", "{\"type\":\"object\"}", ThreadMark.EDT, args -> ToolResult.ok("edt")));
+        registry.register(new Tool("engine", "verifying", "Off the EDT.", "{\"type\":\"object\"}", ThreadMark.ENGINE, args -> ToolResult.ok("engine")));
+        registry.register(new Tool("fails", "editing", "Fails.", "{\"type\":\"object\"}", ThreadMark.EDT,
+            args -> { throw new ToolException("No."); }));
+        List<Boolean> onEdt = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicBoolean throwInHook = new AtomicBoolean(false);
+        registry.setAfterCall(() -> {
+            onEdt.add(SwingUtilities.isEventDispatchThread());
+            if (throwInHook.get()) throw new IllegalStateException("snapshot failed");
+        });
+        McpServer local = new McpServer(0, TOKEN, registry, "");
+        try {
+            var noArgs = new java.util.LinkedHashMap<String, Object>();
+            assertEquals("edt", local.callTool("edt", noArgs).text());
+            assertEquals("engine", local.callTool("engine", noArgs).text());
+            assertEquals("No.", local.callTool("fails", noArgs).text());
+            assertEquals(List.of(true, true, true), onEdt);
+
+            throwInHook.set(true);
+            ToolResult edt = local.callTool("edt", noArgs);
+            ToolResult engine = local.callTool("engine", noArgs);
+            assertEquals("edt", edt.text());
+            assertFalse(edt.isError());
+            assertEquals("engine", engine.text());
+            assertFalse(engine.isError());
+            assertEquals(5, onEdt.size());
+        } finally {
+            local.stop();
+        }
+    }
+
+    @Test
+    void getContextReportsTheUsersChangesSinceTheLastCallEndToEnd() throws Exception {
+        NetDocument doc = net.tapaal.mcp.model.TestNets.introExample();
+        IdSource ids = new net.tapaal.mcp.model.TestNets.SequentialIds(doc);
+        Workspace ws = new Workspace() {
+            @Override
+            public NetDocument selected() {
+                return doc;
+            }
+
+            @Override
+            public IdSource ids(NetDocument d) {
+                return ids;
+            }
+
+            @Override
+            public EditorContext context() {
+                return new EditorContext(List.of(doc.name()), 0, doc, null, List.of());
+            }
+        };
+        var component = doc.components().get(0);
+        ToolRegistry registry = ToolCatalog.build(ws);
+        registry.register(new Tool("agentEdit", "editing", "Makes T1 urgent, as an agent edit.", "{\"type\":\"object\"}", ThreadMark.EDT,
+            args -> {
+                component.getTransitionByName("T1").setUrgent(true);
+                return ToolResult.ok("done");
+            }));
+        McpServer local = new McpServer(0, TOKEN, registry, "");
+        try {
+            var noArgs = new java.util.LinkedHashMap<String, Object>();
+            String first = local.callTool("getContext", noArgs).text();
+            assertFalse(first.contains("since your last call"), first);
+
+            SwingUtilities.invokeAndWait(() -> component.getTransitionByName("T0").setUrgent(true)); // the user
+            String t0 = ids.of(component.getTransitionByName("T0"));
+            String second = local.callTool("getContext", noArgs).text();
+            assertTrue(second.endsWith("Selection: none\n"
+                + "Changes by the user since your last call:\n"
+                + "  changed transition " + t0 + " T0: urgent no → yes\n"), second);
+
+            assertEquals("done", local.callTool("agentEdit", noArgs).text());
+            String third = local.callTool("getContext", noArgs).text();
+            assertTrue(third.endsWith("Selection: none\nNo changes by the user since your last call.\n"), third);
+        } finally {
+            local.stop();
+        }
+    }
+
+    @Test
     void noTabOpenIsAToolErrorEndToEnd() throws Exception {
         Workspace empty = new Workspace() {
             @Override

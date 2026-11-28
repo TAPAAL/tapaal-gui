@@ -19,6 +19,7 @@ public final class ToolRegistry {
 
     private final Map<String, Tool> tools = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> schemas = new LinkedHashMap<>();
+    private Runnable afterCall = () -> { };
 
     /**
      * Adds a tool.
@@ -63,6 +64,15 @@ public final class ToolRegistry {
         Map<String, Object> parsed = (Map<String, Object>) schema;
         tools.put(name, tool);
         schemas.put(name, parsed);
+    }
+
+    /** Sets what the server runs on the EDT after every tool call, e.g. the snapshot for tracking the user's changes. */
+    public synchronized void setAfterCall(Runnable afterCall) {
+        this.afterCall = afterCall;
+    }
+
+    public synchronized Runnable afterCall() {
+        return afterCall;
     }
 
     /** All tools in registration order. */

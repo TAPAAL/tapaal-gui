@@ -35,18 +35,19 @@ public final class ReadingTools {
 
     private ReadingTools() {}
 
-    public static List<Tool> all(Workspace ws) {
+    /** The reading tools; getContext reports the user's changes since the last snapshot {@code changes} took. */
+    public static List<Tool> all(Workspace ws, ChangeTracker changes) {
         return List.of(
             new Tool("getContext", GROUP,
                 "Tells what the user is looking at in TAPAAL: the open tabs and which one is selected, the selected net's type, "
                     + "whether it is in editor or simulation mode, the component shown on the canvas, and the elements selected on "
-                    + "the canvas (ids and names). Call it first, and again whenever the user says \"this\", \"here\" or "
-                    + "\"the selected ...\". All tools act on the selected tab.",
+                    + "the canvas (ids and names), and what the user changed since your last call. Call it first, and again "
+                    + "whenever the user says \"this\", \"here\" or \"the selected ...\". All tools act on the selected tab.",
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
                     Workspace.EditorContext ctx = ws.context();
-                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document())));
+                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document())) + changes.report(ws));
                 }),
             new Tool("getModel", GROUP,
                 "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "

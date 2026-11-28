@@ -313,6 +313,14 @@ class IdsTest {
         assertEquals(999_999_999, highest.network().nextUid());
         assertEquals(999_999_999, load(save(highest, List.of())).network().nextUid());
 
+        // A new element would get 999999999, which a reload drops: the counter refuses instead of reusing an id
+        var place = new LocalTimedPlace("P1");
+        highest.network().allTemplates().get(0).add(place);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> Ids.of(highest.network(), place));
+        assertEquals("The net has used up its element ids.", e.getMessage());
+        assertNull(place.getUid());
+        assertEquals(999_999_999, highest.network().nextUid());
+
         // 999999999 itself is dropped (and replaced), and a 10-digit saved counter is ignored
         LoadedModel tooHigh = load("""
             <?xml version="1.0" encoding="UTF-8" standalone="no"?>

@@ -47,6 +47,17 @@ public final class GuiWorkspace implements Workspace {
         return new EditorContext(names, tabs().indexOf(tab), NetDocument.fromTab(tab), shown == null ? null : shown.model(), selection);
     }
 
+    @Override
+    public List<OpenTab> openTabs() {
+        List<OpenTab> result = new ArrayList<>();
+        int selected = TAPAALGUI.getAppGui() == null ? -1 : TAPAALGUI.getAppGui().getSelectedTabIndex();
+        List<PetriNetTab> tabs = tabs();
+        for (int i = 0; i < tabs.size(); i++) {
+            result.add(new OpenTab(tabs.get(i), NetDocument.fromTab(tabs.get(i)), i == selected));
+        }
+        return result;
+    }
+
     private static Object underlying(PetriNetObject o) {
         if (o instanceof TimedPlaceComponent p) return p.underlyingPlace();
         if (o instanceof TimedTransitionComponent t) return t.underlyingTransition();
