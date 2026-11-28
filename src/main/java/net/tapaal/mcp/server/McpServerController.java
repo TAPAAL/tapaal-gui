@@ -6,6 +6,7 @@ import java.net.BindException;
 import net.tapaal.Preferences;
 import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolRegistry;
+import net.tapaal.mcp.verify.VerificationRunner;
 
 /**
  * Owns the one agent endpoint of the running TAPAAL. The GUI starts and stops it through here.
@@ -29,7 +30,7 @@ public final class McpServerController {
      * @throws IOException with a message fit for the user, e.g. when the port is in use
      */
     public synchronized void start(int port, String token, ToolRegistry registry, String instructions) throws IOException {
-        stop();
+        stopServer();
         if (port < 0 || port > 65535) {
             throw new IOException("Port " + port + " is not valid; choose a number from 1 to 65535.");
         }
@@ -50,8 +51,16 @@ public final class McpServerController {
         start(prefs.getAgentPort(), prefs.getAgentToken(), ToolCatalog.build(), ToolCatalog.instructions());
     }
 
-    /** Stops the endpoint; does nothing when it is not running. */
+    /**
+     * Stops the endpoint, and the agent's verification run if one is going, killing its engine (as on app exit, so
+     * no engine is left running for an agent that can no longer reach TAPAAL).
+     */
     public synchronized void stop() {
+        stopServer();
+        VerificationRunner.active().ifPresent(VerificationRunner::stop);
+    }
+
+    private void stopServer() {
         if (server != null) {
             server.stop();
             server = null;

@@ -25,6 +25,7 @@ import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.verification.EngineProcesses;
 import dk.aau.cs.verification.ModelChecker;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.TAPNComposer;
@@ -41,7 +42,6 @@ public class InteractiveHandle {
     private NameMapping nameMapping;
     private boolean isTimed;
 
-    private boolean isShutdownHookRegistered;
     /** Set by stopInteractiveMode; failures after it are expected and not printed. */
     private volatile boolean stopped;
 
@@ -61,7 +61,7 @@ public class InteractiveHandle {
                 : List.of(engine.getPath(), modelPath, "-C", "--interactive-mode");
 
             var pb = new ProcessBuilder(initCommand);
-            Process process = pb.start();
+            Process process = EngineProcesses.start(pb);
             synchronized (this) {
                 stopped = false;
                 engineProcess = process;
@@ -97,8 +97,6 @@ public class InteractiveHandle {
             }, "interactive-engine-stderr");
             errorDrainer.setDaemon(true);
             errorDrainer.start();
-
-            registerShutdownHook();
 
             return true;
         } catch (IOException | InterruptedException e) {
@@ -351,16 +349,6 @@ public class InteractiveHandle {
         }
     }
 
-    private Thread shutdownHook;
-
-    private synchronized void registerShutdownHook() {
-        if (!isShutdownHookRegistered) {
-            shutdownHook = new Thread(this::stopInteractiveMode);
-            Runtime.getRuntime().addShutdownHook(shutdownHook);
-            isShutdownHookRegistered = true;
-        }
-    }
-
     /**
      * Stops the engine and closes its streams. Safe to call more than once and from several threads at the same
      * time: only the first caller does the work. The process is destroyed before the streams are closed, so a
@@ -371,20 +359,16 @@ public class InteractiveHandle {
         BufferedWriter oldWriter;
         BufferedReader oldReader;
         BufferedReader oldErrorReader;
-        Thread hook;
         synchronized (this) {
             stopped = true;
             process = engineProcess;
             oldWriter = writer;
             oldReader = reader;
             oldErrorReader = errorReader;
-            hook = shutdownHook;
             engineProcess = null;
             writer = null;
             reader = null;
             errorReader = null;
-            shutdownHook = null;
-            isShutdownHookRegistered = false;
         }
 
         if (process != null) {
@@ -402,14 +386,6 @@ public class InteractiveHandle {
         closeQuietly(oldWriter);
         closeQuietly(oldReader);
         closeQuietly(oldErrorReader);
-
-        if (hook != null && hook != Thread.currentThread()) {
-            try {
-                Runtime.getRuntime().removeShutdownHook(hook);
-            } catch (IllegalStateException ignored) {
-                // The JVM is already shutting down; the hook runs or has run.
-            }
-        }
     }
 
     private static void closeQuietly(java.io.Closeable closeable) {

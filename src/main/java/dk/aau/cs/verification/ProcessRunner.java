@@ -81,7 +81,7 @@ public class ProcessRunner {
 				Logger.log("Running: "+ file + " " + arguments);
 			}
 
-			process = Runtime.getRuntime().exec(getCmdArray());
+			process = EngineProcesses.register(Runtime.getRuntime().exec(getCmdArray()));
 			MemoryMonitor.attach(process);
 		} catch (IOException e1) {
 			error = true;
