@@ -107,13 +107,23 @@ public final class EditNet {
 
     static {
         FIELDS.put("addComponent", List.of("name", "as"));
-        FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "near", "x", "y"));
-        FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "near", "x", "y"));
-        FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "weight", "as"));
-        FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "interval", "weight", "urgent", "active", "x", "y"));
+        FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "near", "x", "y"));
+        FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "near", "x", "y"));
+        FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "weight", "expression", "as"));
+        FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "interval", "weight", "expression", "urgent", "guard",
+            "distribution", "firingMode", "controllable", "active", "x", "y"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
+        FIELDS.put("addConstant", List.of("name", "value", "real"));
+        FIELDS.put("updateConstant", List.of("name", "value", "newName"));
+        FIELDS.put("deleteConstant", List.of("name"));
+        FIELDS.put("addColorType", List.of("name", "colors", "range", "product"));
+        FIELDS.put("updateColorType", List.of("name", "newName", "colors", "range", "product"));
+        FIELDS.put("deleteColorType", List.of("name"));
+        FIELDS.put("addVariable", List.of("name", "type"));
+        FIELDS.put("updateVariable", List.of("name", "newName", "type"));
+        FIELDS.put("deleteVariable", List.of("name"));
     }
 
     static final String DESCRIPTION = "Edits the selected net: runs a list of operations in order, all or none, as ONE undo step "
@@ -125,7 +135,18 @@ public final class EditNet {
         + "weight (arc), active (component), x, y}; delete {target, alsoDeleteQueries?} (a place or transition takes its "
         + "arcs with it; deleting an element a query uses is refused unless alsoDeleteQueries is true); share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
-        + "name?}. Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
+        + "name?}; addConstant {name, value (integer; a non-integer, or real: true, makes a real constant, stochastic nets "
+        + "only)}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). Colored nets only: "
+        + "addColorType {name, colors: [\"red\", \"blue\"] | range: [1, 5] | product: [\"Type1\", \"Type2\"]}, "
+        + "updateColorType {name, newName?, colors|range|product?}, deleteColorType {name}, addVariable {name, type}, "
+        + "updateVariable {name, newName?, type?}, deleteVariable {name} (deletes are refused while used); places take type "
+        + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2.5\" gives an age), transitions guard like \"x = red "
+        + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"). "
+        + "Stochastic nets only: transitions take distribution {type, parameters} (constant {value}, uniform {a, b}, "
+        + "exponential {rate}, normal {mean, stddev}, gamma/erlang {shape, scale}, discreteUniform {a, b}, geometric {p}, "
+        + "triangular {a, b, c}, lognormal {logMean, logStddev}; a parameter may be a constant's name), weight (number, "
+        + "\"inf\" or constant) and firingMode (Random|Oldest|Youngest). Games only: transitions take controllable "
+        + "(false = the environment's). These go in addPlace/addTransition/addArc and update. Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
         + "take an \"as\" name that later operations in the same call can use. component defaults to the component shown "
         + "on the canvas. Without x and y, new places and transitions are placed next to what they connect to (or to "
         + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
@@ -139,8 +160,27 @@ public final class EditNet {
     static final String SCHEMA = "{\"type\": \"object\", \"properties\": {\"operations\": {\"type\": \"array\", \"minItems\": 1, "
         + "\"description\": \"The operations, run in order.\", \"items\": {\"type\": \"object\", \"properties\": {"
         + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"update\", "
-        + "\"delete\", \"share\", \"unshare\"]}, "
-        + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element, or the new name in update and unshare.\"}, "
+        + "\"delete\", \"share\", \"unshare\", \"addConstant\", \"updateConstant\", \"deleteConstant\", \"addColorType\", "
+        + "\"updateColorType\", \"deleteColorType\", \"addVariable\", \"updateVariable\", \"deleteVariable\"]}, "
+        + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element or declaration, the new name in update and "
+        + "unshare, or the declaration that update*/delete* change.\"}, "
+        + "\"newName\": {\"type\": \"string\", \"description\": \"New name of a constant, color type or variable.\"}, "
+        + "\"value\": {\"type\": \"number\", \"description\": \"Constant value.\"}, "
+        + "\"real\": {\"type\": \"boolean\", \"description\": \"Make a real constant (stochastic nets).\"}, "
+        + "\"colors\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Colors of an enumeration color type.\"}, "
+        + "\"range\": {\"type\": \"array\", \"items\": {\"type\": \"integer\"}, \"minItems\": 2, \"maxItems\": 2, "
+        + "\"description\": \"[from, to] of an integer range color type.\"}, "
+        + "\"product\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"Color types of a product color type.\"}, "
+        + "\"type\": {\"type\": \"string\", \"description\": \"Color type of a place or variable (colored nets).\"}, "
+        + "\"marking\": {\"type\": \"string\", \"description\": \"Colored marking like \\\"2'red + 1'blue\\\" (colored nets).\"}, "
+        + "\"guard\": {\"type\": \"string\", \"description\": \"Transition guard like \\\"x = red\\\" (colored nets).\"}, "
+        + "\"expression\": {\"type\": \"string\", \"description\": \"Arc expression like \\\"1'x\\\" (colored nets).\"}, "
+        + "\"distribution\": {\"type\": \"object\", \"description\": \"Firing delay distribution (stochastic nets).\", \"properties\": {"
+        + "\"type\": {\"type\": \"string\", \"description\": \"constant, uniform, exponential, normal, gamma, erlang, "
+        + "discreteUniform, geometric, triangular or lognormal.\"}, \"parameters\": {\"type\": \"object\", "
+        + "\"additionalProperties\": {\"type\": [\"number\", \"string\"]}}}, \"required\": [\"type\"], \"additionalProperties\": false}, "
+        + "\"firingMode\": {\"type\": \"string\", \"enum\": [\"Random\", \"Oldest\", \"Youngest\"], \"description\": \"Stochastic nets.\"}, "
+        + "\"controllable\": {\"type\": \"boolean\", \"description\": \"false: the environment fires it (games).\"}, "
         + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new element.\"}, "
         + "\"component\": {\"type\": \"string\", \"description\": \"Component (id or name) for a new place or transition.\"}, "
         + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"Number of tokens (age 0).\"}, "
@@ -150,7 +190,8 @@ public final class EditNet {
         + "\"from\": {\"type\": \"string\"}, \"to\": {\"type\": \"string\"}, "
         + "\"via\": {\"type\": \"string\", \"description\": \"The transition of a transport arc.\"}, "
         + "\"interval\": {\"type\": \"string\", \"description\": \"Arc interval like \\\"[2,5]\\\" or \\\"(0,inf)\\\".\"}, "
-        + "\"weight\": {\"type\": [\"integer\", \"string\"], \"description\": \"Arc weight: an integer >= 1 or a constant name.\"}, "
+        + "\"weight\": {\"type\": [\"number\", \"string\"], \"description\": \"Arc weight: an integer >= 1 or a constant name; "
+        + "transition weight (stochastic nets): a number > 0, \\\"inf\\\" or a constant name.\"}, "
         + "\"target\": {\"type\": \"string\", \"description\": \"The element to update, delete, share or unshare.\"}, "
         + "\"active\": {\"type\": \"boolean\", \"description\": \"Whether a component is active.\"}, "
         + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
@@ -193,10 +234,15 @@ public final class EditNet {
     private final Map<PlaceTransitionObject, PlaceTransitionObject> toPlace = new LinkedHashMap<>();
     private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
 
+    private final DeclarationOps declarations;
+    private final LensFields lensFields;
+
     private EditNet(EditTransaction tx) {
         this.tx = tx;
         this.tab = tx.tab();
         this.network = tab.network();
+        this.declarations = new DeclarationOps(this, tx, report);
+        this.lensFields = new LensFields(this, tx);
     }
 
     private void apply(List<?> operations) throws ToolException {
@@ -206,6 +252,7 @@ public final class EditNet {
             String name = String.valueOf(op.get("op"));
             try {
                 checkFields(name, op);
+                lensFields.checkLens(name, op);
                 switch (name) {
                     case "addComponent" -> addComponent(op);
                     case "addPlace" -> addPlace(op);
@@ -215,6 +262,15 @@ public final class EditNet {
                     case "delete" -> delete(op);
                     case "share" -> share(op);
                     case "unshare" -> unshare(op);
+                    case "addConstant" -> declarations.addConstant(op);
+                    case "updateConstant" -> declarations.updateConstant(op);
+                    case "deleteConstant" -> declarations.deleteConstant(op);
+                    case "addColorType" -> declarations.addColorType(op);
+                    case "updateColorType" -> declarations.updateColorType(op);
+                    case "deleteColorType" -> declarations.deleteColorType(op);
+                    case "addVariable" -> declarations.addVariable(op);
+                    case "updateVariable" -> declarations.updateVariable(op);
+                    case "deleteVariable" -> declarations.deleteVariable(op);
                     default -> throw new ToolException("unknown op.");
                 }
             } catch (ToolException e) {
@@ -246,24 +302,24 @@ public final class EditNet {
         return message;
     }
 
-    private static void checkFields(String op, Map<?, ?> args) throws ToolException {
+    private void checkFields(String op, Map<?, ?> args) throws ToolException {
         List<String> fields = FIELDS.get(op);
         if (fields == null) throw new ToolException("unknown op; the ops are " + String.join(", ", FIELDS.keySet()) + ".");
         for (Object key : args.keySet()) {
             if (!"op".equals(key) && !fields.contains(key)) {
-                throw new ToolException("`" + key + "` is not a field of " + op + "; its fields are " + String.join(", ", fields) + ".");
+                throw new ToolException("`" + key + "` is not a field of " + op + "; its fields are " + String.join(", ", lensFields.applicable(op, fields)) + ".");
             }
         }
     }
 
     // ---------------------------------------------------------------- arguments
 
-    private static String string(Map<?, ?> op, String key) {
+    static String string(Map<?, ?> op, String key) {
         Object value = op.get(key);
         return value == null ? null : value.toString().strip();
     }
 
-    private static String required(Map<?, ?> op, String key) throws ToolException {
+    static String required(Map<?, ?> op, String key) throws ToolException {
         String value = string(op, key);
         if (value == null || value.isEmpty()) throw new ToolException("`" + key + "` is missing.");
         return value;
@@ -353,7 +409,7 @@ public final class EditNet {
     }
 
     /** "place p3 Buf", "transition t5 Send in Sender", "arc a7 (P1 -> T1)", "component c2 Medium". */
-    private String describe(Object element) {
+    String describe(Object element) {
         String uid = uid(element);
         if (element instanceof SharedPlace p) return "shared place " + uid + " " + p.name();
         if (element instanceof TimedPlace p) return "place " + uid + " " + p.name() + where(((LocalTimedPlace) p).model());
@@ -408,14 +464,14 @@ public final class EditNet {
         throw new IllegalStateException("component " + component.name() + " has no template");
     }
 
-    private TimedPlaceComponent placeObject(TimedPlace place, TimedArcPetriNet component) {
+    TimedPlaceComponent placeObject(TimedPlace place, TimedArcPetriNet component) {
         for (Place p : template(component).guiModel().getPlaces()) {
             if (p instanceof TimedPlaceComponent tp && tp.underlyingPlace() == place) return tp;
         }
         throw new IllegalStateException("place " + place.name() + " is not drawn in " + component.name());
     }
 
-    private TimedTransitionComponent transitionObject(TimedTransition transition) {
+    TimedTransitionComponent transitionObject(TimedTransition transition) {
         for (Transition t : template(transition.model()).guiModel().getTransitions()) {
             if (t instanceof TimedTransitionComponent tt && tt.underlyingTransition() == transition) return tt;
         }
@@ -445,7 +501,7 @@ public final class EditNet {
         return node.component();
     }
 
-    private List<TimedArcPetriNet> componentsUsing(SharedPlace place) {
+    List<TimedArcPetriNet> componentsUsing(SharedPlace place) {
         List<TimedArcPetriNet> result = new ArrayList<>();
         for (TimedArcPetriNet c : tx.document().components()) {
             if (c.places().contains(place)) result.add(c);
@@ -453,7 +509,7 @@ public final class EditNet {
         return result;
     }
 
-    private List<TimedTransition> transitionsSharing(SharedTransition shared) {
+    List<TimedTransition> transitionsSharing(SharedTransition shared) {
         List<TimedTransition> result = new ArrayList<>();
         for (TimedArcPetriNet c : tx.document().components()) {
             for (TimedTransition t : c.transitions()) {
@@ -547,6 +603,7 @@ public final class EditNet {
     private Weight weight(Map<?, ?> op) throws ToolException {
         Object value = op.get("weight");
         if (value instanceof Number n) {
+            if (n.doubleValue() != n.intValue()) throw new ToolException("an arc weight must be an integer.");
             if (n.intValue() < 1) throw new ToolException("weight must be at least 1.");
             return new IntWeight(n.intValue());
         }
@@ -713,6 +770,7 @@ public final class EditNet {
             checkFreeIn(c, name);
         }
         Integer tokens = integer(op, "tokens");
+        lensFields.checkTokens(op, null);
         TimeInvariant invariant = op.get("invariant") == null ? null : invariant(string(op, "invariant"));
         Point at = position(op, null);
 
@@ -727,11 +785,13 @@ public final class EditNet {
         }
         if (tokens != null && tokens > 0) tab.guiModelManager.addToken(layer, object, tokens);
         if (invariant != null && !invariant.equals(place.invariant())) execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
+        List<String> colors = lensFields.placeColors(op, place);
         if (at == null) autoPlace(op, object, c);
 
         defineAs(op, place, c, place.name());
         String details = (tokens != null && tokens > 0 ? ", " + tokens + (tokens == 1 ? " token" : " tokens") : "")
-            + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "");
+            + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "")
+            + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking "));
         Supplier<String> position = at(object);
         report.add(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".");
     }
@@ -749,17 +809,20 @@ public final class EditNet {
 
         DataLayer layer = template(c).guiModel();
         tab.getNameGenerator().add(c);
-        TimedTransitionComponent object = tab.guiModelManager.addNewTimedTransitions(layer, at != null ? at : new Point(MARGIN, MARGIN), urgent, false).result;
+        boolean uncontrollable = LensFields.uncontrollable(op);
+        TimedTransitionComponent object = tab.guiModelManager.addNewTimedTransitions(layer, at != null ? at : new Point(MARGIN, MARGIN), urgent, uncontrollable).result;
         TimedTransition transition = object.underlyingTransition();
         if (name != null) {
             transition.setName(name);
             tab.getNameGenerator().updateIndices(c, name);
         }
+        List<String> fields = lensFields.transitionFields(op, transition, true);
         if (at == null) autoPlace(op, object, c);
 
         defineAs(op, transition, c, transition.name());
         Supplier<String> position = at(object);
-        report.add(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + ".");
+        String details = (uncontrollable ? ", uncontrollable" : "") + (fields.isEmpty() ? "" : ", " + String.join(", ", fields));
+        report.add(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + details + ".");
     }
 
     private void addArc(Map<?, ?> op) throws ToolException {
@@ -806,8 +869,10 @@ public final class EditNet {
             tx.record(arc.setGuardAndWeight(newInterval, weight != null ? weight : arc.getWeight()));
         }
         Object model = underlying(arc);
+        String expression = lensFields.arcExpression(op, model, arc);
         defineAs(op, model, c, null);
-        String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "");
+        String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
+            + (expression != null ? " expression " + LensFields.expressionText(model) : "");
         report.add(() -> "Added " + describe(model) + details + ".");
     }
 
@@ -853,13 +918,13 @@ public final class EditNet {
         Node node = node(ref, ElementResolver.Kind.ELEMENT);
         Object element = node.element();
         List<String> valid;
-        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "x", "y") : List.of("name", "tokens", "invariant");
-        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "x", "y");
-        else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "x", "y");
-        else if (element instanceof SharedTransition) valid = List.of("name", "urgent");
+        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "type", "marking", "x", "y") : List.of("name", "tokens", "invariant", "type", "marking");
+        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "type", "marking", "x", "y");
+        else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y");
+        else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
-        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight");
-        else valid = List.of("interval", "weight");
+        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression");
+        else valid = List.of("interval", "weight", "expression");
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {
             if (!field.equals("target") && op.get(field) != null) given.add(field);
@@ -867,7 +932,7 @@ public final class EditNet {
         for (String field : given) {
             if (!valid.contains(field)) {
                 String kind = describe(element).replaceFirst(" [ptsac][0-9]+.*", "");
-                throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", valid)
+                throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", lensFields.applicable(element instanceof TimedTransition || element instanceof SharedTransition ? "addTransition" : "update", valid))
                     + (element instanceof SharedPlace && node.component() == null && (field.equals("x") || field.equals("y"))
                     ? " (for a position, name the place in one component, like Component.Name)" : "") + ".");
             }
@@ -884,6 +949,7 @@ public final class EditNet {
     }
 
     private void updatePlace(Map<?, ?> op, Node node, TimedPlace place, List<String> changes) throws ToolException {
+        lensFields.checkTokens(op, place);
         String name = string(op, "name");
         if (name != null && !name.equals(place.name())) {
             checkName(name, "place");
@@ -921,6 +987,7 @@ public final class EditNet {
                 execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
             }
         }
+        changes.addAll(lensFields.placeColors(op, place));
         if (op.get("x") != null || op.get("y") != null) {
             TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
             move(op, placeObject(place, c), changes);
@@ -970,6 +1037,7 @@ public final class EditNet {
                 changes.add(urgent ? "now urgent" : "no longer urgent");
             }
         }
+        changes.addAll(lensFields.transitionFields(op, element, false));
         if (element instanceof TimedTransition t && (op.get("x") != null || op.get("y") != null)) {
             move(op, transitionObject(t), changes);
         }
@@ -997,6 +1065,8 @@ public final class EditNet {
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
         Weight weight = op.get("weight") == null ? null : weight(op);
         TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
+        String expression = lensFields.arcExpression(op, arc, object);
+        if (expression != null) changes.add(expression);
         TimeInterval oldInterval = object instanceof TimedInputArcComponent in ? in.getGuard() : null;
         Weight oldWeight = object.getWeight();
         boolean newInterval = interval != null && !interval.equals(oldInterval);
