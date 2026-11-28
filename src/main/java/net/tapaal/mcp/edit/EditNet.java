@@ -117,11 +117,11 @@ public final class EditNet {
 
     static {
         FIELDS.put("addComponent", List.of("name", "as"));
-        FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "near", "x", "y"));
+        FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "colorInvariants", "near", "x", "y"));
         FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "near", "x", "y"));
-        FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "weight", "expression", "as"));
-        FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "interval", "weight", "expression", "urgent", "guard",
-            "distribution", "firingMode", "controllable", "active", "x", "y"));
+        FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "colorIntervals", "weight", "expression", "as"));
+        FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
+            "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "x", "y"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
@@ -153,6 +153,9 @@ public final class EditNet {
         + "updateVariable {name, newName?, type?}, deleteVariable {name} (deletes are refused while used); places take type "
         + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2.5\" gives an age), transitions guard like \"x = red "
         + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"). "
+        + "Timed colored nets also take per-color time constraints that override invariant/interval for those colors, each "
+        + "call replacing the whole list ([] clears it): places colorInvariants [{color, invariant}], input and transport "
+        + "arcs colorIntervals [{color, interval}]; color as getModel shows it, like \"red\" or \"(red, 2)\" for a product type. "
         + "Stochastic nets only: transitions take distribution {type, parameters} (constant {value}, uniform {a, b}, "
         + "exponential {rate}, normal {mean, stddev}, gamma/erlang {shape, scale}, discreteUniform {a, b}, geometric {p}, "
         + "triangular {a, b, c}, lognormal {logMean, logStddev}; a parameter may be a constant's name; custom {name, "
@@ -205,6 +208,12 @@ public final class EditNet {
         + "\"from\": {\"type\": \"string\"}, \"to\": {\"type\": \"string\"}, "
         + "\"via\": {\"type\": \"string\", \"description\": \"The transition of a transport arc.\"}, "
         + "\"interval\": {\"type\": \"string\", \"description\": \"Arc interval like \\\"[2,5]\\\" or \\\"(0,inf)\\\".\"}, "
+        + "\"colorInvariants\": {\"type\": \"array\", \"description\": \"Place invariants per color (timed colored nets); replaces the list.\", "
+        + "\"items\": {\"type\": \"object\", \"properties\": {\"color\": {\"type\": \"string\"}, \"invariant\": {\"type\": \"string\"}}, "
+        + "\"required\": [\"color\", \"invariant\"], \"additionalProperties\": false}}, "
+        + "\"colorIntervals\": {\"type\": \"array\", \"description\": \"Arc intervals per color (timed colored nets); replaces the list.\", "
+        + "\"items\": {\"type\": \"object\", \"properties\": {\"color\": {\"type\": \"string\"}, \"interval\": {\"type\": \"string\"}}, "
+        + "\"required\": [\"color\", \"interval\"], \"additionalProperties\": false}}, "
         + "\"weight\": {\"type\": [\"number\", \"string\"], \"description\": \"Arc weight: an integer >= 1 or a constant name; "
         + "transition weight (stochastic nets): a number > 0, \\\"inf\\\" or a constant name.\"}, "
         + "\"target\": {\"type\": \"string\", \"description\": \"The element to update, delete, share or unshare.\"}, "
@@ -600,7 +609,7 @@ public final class EditNet {
         }
     }
 
-    private TimeInterval interval(String text) throws ToolException {
+    TimeInterval interval(String text) throws ToolException {
         requireTimed("arc intervals");
         String compact = text.replace(" ", "");
         checkConstants(compact, "interval");
@@ -614,7 +623,7 @@ public final class EditNet {
         }
     }
 
-    private TimeInvariant invariant(String text) throws ToolException {
+    TimeInvariant invariant(String text) throws ToolException {
         requireTimed("invariants");
         Matcher m = Pattern.compile("(<=|<)\\s*(\\w+)").matcher(text.strip());
         if (!m.matches()) {
@@ -839,7 +848,8 @@ public final class EditNet {
         defineAs(op, place, c, place.name());
         String details = (tokens != null && tokens > 0 ? ", " + tokens + (tokens == 1 ? " token" : " tokens") : "")
             + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "")
-            + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking "));
+            + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking ")
+                .replace("color invariants none -> ", "color invariants "));
         Supplier<String> position = at(object);
         report(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".",
             "Added place " + uid(place) + " " + place.name() + where(c) + details + " (deleted again later in this call).");
@@ -883,7 +893,7 @@ public final class EditNet {
         boolean transport = kind.equals("transport");
         if (transport && viaRef == null) throw new ToolException("a transport arc needs `via`, the transition it goes through (from=place, via=transition, to=place).");
         if (!transport && viaRef != null) throw new ToolException("`via` is only for transport arcs.");
-        if (op.get("interval") != null && (kind.equals("output") || kind.equals("inhibitor"))) {
+        if ((op.get("interval") != null || op.get("colorIntervals") != null) && (kind.equals("output") || kind.equals("inhibitor"))) {
             throw new ToolException("an " + kind + " arc has no interval; intervals are on input and transport arcs.");
         }
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
@@ -920,9 +930,11 @@ public final class EditNet {
         }
         Object model = underlying(arc);
         String expression = lensFields.arcExpression(op, model, arc);
+        String colorIntervals = lensFields.colorIntervals(op, model, arc);
         defineAs(op, model, c, null);
         String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
-            + (expression != null ? " expression " + LensFields.expressionText(model) : "");
+            + (expression != null ? " expression " + LensFields.expressionText(model) : "")
+            + (colorIntervals != null ? " " + colorIntervals.replaceFirst("^color intervals none -> ", "color intervals ") : "");
         report(() -> "Added " + describe(model) + details + ".", "Added " + describe(model) + details + " (deleted again later in this call).");
     }
 
@@ -968,13 +980,14 @@ public final class EditNet {
         Node node = node(ref, ElementResolver.Kind.ELEMENT);
         Object element = node.element();
         List<String> valid;
-        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "type", "marking", "x", "y") : List.of("name", "tokens", "invariant", "type", "marking");
-        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "type", "marking", "x", "y");
+        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y")
+            : List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants");
+        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y");
         else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y");
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
         else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression");
-        else valid = List.of("interval", "weight", "expression");
+        else valid = List.of("interval", "colorIntervals", "weight", "expression");
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {
             if (!field.equals("target") && op.get(field) != null) given.add(field);
@@ -1133,6 +1146,8 @@ public final class EditNet {
         TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
         String expression = lensFields.arcExpression(op, arc, object);
         if (expression != null) changes.add(expression);
+        String colorIntervals = lensFields.colorIntervals(op, arc, object);
+        if (colorIntervals != null) changes.add(colorIntervals);
         TimeInterval oldInterval = object instanceof TimedInputArcComponent in ? in.getGuard() : null;
         Weight oldWeight = object.getWeight();
         boolean newInterval = interval != null && !interval.equals(oldInterval);

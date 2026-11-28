@@ -314,7 +314,12 @@ public final class NetSummary {
             if (!isUnbounded(p.invariant())) invariants.add(p.invariant().toString(true));
             if (p.getCtiList() != null) {
                 for (ColoredTimeInvariant cti : p.getCtiList()) {
-                    if (!isUnbounded(cti)) invariants.add(cti.getInvariantString(true) + " for " + cti.getColor());
+                    // a color's own invariant shows unless it is the same as the place's (< inf for a color overrides <= 5)
+                    TimeInvariant plain = p.invariant() == null ? TimeInvariant.LESS_THAN_INFINITY : p.invariant();
+                    if (cti == null || Color.STAR_COLOR.equals(cti.getColor()) && isUnbounded(cti)) continue; // as TAPAAL loads "< inf"
+                    if (!cti.getInvariantString(true).equals(plain.toString(true))) {
+                        invariants.add(cti.getInvariantString(true) + " for " + cti.getColor());
+                    }
                 }
             }
             if (!invariants.isEmpty()) fields.add("inv " + String.join(", ", invariants));
@@ -373,7 +378,10 @@ public final class NetSummary {
             if (interval != null && !isUnbounded(interval)) fields.add(interval.toString(true));
             if (colorIntervals != null) {
                 for (ColoredTimeInterval cti : colorIntervals) {
-                    if (cti != null && !isUnbounded(cti)) fields.add(cti.getInterval(true) + " for " + cti.getColor());
+                    if (cti == null || Color.STAR_COLOR.equals(cti.getColor()) && isUnbounded(cti)) continue;
+                    if (!cti.getInterval(true).equals(interval == null ? TimeInterval.ZERO_INF.toString(true) : interval.toString(true))) {
+                        fields.add(cti.getInterval(true) + " for " + cti.getColor());
+                    }
                 }
             }
         }

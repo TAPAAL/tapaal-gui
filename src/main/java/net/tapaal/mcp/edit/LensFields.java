@@ -3,7 +3,9 @@ package net.tapaal.mcp.edit;
 import dk.aau.cs.model.CPN.ArcExpressionParser.ArcExpressionParser;
 import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
+import dk.aau.cs.model.CPN.ProductType;
 import dk.aau.cs.model.CPN.Expressions.AddExpression;
 import dk.aau.cs.model.CPN.Expressions.AndExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
@@ -32,6 +34,7 @@ import dk.aau.cs.model.tapn.SMCUniformDistribution;
 import dk.aau.cs.model.tapn.SMCUserDefinedDistribution;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimeInterval;
 import dk.aau.cs.model.tapn.TimeInvariant;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
@@ -83,7 +86,7 @@ import java.util.Vector;
  * the undo commands of TAPAAL's place, transition and arc editors.
  */
 final class LensFields {
-    private static final Set<String> COLORED = Set.of("type", "marking", "guard", "expression");
+    private static final Set<String> COLORED = Set.of("type", "marking", "guard", "expression", "colorInvariants", "colorIntervals");
     private static final Set<String> STOCHASTIC = Set.of("distribution", "firingMode");
     private static final Set<String> GAME = Set.of("controllable");
     static final Set<String> COLORED_OPS = Set.of("addColorType", "updateColorType", "deleteColorType", "addVariable", "updateVariable", "deleteVariable");
@@ -200,28 +203,41 @@ final class LensFields {
     }
 
     /**
-     * Sets `type` and `marking` of a place, as the place editor does: a new type resets the expressions of the place's
-     * arcs to the first color and clears its marking and color invariants. Returns the changes made.
+     * Sets `type`, `marking` and `colorInvariants` of a place, as the place editor does: a new type resets the
+     * expressions of the place's arcs to the first color and clears its marking and color invariants (unless given).
+     * Returns the changes made.
      */
     List<String> placeColors(Map<?, ?> op, TimedPlace place) throws ToolException {
         List<String> changes = new ArrayList<>();
-        if (op.get("type") == null && op.get("marking") == null) return changes;
+        if (op.get("type") == null && op.get("marking") == null && op.get("colorInvariants") == null) return changes;
         ColorType ct = typeAfter(op, place);
+        boolean newType = !ct.equals(place.getColorType());
+        List<ColoredTimeInvariant> ctiList = op.get("colorInvariants") != null ? colorInvariants(op.get("colorInvariants"), ct, place)
+            : newType ? new ArrayList<>() : new ArrayList<>(place.getCtiList());
         String markingText = op.get("marking") == null ? null : op.get("marking").toString().strip();
         if (markingText != null && isDot(ct) && !markingText.isEmpty()) {
             throw new ToolException("the place has the dot type; give its number of tokens as tokens, or give it a color type with type.");
         }
-        Marking marking = markingText == null ? null : marking(markingText, ct, place);
-
-        List<TimedPlaceComponent> objects = new ArrayList<>();
-        if (place instanceof SharedPlace shared) {
-            for (TimedArcPetriNet c : edit.componentsUsing(shared)) objects.add(edit.placeObject(shared, c));
-        } else {
-            objects.add(edit.placeObject(place, ((LocalTimedPlace) place).model()));
+        Marking marking = markingText == null ? null : marking(markingText, ct, place, ctiList);
+        if (marking == null && !newType && op.get("colorInvariants") != null) {
+            // only the color invariants change: the tokens stay, and must keep to them (as the place editor checks on OK)
+            for (TimedToken t : place.tokens()) {
+                TimeInvariant invariant = invariantFor(place.invariant(), ctiList, t.getColor());
+                if (!invariant.isSatisfied(t.age())) {
+                    throw new ToolException("a token of color " + t.getColor() + " has age " + t.age().stripTrailingZeros().toPlainString()
+                        + ", which breaks the invariant " + invariant.toString(true) + " for that color; give a marking that keeps to it in the same operation.");
+                }
+            }
+            if (!ctiText(ctiList).equals(ctiText(place.getCtiList()))) {
+                changes.add("color invariants " + ctiText(place.getCtiList()) + " -> " + ctiText(ctiList));
+                ArrayList<TimedToken> tokens = new ArrayList<>(place.tokens());
+                execute(new ColoredPlaceMarkingEditCommand(tokens, tokens, place.getTokensAsExpression(), place.getTokensAsExpression(),
+                    new Context(tab), placeObjects(place).get(0), ctiList, ct, place.numberOfTokens(), place.numberOfTokens()));
+            }
+            return changes;
         }
-        if (objects.isEmpty()) throw new ToolException(edit.describe(place) + " is not used in any component.");
 
-        boolean newType = !ct.equals(place.getColorType());
+        List<TimedPlaceComponent> objects = placeObjects(place);
         if (newType) {
             for (TimedPlaceComponent object : objects) resetArcs(object, ct);
             changes.add("type " + place.getColorType().getName() + " -> " + ct.getName());
@@ -229,13 +245,132 @@ final class LensFields {
         if (marking == null && !newType) return changes;
         if (marking == null) marking = new Marking(new ArrayList<>(), null);
         String oldMarking = markingText(place);
+        String oldCtis = ctiText(place.getCtiList());
         int oldCount = place.numberOfTokens();
-        List<ColoredTimeInvariant> ctiList = newType ? new ArrayList<>() : new ArrayList<>(place.getCtiList());
         execute(new ColoredPlaceMarkingEditCommand(new ArrayList<>(place.tokens()), marking.tokens, place.getTokensAsExpression(), marking.expression,
             new Context(tab), objects.get(0), ctiList, ct, oldCount, marking.tokens.size()));
         String newMarking = markingText(place);
         if (!newMarking.equals(oldMarking)) changes.add("marking " + oldMarking + " -> " + newMarking);
+        if (!ctiText(ctiList).equals(oldCtis)) changes.add("color invariants " + oldCtis + " -> " + ctiText(ctiList));
         return changes;
+    }
+
+    /** The drawn objects of a place: one, or one per component that uses a shared place. */
+    private List<TimedPlaceComponent> placeObjects(TimedPlace place) throws ToolException {
+        List<TimedPlaceComponent> objects = new ArrayList<>();
+        if (place instanceof SharedPlace shared) {
+            for (TimedArcPetriNet c : edit.componentsUsing(shared)) objects.add(edit.placeObject(shared, c));
+        } else {
+            objects.add(edit.placeObject(place, ((LocalTimedPlace) place).model()));
+        }
+        if (objects.isEmpty()) throw new ToolException(edit.describe(place) + " is not used in any component.");
+        return objects;
+    }
+
+    /** As TimedPlace.invariantFor, with the color invariants {@code ctis}. */
+    private static TimeInvariant invariantFor(TimeInvariant invariant, List<ColoredTimeInvariant> ctis, Color color) {
+        TimeInvariant result = invariant;
+        for (ColoredTimeInvariant cti : ctis) {
+            if (cti.getColor().equals(color)) return cti;
+            if (cti.getColor().equals(Color.STAR_COLOR)) result = cti;
+        }
+        return result;
+    }
+
+    /** "<= 4 for red, < 3 for (a, 1)", or "none". */
+    private static String ctiText(List<ColoredTimeInvariant> ctis) {
+        List<String> parts = new ArrayList<>();
+        for (ColoredTimeInvariant cti : ctis) parts.add(cti.getInvariantString(true) + " for " + cti.getColor());
+        return parts.isEmpty() ? "none" : String.join(", ", parts);
+    }
+
+    /** "[2,5) for red, [0,3] for (a, 1)", or "none". */
+    private static String intervalsText(List<ColoredTimeInterval> ctis) {
+        List<String> parts = new ArrayList<>();
+        for (ColoredTimeInterval cti : ctis) parts.add(cti.getInterval(true) + " for " + cti.getColor());
+        return parts.isEmpty() ? "none" : String.join(", ", parts);
+    }
+
+    /**
+     * A color of {@code ct} as getModel writes it: "red", "3", or "(red, 3)" for a product type (the parentheses may be
+     * left out), as the color combo boxes of TAPAAL's interval and invariant editors offer them.
+     */
+    private Color color(String text, ColorType ct) throws ToolException {
+        String plain = text.strip();
+        if (ct instanceof ProductType product) {
+            String inner = plain.startsWith("(") && plain.endsWith(")") ? plain.substring(1, plain.length() - 1) : plain;
+            String[] parts = inner.split(",", -1);
+            Vector<ColorType> types = product.getConstituents();
+            if (parts.length != types.size()) {
+                throw new ToolException("color `" + text + "` does not fit color type " + ct.getName() + ", whose colors are tuples of "
+                    + types.size() + ", like " + ct.getFirstColor() + ".");
+            }
+            Vector<Color> colors = new Vector<>();
+            for (int i = 0; i < parts.length; i++) {
+                Color c = types.get(i).getColorByName(parts[i].strip());
+                if (c == null) {
+                    throw new ToolException("color `" + text + "`: `" + parts[i].strip() + "` is not a color of " + types.get(i).getName()
+                        + " (" + DeclarationOps.colorTypeText(types.get(i)) + ").");
+                }
+                colors.add(c);
+            }
+            return product.getColor(colors);
+        }
+        Color c = ct.getColorByName(plain);
+        if (c == null) {
+            throw new ToolException("`" + text + "` is not a color of color type " + ct.getName() + " (" + DeclarationOps.colorTypeText(ct) + ").");
+        }
+        return c;
+    }
+
+    /** The entries of a colorInvariants or colorIntervals list: {color, <field>} with distinct colors of {@code ct}. */
+    private List<Map.Entry<Color, String>> colorEntries(Object value, String what, String field, ColorType ct, String owner) throws ToolException {
+        if (!lens.isTimed()) throw onlyFor("`" + what + "`", "timed colored nets");
+        if (isDot(ct)) {
+            throw new ToolException(owner + " has the dot type, so it has no colors; use " + (field.equals("invariant") ? "invariant" : "interval") + ".");
+        }
+        List<Map.Entry<Color, String>> entries = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            Map<?, ?> map = (Map<?, ?>) item;
+            String colorText = String.valueOf(map.get("color"));
+            Color color = color(colorText, ct);
+            for (Map.Entry<Color, String> e : entries) {
+                if (e.getKey().equals(color)) throw new ToolException("`" + what + "` names color " + color + " twice.");
+            }
+            entries.add(Map.entry(color, String.valueOf(map.get(field)).strip()));
+        }
+        return entries;
+    }
+
+    /** The color invariants of a place with color type {@code ct}, as the place editor's "Color specific invariants" list. */
+    private List<ColoredTimeInvariant> colorInvariants(Object value, ColorType ct, TimedPlace place) throws ToolException {
+        List<ColoredTimeInvariant> result = new ArrayList<>();
+        for (Map.Entry<Color, String> e : colorEntries(value, "colorInvariants", "invariant", ct, edit.describe(place))) {
+            TimeInvariant invariant = edit.invariant(e.getValue());
+            result.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), e.getKey()));
+        }
+        return result;
+    }
+
+    /**
+     * Sets the color intervals of an input or transport arc, as the arc editor's "Color specific time intervals" list
+     * (ColoredArcGuardPanel, ColoredTimeIntervalDialogPanel); returns the change made, or null.
+     */
+    String colorIntervals(Map<?, ?> op, Object arc, TimedOutputArcComponent object) throws ToolException {
+        if (op.get("colorIntervals") == null) return null;
+        TimedPlace place = arc instanceof TransportArc t ? t.source() : ((TimedInputArc) arc).source();
+        List<ColoredTimeInterval> intervals = new ArrayList<>();
+        for (Map.Entry<Color, String> e : colorEntries(op.get("colorIntervals"), "colorIntervals", "interval", place.getColorType(),
+            "its place " + place.name())) {
+            TimeInterval interval = edit.interval(e.getValue());
+            intervals.add(new ColoredTimeInterval(interval.isLowerBoundNonStrict(), interval.lowerBound(), interval.upperBound(),
+                interval.isUpperBoundNonStrict(), e.getKey()));
+        }
+        TimedInputArcComponent in = (TimedInputArcComponent) object;
+        String old = intervalsText(in.getCtiList());
+        if (old.equals(intervalsText(intervals))) return null;
+        execute(new SetColoredArcIntervalsCommand(in, in.getCtiList(), intervals));
+        return "color intervals " + old + " -> " + intervalsText(intervals);
     }
 
     private static String markingText(TimedPlace place) {
@@ -292,7 +427,7 @@ final class LensFields {
      * Parses a colored marking like "2'red + 1'blue" (terms may end in @age in timed nets, like "1'red@2.5") into
      * tokens and the expression the place editor stores (a sum of number-of terms).
      */
-    private Marking marking(String text, ColorType ct, TimedPlace place) throws ToolException {
+    private Marking marking(String text, ColorType ct, TimedPlace place, List<ColoredTimeInvariant> ctis) throws ToolException {
         ArrayList<TimedToken> tokens = new ArrayList<>();
         if (text.isEmpty() || text.equals("0") || text.equalsIgnoreCase("empty")) return new Marking(tokens, null);
         Vector<ArcExpression> terms = new Vector<>();
@@ -328,7 +463,7 @@ final class LensFields {
                 }
                 addAggregated(terms, ages, n, age);
                 for (Map.Entry<Color, Integer> entry : n.eval(network.getContext()).entrySet()) {
-                    TimeInvariant invariant = place.invariantFor(entry.getKey());
+                    TimeInvariant invariant = invariantFor(place.invariant(), ctis, entry.getKey());
                     if (!invariant.isSatisfied(age)) {
                         throw new ToolException("marking `" + text + "`: age " + age.toPlainString() + " of color " + entry.getKey()
                             + " breaks the place's invariant " + invariant + (invariant == place.invariant() ? "" : " for that color") + ".");
