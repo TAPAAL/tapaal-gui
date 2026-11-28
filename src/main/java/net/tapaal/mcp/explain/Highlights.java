@@ -230,7 +230,15 @@ public final class Highlights {
         try {
             PetriNetTab tab = ws.selectedTab();
             Highlights h = tab == null ? null : existing(tab);
-            if (h != null) h.itemsMayHaveChanged();
+            if (h != null) {
+                h.itemsMayHaveChanged();
+                // A tool call can change which model object a drawn object stands for (sharing a place) without
+                // changing the number of objects, so the badge cache is rebuilt once per call.
+                if (h.overlay != null) {
+                    h.overlay.itemsChanged();
+                    h.overlay.repaint();
+                }
+            }
         } catch (ToolException noTab) {
             // no tab open: nothing is shown
         }
