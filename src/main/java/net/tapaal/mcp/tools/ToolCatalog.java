@@ -9,6 +9,10 @@ import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.tools.verifying.GetTraceTool;
+import net.tapaal.mcp.verify.TraceSource;
+
+import java.util.function.Supplier;
 
 /** Every tool the TAPAAL MCP server offers, and the instructions sent to the agent at initialization. */
 public final class ToolCatalog {
@@ -19,6 +23,11 @@ public final class ToolCatalog {
     }
 
     public static ToolRegistry build(Workspace workspace) {
+        return build(workspace, () -> null);
+    }
+
+    /** @param traces where getTrace finds verification outcomes; supplying null means no query has been verified */
+    public static ToolRegistry build(Workspace workspace, Supplier<TraceSource> traces) {
         ToolRegistry registry = new ToolRegistry();
         ChangeTracker changes = new ChangeTracker();
         registry.setBeforeCall(() -> changes.collect(workspace));
@@ -29,6 +38,7 @@ public final class ToolCatalog {
         registry.register(EditQueries.tool(workspace));
         registry.register(ReplaceText.tool(workspace));
         for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
+        registry.register(GetTraceTool.tool(workspace, traces));
         return registry;
     }
 
