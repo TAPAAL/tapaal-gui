@@ -129,7 +129,7 @@ public final class VerificationRunner implements TraceSource {
             String.valueOf(q.isActive()));
     }
 
-    /** One agent verification run: some queries of one tab, verified in order. */
+    /** One agent run: some queries of one tab, verified in order, or the unfolding of a colored tab ({@link #unfold}). */
     public static final class Run {
         private final String id;
         private final WeakReference<PetriNetTab> tab;
@@ -139,6 +139,8 @@ public final class VerificationRunner implements TraceSource {
         private final TAPNLens tabLens;
         private final List<TAPNQuery> userQueries;
         private final QueryOutcome[] outcomes;
+        /** The unfolding this run makes; null for a verification run. */
+        final AgentUnfold unfold;
         private final CountDownLatch finished = new CountDownLatch(1);
         private volatile boolean stopRequested;
         private volatile int current = -1;
@@ -154,7 +156,7 @@ public final class VerificationRunner implements TraceSource {
         /** The run's own reduced-net file for the engines. */
         private File reducedNetFile;
 
-        private Run(String id, PetriNetTab tab, String xml, TAPNLens tabLens, List<TAPNQuery> userQueries, QueryOutcome[] outcomes) {
+        private Run(String id, PetriNetTab tab, String xml, TAPNLens tabLens, List<TAPNQuery> userQueries, QueryOutcome[] outcomes, AgentUnfold unfold) {
             this.id = id;
             this.tab = new WeakReference<>(tab);
             this.netName = tab.getTabTitle();
@@ -162,6 +164,7 @@ public final class VerificationRunner implements TraceSource {
             this.tabLens = tabLens;
             this.userQueries = userQueries;
             this.outcomes = outcomes;
+            this.unfold = unfold;
         }
 
         public String id() { return id; }
@@ -171,6 +174,9 @@ public final class VerificationRunner implements TraceSource {
         public String netName() { return netName; }
         public boolean isFinished() { return finished.getCount() == 0; }
         public boolean stopRequested() { return stopRequested; }
+        /** Whether this run unfolds its net instead of verifying queries. */
+        public boolean isUnfolding() { return unfold != null; }
+        TAPNLens tabLens() { return tabLens; }
 
         /** The outcomes so far, in the order the queries run. */
         public synchronized List<QueryOutcome> outcomes() { return List.of(outcomes); }
@@ -272,22 +278,13 @@ public final class VerificationRunner implements TraceSource {
      *                       cannot be copied
      */
     public Run start(PetriNetTab tab, List<TAPNQuery> queries) throws ToolException {
-        synchronized (LOCK) {
-            if (active != null) throw new ToolException(busyMessage(active));
-        }
-        if (tab.isInAnimationMode()) {
-            throw new ToolException(EditTransaction.inSimulation(tab));
-        }
-        String dialog = McpServer.visibleModalDialogTitle();
-        if (dialog != null) {
-            throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
-        }
+        checkStartable(tab);
         if (queries.isEmpty()) throw new ToolException("There are no queries to verify.");
 
         IdSource ids = IdSource.forNetwork(tab.network());
         List<String> uids = new ArrayList<>();
         for (TAPNQuery q : queries) uids.add(ids.ofQuery(q));
-        String xml = saved(tab);
+        String xml = saved(tab, "verifying", "verify it");
 
         String id;
         synchronized (LOCK) {
@@ -309,18 +306,58 @@ public final class VerificationRunner implements TraceSource {
                 : error(id, uids.get(i), user.getName(), problem);
         }
 
-        Run run = new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes);
+        return launch(new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes, null), "TAPAAL agent verification " + id);
+    }
+
+    /**
+     * Starts unfolding the colored net of {@code tab} into a new tab, as TAPAAL's Unfold net does, and returns at once.
+     * The flags are those of TAPAAL's unfold dialog; they apply to untimed nets only. Call on the EDT.
+     *
+     * @throws ToolException when the net is not colored, a run is going on, the tab is in simulation mode, a modal
+     *                       dialog is open, or the net cannot be copied
+     */
+    public Run startUnfolding(PetriNetTab tab, boolean partitioning, boolean colorFixpoint, boolean symmetricVars) throws ToolException {
+        checkStartable(tab);
+        if (!tab.lens.isColored()) {
+            throw new ToolException("The net is not colored, so there is nothing to unfold; TAPAAL unfolds colored nets only.");
+        }
+        String xml = saved(tab, "unfolding", "unfold it");
+        String id;
+        synchronized (LOCK) {
+            id = "r" + nextRunNumber++;
+        }
+        AgentUnfold unfold = new AgentUnfold(workspace, partitioning, colorFixpoint, symmetricVars);
+        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], unfold), "TAPAAL agent unfolding " + id);
+    }
+
+    /** Refuses a new run while one is going on, in simulation mode, or while TAPAAL shows a modal dialog. Call on the EDT. */
+    private static void checkStartable(PetriNetTab tab) throws ToolException {
+        synchronized (LOCK) {
+            if (active != null) throw new ToolException(busyMessage(active));
+        }
+        if (tab.isInAnimationMode()) {
+            throw new ToolException(EditTransaction.inSimulation(tab));
+        }
+        String dialog = McpServer.visibleModalDialogTitle();
+        if (dialog != null) {
+            throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        }
+    }
+
+    /** Makes {@code run} the active run of its tab and starts its thread. */
+    private static Run launch(Run run, String threadName) throws ToolException {
         EditTransaction.setVerificationRunningCheck(VerificationRunner::isRunningOn);
         synchronized (LOCK) {
             if (active != null) throw new ToolException(busyMessage(active));
             active = run;
             latest = run;
-            List<Run> runs = RUNS.computeIfAbsent(tab, t -> new ArrayList<>());
+            List<Run> runs = RUNS.computeIfAbsent(run.tab(), t -> new ArrayList<>());
             runs.add(run);
             while (runs.size() > KEEP_RUNS) runs.remove(0);
         }
-        Thread thread = new Thread(() -> execute(run), "TAPAAL agent verification " + id);
+        Thread thread = new Thread(() -> execute(run), threadName);
         thread.setDaemon(true);
+        if (run.unfold != null) run.unfold.setThread(thread);
         thread.start();
         return run;
     }
@@ -335,12 +372,17 @@ public final class VerificationRunner implements TraceSource {
             interactive = run.interactive;
         }
         if (worker != null) worker.stop();
+        if (run.unfold != null) run.unfold.stop();
         // Off the EDT: stopping waits up to a few seconds for the engine to exit.
         if (interactive != null) new Thread(interactive::stopInteractiveMode, "agent-stop-interactive-" + run.id).start();
     }
 
     /** "Run r3 is still verifying q30 (2 of 3) in <net>. ..." */
     static String busyMessage(Run run) {
+        if (run.unfold != null) {
+            return "Run " + run.id + " is still unfolding " + run.netName + "; only one agent run goes at a time. Call "
+                + "getVerificationResults " + run.id + " to wait for it, or stopVerification " + run.id + " to stop it.";
+        }
         int i = run.current();
         String what = i < 0 ? "" : " verifying " + run.outcome(i).queryUid() + " (" + (i + 1) + " of " + run.outcomes.length + ")";
         return "Run " + run.id + " is still going" + what + " on " + run.netName + "; only one verification runs at a time. Call "
@@ -374,13 +416,13 @@ public final class VerificationRunner implements TraceSource {
     }
 
     /** The tab's net and queries as TAPAAL saves them; the run loads its copy from this, so it has the same names and uids. Call on the EDT. */
-    private static String saved(PetriNetTab tab) throws ToolException {
+    private static String saved(PetriNetTab tab, String doing, String doIt) throws ToolException {
         try {
             return NetDocument.fromTab(tab).toXml();
         } catch (Exception e) {
-            System.err.println("Saving the net for an agent verification failed:");
+            System.err.println("Saving the net for an agent run failed:");
             e.printStackTrace();
-            throw new ToolException("TAPAAL could not copy the net for verifying (" + e.getMessage() + "). Ask the user to verify it in TAPAAL.");
+            throw new ToolException("TAPAAL could not copy the net for " + doing + " (" + e.getMessage() + "). Ask the user to " + doIt + " in TAPAAL.");
         }
     }
 
@@ -391,10 +433,7 @@ public final class VerificationRunner implements TraceSource {
     private static boolean prepare(Run run) {
         LoadedModel copy;
         try {
-            // TAPAAL wrote these names, so none is transformed; if one were, no "Warning" dialog is shown for the copy
-            copy = NameTransformer.collectingNotices(new ArrayList<>(),
-                () -> new TapnXmlLoader().load(new ByteArrayInputStream(run.xml.getBytes(StandardCharsets.UTF_8))));
-            if (copy == null) throw new IllegalStateException("the copy is empty");
+            copy = loadCopy(run);
         } catch (Exception e) {
             System.err.println("Copying the net for an agent verification failed:");
             e.printStackTrace();
@@ -428,6 +467,15 @@ public final class VerificationRunner implements TraceSource {
         return true;
     }
 
+    /** Loads the run's copy of the net, without any dialog. On the run's thread. */
+    static LoadedModel loadCopy(Run run) throws Exception {
+        // TAPAAL wrote these names, so none is transformed; if one were, no "Warning" dialog is shown for the copy
+        LoadedModel copy = NameTransformer.collectingNotices(new ArrayList<>(),
+            () -> new TapnXmlLoader().load(new ByteArrayInputStream(run.xml.getBytes(StandardCharsets.UTF_8))));
+        if (copy == null) throw new IllegalStateException("the copy is empty");
+        return copy;
+    }
+
     private static void failQueued(Run run, String message) {
         for (int i = 0; i < run.outcomes.length; i++) {
             QueryOutcome o = run.outcome(i);
@@ -436,6 +484,14 @@ public final class VerificationRunner implements TraceSource {
     }
 
     private static void execute(Run run) {
+        if (run.unfold != null) {
+            try {
+                run.unfold.execute(run);
+            } finally {
+                end(run);
+            }
+            return;
+        }
         try {
             boolean prepared = prepare(run);
             for (int i = 0; i < run.outcomes.length; i++) {
@@ -463,12 +519,17 @@ public final class VerificationRunner implements TraceSource {
         } finally {
             run.current = -1;
             if (run.reducedNetFile != null && !run.reducedNetFile.delete()) run.reducedNetFile.deleteOnExit();
-            synchronized (LOCK) {
-                if (active == run) active = null;
-            }
-            run.finished.countDown();
-            SwingUtilities.invokeLater(() -> AgentRunIndicator.finished(summary(run)));
+            end(run);
         }
+    }
+
+    /** Ends {@code run}: no longer the active run, finished, and its summary in the status bar. */
+    private static void end(Run run) {
+        synchronized (LOCK) {
+            if (active == run) active = null;
+        }
+        run.finished.countDown();
+        SwingUtilities.invokeLater(() -> AgentRunIndicator.finished(summary(run)));
     }
 
     /** Verifies query {@code i} of {@code run} and stores its outcome. Runs on the run's thread. */
@@ -700,6 +761,7 @@ public final class VerificationRunner implements TraceSource {
     }
 
     private static String summary(Run run) {
+        if (run.unfold != null) return "run " + run.id + ": " + run.unfold.summary();
         List<String> parts = new ArrayList<>();
         for (QueryOutcome o : run.outcomes()) {
             String what = o.status() == QueryOutcome.Status.FINISHED ? o.result() : o.status().name().toLowerCase();

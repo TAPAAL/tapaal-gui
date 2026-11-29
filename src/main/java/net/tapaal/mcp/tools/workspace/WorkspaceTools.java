@@ -274,7 +274,7 @@ public final class WorkspaceTools {
         PetriNetTab tab = title == null || title.isBlank() ? ws.selectedTab() : tabTitled(ws, title);
         String name = tab.getTabTitle();
         String header = "Net: " + name + "\n";
-        boolean untouchedCopy = ConvertNet.isUntouchedCopy(tab);
+        boolean untouchedCopy = AgentTabs.isUntouched(tab);
         if (tab.getNetChanged() && !untouchedCopy) {
             throw new ToolException(header + "TAPAAL has unsaved changes in " + name + "; ask the user to save or close it. "
                 + "You cannot save, and closeTab never discards changes.");
@@ -287,7 +287,7 @@ public final class WorkspaceTools {
             throw new ToolException(header + "An agent verification run is going on in " + name + "; wait for it with "
                 + "getVerificationResults, or stop it with stopVerification, before closing the tab.");
         }
-        if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet made
+        if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet or unfoldNet made
         ws.close(tab);
         StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
         if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();
@@ -299,7 +299,7 @@ public final class WorkspaceTools {
     // ---------------------------------------------------------------- answers
 
     /** "Net: tab", what was done, notes, the open tabs, then the document summary (type, components, ..., queries). */
-    static String answer(Workspace ws, PetriNetTab tab, String done, List<String> notes) throws ToolException {
+    public static String answer(Workspace ws, PetriNetTab tab, String done, List<String> notes) throws ToolException {
         NetDocument doc = NetDocument.fromTab(tab);
         StringBuilder out = new StringBuilder(ReadingTools.header(doc)).append(done).append('\n');
         for (String note : notes) out.append("Note: ").append(oneLine(note)).append('\n');

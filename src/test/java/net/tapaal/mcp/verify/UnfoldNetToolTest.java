@@ -1,0 +1,417 @@
+package net.tapaal.mcp.verify;
+
+import net.tapaal.mcp.edit.EditTransaction;
+import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.ToolCatalog;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolRegistry;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import pipe.gui.petrinet.PetriNetTab;
+
+import java.awt.Dialog;
+import java.awt.Window;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * unfoldNet on real tabs, headless: refusals without an engine, and (tag "engine") unfoldings with the real engines,
+ * found as in {@link VerifyingToolsTest}. Every test checks that no dialog was shown and no exception escaped.
+ */
+@Timeout(value = 3, unit = TimeUnit.MINUTES)
+class UnfoldNetToolTest {
+    private static final List<Throwable> UNCAUGHT = Collections.synchronizedList(new ArrayList<>());
+    private Thread.UncaughtExceptionHandler previousHandler;
+
+    /** Open tabs and the selected one, as TAPAAL's tab bar keeps them. */
+    private static final class Tabs implements Workspace {
+        final List<PetriNetTab> tabs = new ArrayList<>();
+        int selected = -1;
+
+        PetriNetTab tab() {
+            return tabs.get(selected);
+        }
+
+        @Override
+        public NetDocument selected() throws ToolException {
+            return NetDocument.fromTab(selectedTab());
+        }
+
+        @Override
+        public PetriNetTab selectedTab() throws ToolException {
+            if (tabs.isEmpty()) throw new ToolException(ReadingTools.NO_NET);
+            return tab();
+        }
+
+        @Override
+        public IdSource ids(NetDocument doc) {
+            return IdSource.forNetwork(doc.network());
+        }
+
+        @Override
+        public EditorContext context() throws ToolException {
+            List<String> names = new ArrayList<>();
+            for (PetriNetTab t : tabs) names.add(t.getTabTitle());
+            return new EditorContext(names, selected, selected(), null, List.of());
+        }
+
+        @Override
+        public List<OpenTab> openTabs() {
+            List<OpenTab> result = new ArrayList<>();
+            for (int i = 0; i < tabs.size(); i++) result.add(new OpenTab(tabs.get(i), NetDocument.fromTab(tabs.get(i)), i == selected));
+            return result;
+        }
+
+        @Override
+        public List<PetriNetTab> allTabs() {
+            return List.copyOf(tabs);
+        }
+
+        @Override
+        public void open(PetriNetTab tab, boolean sidePanelsAsPreferred) {
+            tabs.add(tab);
+            selected = tabs.size() - 1;
+        }
+
+        @Override
+        public void select(PetriNetTab tab) {
+            selected = tabs.indexOf(tab);
+        }
+
+        @Override
+        public void close(PetriNetTab tab) {
+            int index = tabs.indexOf(tab);
+            tabs.remove(index);
+            if (selected > index || selected == tabs.size()) selected--;
+        }
+    }
+
+    private final Tabs ws = new Tabs();
+    private final ToolRegistry registry = ToolCatalog.build(ws);
+
+    private final List<File> filesBefore = new ArrayList<>();
+
+    @BeforeEach
+    void catchUncaught() throws Exception {
+        stopActiveRun(); // a run of another test class must not block these tests
+        filesBefore.addAll(unfoldFiles());
+        UNCAUGHT.clear();
+        previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> UNCAUGHT.add(e));
+    }
+
+    @AfterEach
+    void noDialogs() throws Exception {
+        stopActiveRun(); // a failed test must not block the next one
+        TestTabs.runOnEdt(() -> { }); // let queued EDT work (indicator) run
+        Thread.setDefaultUncaughtExceptionHandler(previousHandler);
+        assertEquals(List.of(), UNCAUGHT, "no exception (e.g. HeadlessException from a dialog) may escape on any thread");
+        for (Window w : Window.getWindows()) {
+            assertFalse(w instanceof Dialog && w.isVisible(), "no dialog may be shown: " + w);
+        }
+    }
+
+    private static void stopActiveRun() throws Exception {
+        for (var run : VerificationRunner.active().stream().toList()) {
+            TestTabs.runOnEdt(() -> VerificationRunner.stop(run));
+            run.await(10_000);
+        }
+    }
+
+    /** One call as the server makes it: an EDT tool with the hooks in one EDT task, an ENGINE tool on this thread. */
+    private String call(String tool, Object... keyValues) throws Exception {
+        Map<String, Object> args = new HashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) args.put((String) keyValues[i], keyValues[i + 1]);
+        var t = registry.get(tool);
+        if (t.mark() == ThreadMark.EDT) {
+            return TestTabs.onEdt(() -> {
+                registry.beforeCall().run();
+                try {
+                    return t.handler().call(args).text();
+                } finally {
+                    registry.afterCall().run();
+                }
+            });
+        }
+        TestTabs.runOnEdt(() -> registry.beforeCall().run());
+        try {
+            ToolResult result = t.handler().call(args);
+            assertFalse(result.text().contains("HeadlessException"), result.text());
+            return result.text();
+        } finally {
+            TestTabs.runOnEdt(() -> registry.beforeCall().run()); // as the server after a verifying tool
+        }
+    }
+
+    private String refusal(String tool, Object... keyValues) {
+        return assertThrows(ToolException.class, () -> call(tool, keyValues)).getMessage();
+    }
+
+    private PetriNetTab open(String example) throws Exception {
+        PetriNetTab tab = TestTabs.load(example);
+        TestTabs.runOnEdt(() -> ws.open(tab, false));
+        return tab;
+    }
+
+    private static String runId(String answer) {
+        var m = java.util.regex.Pattern.compile("Run (r\\d+):").matcher(answer);
+        assertTrue(m.find(), answer);
+        return m.group(1);
+    }
+
+    /** Temporary files of agent unfoldings in the temporary folder that were not there when the test started. */
+    private List<File> unfoldFiles() {
+        File[] left = new File(System.getProperty("java.io.tmpdir")).listFiles(f -> f.getName().startsWith("agent-unfold-"));
+        List<File> files = new ArrayList<>(left == null ? List.of() : List.of(left));
+        files.removeAll(filesBefore);
+        return files;
+    }
+
+    /** Engine processes started by this JVM that are still alive; one whose command cannot be read counts as one. */
+    private static List<ProcessHandle> engineProcesses() {
+        return ProcessHandle.current().descendants()
+            .filter(ProcessHandle::isAlive)
+            .filter(p -> {
+                try {
+                    return p.info().command().map(c -> c.contains("verify")).orElse(false);
+                } catch (RuntimeException e) { // e.g. a process that is just ending
+                    return p.isAlive();
+                }
+            })
+            .toList();
+    }
+
+    // ---- without an engine ----
+
+    @Test
+    void unfoldNetIsAVerifyingToolOnTheEngineThread() {
+        var tool = registry.get("unfoldNet");
+        assertEquals(VerifyingTools.GROUP, tool.group());
+        assertEquals(ThreadMark.ENGINE, tool.mark());
+        for (String option : List.of("partitioning", "colorFixpoint", "symmetricVars", "waitSeconds")) {
+            assertTrue(tool.inputSchemaJson().contains("\"" + option + "\""), option);
+        }
+        assertTrue(ToolCatalog.instructions().contains("unfoldNet"));
+    }
+
+    @Test
+    void anUncoloredNetIsRefused() throws Exception {
+        PetriNetTab tab = open("intro-example.tapn");
+        String before = TestTabs.onEdt(() -> TestTabs.snapshot(tab));
+        assertEquals("Net: intro-example.tapn\nThe net is not colored, so there is nothing to unfold; TAPAAL unfolds colored nets only.",
+            refusal("unfoldNet"));
+        assertEquals(1, ws.tabs.size());
+        assertEquals(before, TestTabs.onEdt(() -> TestTabs.snapshot(tab)));
+        assertTrue(VerificationRunner.active().isEmpty(), "no run started");
+    }
+
+    @Test
+    void aNetInSimulationIsRefused() throws Exception {
+        open("referendum-colored.tapn");
+        call("startSimulation");
+        try {
+            String refused = refusal("unfoldNet");
+            assertTrue(refused.startsWith("Net: referendum-colored.tapn\n"), refused);
+            assertTrue(refused.contains("simulation"), refused);
+            assertEquals(1, ws.tabs.size());
+            assertTrue(VerificationRunner.active().isEmpty(), "no run started");
+        } finally {
+            call("stopSimulation");
+        }
+    }
+
+    @Test
+    void aMissingEngineIsAnErrorWithoutDialogAndOpensNoTab() throws Exception {
+        java.lang.reflect.Field path = dk.aau.cs.verification.VerifyTAPN.VerifyPN.class.getDeclaredField("verifypnpath");
+        path.setAccessible(true);
+        Object saved = path.get(null);
+        String savedPref = net.tapaal.Preferences.getInstance().getVerifypnLocation();
+        try {
+            path.set(null, "");
+            net.tapaal.Preferences.getInstance().setVerifypnLocation("/nonexistent/verifypn");
+            PetriNetTab tab = open("referendum-colored.tapn");
+            String answer = call("unfoldNet", "waitSeconds", 30L);
+            assertTrue(answer.startsWith("Net: referendum-colored.tapn\nRun r"), answer);
+            assertTrue(answer.endsWith(": error: verifypn is not set up in TAPAAL; ask the user to set its path in Tools > Engine selection.\n"), answer);
+            assertEquals(List.of(tab), ws.tabs, "no tab opened");
+            assertEquals(List.of(), unfoldFiles());
+            assertFalse(VerificationRunner.isRunningOn(tab));
+        } finally {
+            path.set(null, saved);
+            net.tapaal.Preferences.getInstance().setVerifypnLocation(savedPref);
+        }
+    }
+
+    @Test
+    void aTabAnAgentToolOpenedBetweenCallsIsNotReportedAsTheUsers() throws Exception {
+        open("intro-example.tapn");
+        call("getContext"); // the baseline
+        PetriNetTab made = TestTabs.load("referendum-colored.tapn");
+        TestTabs.runOnEdt(() -> {
+            net.tapaal.mcp.tools.workspace.AgentTabs.add(made);
+            ws.open(made, false); // as an unfolding run does when it ends
+        });
+        String context = call("getContext");
+        assertFalse(context.contains("opened tab"), context);
+        assertFalse(context.contains("selected tab changed"), context);
+
+        PetriNetTab users = TestTabs.load("philosophers.tapn");
+        TestTabs.runOnEdt(() -> ws.open(users, false));
+        String later = call("getContext");
+        assertTrue(later.contains("opened tab philosophers.tapn"), later);
+    }
+
+    // ---- with the engines ----
+
+    @Test
+    @Tag("engine")
+    void anUntimedColoredNetUnfoldsIntoANewUnsavedTab() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab original = open("referendum-colored.tapn");
+        String before = TestTabs.onEdt(() -> TestTabs.snapshot(original));
+        call("getContext"); // the baseline of the user's changes
+
+        String answer = call("unfoldNet", "waitSeconds", 55L);
+        assertEquals(2, ws.tabs.size(), answer);
+        PetriNetTab unfolded = ws.tab();
+        assertNotSame(original, unfolded);
+        assertTrue(answer.startsWith("Net: referendum-colored-unfolded.tapn\nRun r"), answer);
+        assertTrue(answer.contains(": unfolding referendum-colored.tapn with verifypn (partitioning: on, color fixpoint: on, "
+            + "symmetric variables: on): finished in "), answer);
+        assertTrue(answer.contains("the unfolded net is in this new tab, which is selected. The tab referendum-colored.tapn is unchanged. "
+            + "The new tab is not saved;"), answer);
+        assertTrue(answer.contains("Open tabs: referendum-colored.tapn, referendum-colored-unfolded.tapn (selected)"), answer);
+        assertTrue(answer.contains("Type: Petri net\n"), answer);
+        assertTrue(answer.contains("No problems.") || answer.contains("Problems ("), answer);
+        assertFalse(unfolded.lens.isColored());
+        assertFalse(unfolded.lens.isTimed());
+        assertFalse(unfolded.allTemplates().iterator().next().model().places().isEmpty());
+
+        assertEquals(before, TestTabs.onEdt(() -> TestTabs.snapshot(original)), "the original net is unchanged");
+        assertFalse(original.getNetChanged());
+        assertTrue(unfolded.getNetChanged(), "the unfolded net is unsaved");
+        assertNull(unfolded.getFile());
+        assertEquals(List.of(), unfoldFiles(), "the engine's files are removed");
+        assertEquals(List.of(), engineProcesses());
+        assertFalse(VerificationRunner.isRunningOn(original));
+
+        // the agent opened the tab, so getContext does not report it as the user's
+        String context = call("getContext");
+        assertFalse(context.contains("opened tab"), context);
+        assertFalse(context.contains("selected tab changed"), context);
+
+        // getVerificationResults answers the same for the finished run
+        String again = call("getVerificationResults", "runId", runId(answer), "waitSeconds", 0L);
+        assertTrue(again.startsWith("Net: referendum-colored-unfolded.tapn\nRun " + runId(answer) + ": unfolding"), again);
+
+        // the agent may close the untouched tab
+        String closed = call("closeTab");
+        assertTrue(closed.contains("Closed this tab; nothing was saved"), closed);
+        assertEquals(List.of(original), ws.tabs);
+        String gone = call("getVerificationResults", "runId", runId(answer), "waitSeconds", 0L);
+        assertTrue(gone.contains("finished; its tab referendum-colored-unfolded.tapn has been closed since."), gone);
+    }
+
+    @Test
+    @Tag("engine")
+    void aTimedColoredNetUnfoldsWithVerifydtapn() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab original = open("cpn-packet.tapn");
+        String before = TestTabs.onEdt(() -> TestTabs.snapshot(original));
+        String answer = call("unfoldNet", "waitSeconds", 55L);
+        assertTrue(answer.startsWith("Net: cpn-packet-unfolded.tapn\n"), answer);
+        assertTrue(answer.contains(": unfolding cpn-packet.tapn with verifydtapn: finished in "), answer);
+        assertTrue(ws.tab().lens.isTimed());
+        assertFalse(ws.tab().lens.isColored());
+        assertEquals(before, TestTabs.onEdt(() -> TestTabs.snapshot(original)));
+        assertEquals(List.of(), unfoldFiles());
+    }
+
+    @Test
+    @Tag("engine")
+    void aChangedUnfoldedTabCannotBeClosedByTheAgent() throws Exception {
+        VerifyingToolsTest.useEngines();
+        open("referendum-colored.tapn");
+        call("unfoldNet", "waitSeconds", 55L);
+        PetriNetTab unfolded = ws.tab();
+        call("editNet", "operations", List.of(Map.of("op", "addPlace", "name", "Extra")));
+        assertTrue(refusal("closeTab").contains("TAPAAL has unsaved changes in referendum-colored-unfolded.tapn"));
+        assertTrue(ws.tabs.contains(unfolded));
+    }
+
+    /**
+     * An untimed colored net that the engine unfolds slowly when partitioning, the color fixpoint and symmetric variables
+     * are off: referendum-colored with {@code n} voters, whose transition yes has the guard a != b on two more variables,
+     * so it has {@code n}^3 bindings.
+     */
+    private PetriNetTab slowNet(int n) throws Exception {
+        String xml = Files.readString(new File("src/main/resources/Example nets/referendum-colored.tapn").toPath());
+        int from = xml.indexOf("<cyclicenumeration>");
+        int to = xml.indexOf("</cyclicenumeration>") + "</cyclicenumeration>".length();
+        xml = xml.substring(0, from) + "<finiteintrange end=\"" + n + "\" start=\"1\"/>" + xml.substring(to);
+        StringBuilder variables = new StringBuilder();
+        for (String name : List.of("a", "b")) {
+            variables.append("<variabledecl id=\"").append(name).append("\" name=\"").append(name).append("\"><usersort declaration=\"Voters\"/></variabledecl>");
+        }
+        int decl = xml.indexOf("<variabledecl id=\"v\"");
+        xml = xml.substring(0, decl) + variables + xml.substring(decl);
+        String yes = "<transition angle=\"0\" displayName=\"true\" id=\"yes\"";
+        int at = xml.indexOf(yes);
+        int end = xml.indexOf("/>", at);
+        xml = xml.substring(0, end) + "><condition><text>a !eq b</text><structure><inequality><subterm><variable refvariable=\"a\"/></subterm>"
+            + "<subterm><variable refvariable=\"b\"/></subterm></inequality></structure></condition></transition>" + xml.substring(end + 2);
+        File file = File.createTempFile("slow-unfold", ".tapn");
+        file.deleteOnExit();
+        Files.writeString(file.toPath(), xml);
+        PetriNetTab tab = TestTabs.onEdt(() -> PetriNetTab.createNewTabFromFile(file));
+        TestTabs.runOnEdt(() -> ws.open(tab, false));
+        return tab;
+    }
+
+    @Test
+    @Tag("engine")
+    void aSecondRunIsRefusedAndStopVerificationStopsTheUnfoldingWithoutATab() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab tab = slowNet(1000);
+        String first = call("unfoldNet", "partitioning", false, "colorFixpoint", false, "symmetricVars", false, "waitSeconds", 3L);
+        assertTrue(first.contains(": still running.\nCall getVerificationResults "), first);
+        String id = runId(first);
+        assertTrue(VerificationRunner.isRunningOn(tab));
+        ToolException edit = assertThrows(ToolException.class, () -> TestTabs.onEdt(() -> EditTransaction.run(tab, tx -> tx.changed("nothing"))));
+        assertTrue(edit.getMessage().endsWith(EditTransaction.VERIFYING), edit.getMessage());
+        // only one agent run goes at a time
+        String busy = refusal("unfoldNet");
+        assertTrue(busy.startsWith("Net: " + tab.getTabTitle() + "\nRun " + id + " is still unfolding " + tab.getTabTitle()
+            + "; only one agent run goes at a time."), busy);
+        assertTrue(refusal("verifyQueries").contains("Run " + id + " is still unfolding"));
+        assertTrue(call("getVerificationResults", "waitSeconds", 0L).contains(": still running."));
+
+        String stopped = call("stopVerification");
+        assertTrue(stopped.contains("Stopped run " + id + "."), stopped);
+        assertTrue(stopped.contains("Run " + id + ": unfolding "), stopped);
+        assertTrue(stopped.contains(": stopped; no tab was opened."), stopped);
+        assertEquals(1, ws.tabs.size(), "no tab opened");
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!engineProcesses().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(100);
+        assertEquals(List.of(), engineProcesses(), "the engine process is killed");
+        assertEquals(List.of(), unfoldFiles(), "the engine's files are removed");
+        assertFalse(VerificationRunner.isRunningOn(tab));
+    }
+}

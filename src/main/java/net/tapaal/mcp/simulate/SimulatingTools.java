@@ -225,8 +225,8 @@ public final class SimulatingTools {
                 + "(editNet, or the checkbox in the components list) first.");
         }
         if (tab.getLens().isColored() && tab.getLens().isGame()) {
-            throw new ToolException("TAPAAL simulates a colored game only after unfolding it into a new tab; ask the user to "
-                + "start the simulator and choose to unfold.");
+            throw new ToolException("TAPAAL simulates a colored game only after unfolding it into a new tab; unfold it with "
+                + "unfoldNet and simulate the unfolded net.");
         }
     }
 

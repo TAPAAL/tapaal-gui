@@ -1,6 +1,7 @@
 package net.tapaal.mcp.tools.reading;
 
 import net.tapaal.mcp.model.NetSnapshot;
+import net.tapaal.mcp.tools.workspace.AgentTabs;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -80,7 +81,8 @@ public final class ChangeTracker {
             snapshots.add(now);
             TabState before = state(tab.key());
             if (before == null) {
-                pendingTabs.add("opened tab " + tab.document().name());
+                // a tab an agent tool made while no call ran (unfoldNet's, when the run ends) is not the user's
+                if (!AgentTabs.madeByAgent(tab.key())) pendingTabs.add("opened tab " + tab.document().name());
             } else {
                 before.pending().addAll(now.allChangesSince(before.snapshot()));
             }
@@ -91,7 +93,8 @@ public final class ChangeTracker {
         }
         Workspace.OpenTab selected = open.stream().filter(Workspace.OpenTab::selected).findFirst().orElse(null);
         TabState wasSelected = tabs.stream().filter(TabState::selected).findFirst().orElse(null);
-        if (selected != null && wasSelected != null && wasSelected.key().get() != selected.key()) {
+        boolean selectedByAgent = selected != null && state(selected.key()) == null && AgentTabs.madeByAgent(selected.key());
+        if (selected != null && wasSelected != null && wasSelected.key().get() != selected.key() && !selectedByAgent) {
             pendingTabs.add("selected tab changed from " + wasSelected.name() + " to " + selected.document().name());
         }
         install(open, snapshots);

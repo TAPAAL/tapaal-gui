@@ -28,25 +28,12 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 
 /**
  * convertNet: TAPAAL's status-bar switches (timed, game, colored, stochastic). As there, the converted net is a copy in a
  * new tab and the original stays as it is; what the confirmation dialogs warn about is said in the answer instead.
  */
 final class ConvertNet {
-    /** Copies convertNet made; weak, so a closed tab is forgotten. */
-    private static final Set<PetriNetTab> COPIES = Collections.newSetFromMap(new WeakHashMap<>());
-
-    /**
-     * Whether {@code tab} is a copy convertNet made that nobody has changed since: it has no undo or redo steps. The
-     * agent may close such a tab although it was never saved, which takes its own conversion back.
-     */
-    public static boolean isUntouchedCopy(PetriNetTab tab) {
-        return COPIES.contains(tab) && tab.getUndoManager() != null
-            && tab.getUndoManager().undoableCount() == 0 && tab.getUndoManager().redoableCount() == 0;
-    }
-
     private ConvertNet() {}
 
     static Tool tool(Workspace ws) {
@@ -113,7 +100,7 @@ final class ConvertNet {
         String queries = PetriNetTab.checkQueriesQuietly(tab);
         if (!queries.isEmpty()) notes.add(queries);
         tab.setNetChanged(true); // a new, unsaved net: closing it asks the user
-        COPIES.add(tab); // closeTab lets the agent close it while it is untouched
+        AgentTabs.add(tab); // closeTab lets the agent close it while it is untouched
         ws.open(tab, false); // as the status-bar switches do
         String text = "Converted " + original.getTabTitle() + " to " + type(tab.lens) + " in this new tab and selected it; the tab "
             + original.getTabTitle() + " is unchanged. The new tab is not saved.\n" + String.join("\n", done);

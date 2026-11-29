@@ -3,12 +3,14 @@ package net.tapaal.mcp.verify;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.model.ProblemCollector;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import pipe.gui.petrinet.PetriNetTab;
 
 import javax.swing.SwingUtilities;
@@ -19,7 +21,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * verifyQueries, getVerificationResults and stopVerification. They run on the server thread (ENGINE): they start or
+ * verifyQueries, getVerificationResults, stopVerification and unfoldNet. They run on the server thread (ENGINE): they start or
  * stop a run on the EDT, then wait for results off the EDT.
  *
  * <p>Answer format:
@@ -33,6 +35,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * q33 "Old": error: verifydtapn is not set up in TAPAAL; ...
  * Call getVerificationResults r3 to wait for the rest.
  * </pre>
+ *
+ * <p>unfoldNet starts an unfolding run ({@link AgentUnfold}), which getVerificationResults and stopVerification take
+ * like any run. Its answer while it runs, and after it stopped or failed:
+ * <pre>
+ * Net: referendum-colored.tapn
+ * Run r4: unfolding referendum-colored.tapn with verifypn (partitioning: on, color fixpoint: on, symmetric variables: on): still running.
+ * Call getVerificationResults r4 to wait for it, or stopVerification r4 to stop it.
+ * </pre>
+ * Once it has finished, the answer is about the new tab, like convertNet's: its "Net:" line, the run with "finished in
+ * 1.20 s; the unfolded net is in this new tab, which is selected. ...", notes, the open tabs, the getModel summary
+ * without elements and the net's problems.
  */
 public final class VerifyingTools {
     public static final String GROUP = "verifying";
@@ -45,7 +58,7 @@ public final class VerifyingTools {
     private static final String WAIT_SCHEMA = "\"waitSeconds\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_WAIT_SECONDS
         + ", \"default\": " + DEFAULT_WAIT_SECONDS + ", \"description\": \"How long to wait for results before answering with what is "
         + "done so far (0 answers at once). The run goes on either way.\"}";
-    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries.";
+    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries or unfoldNet.";
 
     private VerifyingTools() {}
 
@@ -79,7 +92,8 @@ public final class VerifyingTools {
                 }),
             new Tool("getVerificationResults", GROUP,
                 "Waits for the results of a verification run started by verifyQueries and answers in the same form: each "
-                    + "query's result, or still running / queued. Call it again while queries are still running.",
+                    + "query's result, or still running / queued. Call it again while queries are still running. For an "
+                    + "unfolding started by unfoldNet it answers as unfoldNet does.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the latest run.\"}, " + WAIT_SCHEMA
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
@@ -89,7 +103,8 @@ public final class VerifyingTools {
                 }),
             new Tool("stopVerification", GROUP,
                 "Stops a verification run: the engine working on a query is killed, and queued queries are not verified. "
-                    + "Answers what finished before and what was stopped.",
+                    + "Answers what finished before and what was stopped. Also stops an unfolding started by unfoldNet; no tab "
+                    + "is opened then.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the run going on.\"}}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
@@ -108,8 +123,44 @@ public final class VerifyingTools {
                     String done = waitFor(run, STOP_WAIT_MILLIS) ? "Stopped run " + run.id() + "."
                         : "Asked run " + run.id() + " to stop, but its engine has not ended yet.";
                     return ToolResult.ok(waitAndRender(run, 0, done));
+                }),
+            new Tool("unfoldNet", GROUP,
+                "Unfolds the selected colored net into an equivalent net without colors, as TAPAAL's Unfold net does, with its "
+                    + "engine (verifypn, or verifydtapn for timed nets). The unfolded net opens in a new tab named like "
+                    + "referendum-colored-unfolded.tapn and is selected; the original tab is not changed. The new tab is not "
+                    + "saved; only the user can save it, and you may close it with closeTab while nothing in it has changed. It "
+                    + "runs like a verification: a quick unfolding answers in the same call with the new tab's summary; a longer "
+                    + "one goes on in TAPAAL after waitSeconds (the user sees it with a Stop button), and you fetch its result "
+                    + "with getVerificationResults and stop it with stopVerification. Only one run (verification or unfolding) "
+                    + "goes at a time, and the net cannot be edited while it runs. The three options are those of TAPAAL's "
+                    + "unfold dialog and apply to untimed nets only.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"partitioning\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Partition the colors "
+                    + "into the classes the net distinguishes (fewer unfolded places and transitions).\"}, "
+                    + "\"colorFixpoint\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Compute which colors "
+                    + "can reach each place and leave out the rest.\"}, "
+                    + "\"symmetricVars\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Bind symmetric "
+                    + "variables only once (fewer unfolded transitions).\"}, "
+                    + WAIT_SCHEMA + "}, \"additionalProperties\": false}",
+                ThreadMark.ENGINE,
+                args -> {
+                    VerificationRunner.Run run = onEdt(() -> {
+                        PetriNetTab tab = workspace.selectedTab();
+                        try {
+                            return runner.startUnfolding(tab, flag(args, "partitioning"), flag(args, "colorFixpoint"), flag(args, "symmetricVars"));
+                        } catch (ToolException e) {
+                            throw new ToolException(ReadingTools.header(NetDocument.fromTab(tab)) + e.getMessage());
+                        }
+                    });
+                    return ToolResult.ok(waitAndRender(run, waitMillis(args), null));
                 })
         );
+    }
+
+    /** A boolean option of unfoldNet; true (as in TAPAAL's unfold dialog) when left out. */
+    private static boolean flag(Map<String, Object> args, String name) {
+        Object value = args.get(name);
+        return value == null || (Boolean) value;
     }
 
     /** Runs {@code call}; a refusal it throws starts with the selected net's "Net:" line, like every answer. */
@@ -188,7 +239,8 @@ public final class VerifyingTools {
     }
 
     /** The answer for a run, as in the class comment. Call on the EDT. */
-    static String render(VerificationRunner.Run run, String firstLine) {
+    static String render(VerificationRunner.Run run, String firstLine) throws ToolException {
+        if (run.isUnfolding()) return renderUnfolding(run, firstLine);
         PetriNetTab tab = run.tab();
         StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
         if (firstLine != null) out.append(firstLine).append('\n');
@@ -199,6 +251,40 @@ public final class VerifyingTools {
             unfinished |= o.status() == QueryOutcome.Status.QUEUED || o.status() == QueryOutcome.Status.RUNNING;
         }
         if (unfinished) out.append("Call getVerificationResults ").append(run.id()).append(" to wait for the rest.\n");
+        return out.toString();
+    }
+
+    /** The answer for an unfolding run, as in the class comment. Call on the EDT. */
+    private static String renderUnfolding(VerificationRunner.Run run, String firstLine) throws ToolException {
+        AgentUnfold u = run.unfold;
+        PetriNetTab original = run.tab();
+        String what = "Run " + run.id() + ": unfolding " + run.netName() + " " + u.how(run.tabLens().isTimed());
+        PetriNetTab unfolded = u.unfolded();
+        if (unfolded != null && !u.workspace().allTabs().contains(unfolded)) unfolded = null; // closed since
+        if (u.status() == AgentUnfold.Status.FINISHED && unfolded != null) {
+            String took = String.format(java.util.Locale.ROOT, "%.2f s", u.millis() / 1000.0);
+            String done = (firstLine == null ? "" : firstLine + "\n") + what + ": finished in " + took + "; the unfolded net "
+                + (u.selected() ? "is in this new tab, which is selected" : "is in this new tab, which is not selected as another "
+                + "tab was selected when it opened (selectTab " + unfolded.getTabTitle() + " to work on it)") + ". The tab "
+                + run.netName() + " is unchanged. The new tab is not saved; only the user can save it. You may close it with "
+                + "closeTab while nothing in it has changed.";
+            List<String> notes = new ArrayList<>(u.notes());
+            if (!unfolded.network().isNetDrawable() && unfolded.network().paintNet()) {
+                notes.add("The net is too big for TAPAAL to draw well; the user may want to save it and open it again.");
+            }
+            NetDocument doc = NetDocument.fromTab(unfolded);
+            return WorkspaceTools.answer(u.workspace(), unfolded, done, notes)
+                + ProblemCollector.render(ProblemCollector.collect(doc, u.workspace().ids(doc)), doc.components().size() > 1);
+        }
+        StringBuilder out = new StringBuilder(original != null ? ReadingTools.header(NetDocument.fromTab(original)) : "Net: " + run.netName() + " (closed)\n");
+        if (firstLine != null) out.append(firstLine).append('\n');
+        out.append(what).append(": ").append(switch (u.status()) {
+            case RUNNING -> "still running.\nCall getVerificationResults " + run.id() + " to wait for it, or stopVerification "
+                + run.id() + " to stop it.";
+            case FINISHED -> "finished; its tab " + u.unfoldedName() + " has been closed since.";
+            case STOPPED -> "stopped; no tab was opened.";
+            case ERROR -> "error: " + u.error();
+        }).append('\n');
         return out.toString();
     }
 

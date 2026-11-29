@@ -95,64 +95,25 @@ public class UnfoldNet extends SwingWorker<String, Void> {
             return error.toString();
         }
         try {
-            TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
-            ArrayList<Template> templates = new ArrayList<>(1);
-            ArrayList<TAPNQuery> queries = new ArrayList<>(1);
-
-            network.add(transformedModel.value1());
-            for (ColorType ct : model.colorTypes()) {
-                network.add(ct);
-            }
-            for (Variable variable: model.variables()) {
-                network.add(variable);
-            }
-            network.setRealConstants(model.realConstants());
-            templates.add(new Template(transformedModel.value1(), composer.getGuiModel(), new Zoomer()));
-            if(lens.isTimed()){
-                TimedArcPetriNetNetworkWriter writerTACPN = new TimedArcPetriNetNetworkWriter(network, templates, queries, model.constants(), lens);
-                writerTACPN.savePNML(modelFile, false);
-            } else{
-                var guiModels = new HashMap<TimedArcPetriNet, DataLayer>();
-                guiModels.put(transformedModel.value1(),composer.getGuiModel());
-                PNMLWriter writerTACPN = new PNMLWriter(network,guiModels, lens);
-                writerTACPN.savePNML(modelFile);
-            }
+            writeModel(transformedModel.value1(), composer.getGuiModel(), model, lens, modelFile);
         } catch (IOException | ParserConfigurationException | TransformerException e) {
             e.printStackTrace();
             error.append(e.getMessage());
             return error.toString();
         }
 
-        // XXX It seems this exists only to make sure that there is at least one query? -- kyrke 2022-05-08
-        //  was firstTemplate,fistPlace=1 changed to just be E<>true, to fix issue #1971420
-        List<TAPNQuery> clonedQueries = new Vector<>();
-        TCTLEFNode efNode = new TCTLEFNode(new TCTLTrueNode());
-        TAPNQuery test = new TAPNQuery("placeholder", 1000, efNode, null, null, null, false, false, false, false, null, null, lens.isColored());
-        mapQueryToNewNames(test, transformedModel.value2());
-        clonedQueries.add(test);
+        List<TAPNQuery> clonedQueries = placeholderQueries(transformedModel.value2(), lens);
 
         ProcessRunner runner;
         try{
-            PrintStream queryStream = new PrintStream(queryFile);
-            CTLQueryVisitor XMLVisitor = new CTLQueryVisitor();
-            String formattedQueries = "";
-            for(TAPNQuery query : clonedQueries){
-                formattedQueries = XMLVisitor.getXMLQueryFor(query.getProperty(), query.getName(), lens.isGame());
-            }
-            queryStream.append(formattedQueries);
-            queryStream.close();
+            writeQueries(clonedQueries, lens, queryFile);
         } catch(FileNotFoundException e) {
             System.err.append("An error occurred while exporting the model to verifytapn. Verification cancelled.");
             error.append("An error occurred while exporting the model to verifytapn. Verification cancelled.");
             error.append(e.getMessage());
             return error.toString();
         }
-        VerificationOptions unfoldTACPNOptions;
-        if(lens.isTimed()){
-            unfoldTACPNOptions = new VerifyDTAPNUnfoldOptions(modelOut.getAbsolutePath(), queryOut.getAbsolutePath(), model.marking().size()*2, clonedQueries.size());
-        } else{
-            unfoldTACPNOptions = new VerifyPNUnfoldOptions(modelOut.getAbsolutePath(), queryOut.getAbsolutePath(), clonedQueries.size(), partition, computeColorFixpoint, symmetricVars);
-        }
+        VerificationOptions unfoldTACPNOptions = unfoldOptions(lens, model, modelOut, queryOut, clonedQueries.size(), partition, computeColorFixpoint, symmetricVars);
 
         runner = new ProcessRunner(modelChecker.getPath(), createUnfoldArgumentString(modelFile.getAbsolutePath(), queryFile.getAbsolutePath(), unfoldTACPNOptions));
         runner.run();
@@ -180,11 +141,7 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         PetriNetTab newTab;
         LoadedModel loadedModel = null;
         try {
-            if(lens.isTimed()){
-                loadedModel = new TapnEngineXmlLoader().load(fileOut);
-            } else{
-                loadedModel = new PNMLoader().load(fileOut);
-            }
+            loadedModel = loadUnfolded(fileOut, lens);
 
             if (loadedModel == null) {
                 error.append("Unfolded model could not be loaded");
@@ -219,6 +176,74 @@ public class UnfoldNet extends SwingWorker<String, Void> {
             return error.toString();
         }
         return null;
+    }
+
+    /** Writes the composed net to {@code modelFile} in the format the unfolding engine reads (verifydtapn when timed, else verifypn). */
+    public static void writeModel(TimedArcPetriNet composed, DataLayer composedGuiModel, TimedArcPetriNetNetwork model, TAPNLens lens, File modelFile)
+        throws IOException, ParserConfigurationException, TransformerException {
+        TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
+        ArrayList<Template> templates = new ArrayList<>(1);
+        ArrayList<TAPNQuery> queries = new ArrayList<>(1);
+
+        network.add(composed);
+        for (ColorType ct : model.colorTypes()) {
+            network.add(ct);
+        }
+        for (Variable variable: model.variables()) {
+            network.add(variable);
+        }
+        network.setRealConstants(model.realConstants());
+        templates.add(new Template(composed, composedGuiModel, new Zoomer()));
+        if(lens.isTimed()){
+            TimedArcPetriNetNetworkWriter writerTACPN = new TimedArcPetriNetNetworkWriter(network, templates, queries, model.constants(), lens);
+            writerTACPN.savePNML(modelFile, false);
+        } else{
+            var guiModels = new HashMap<TimedArcPetriNet, DataLayer>();
+            guiModels.put(composed, composedGuiModel);
+            PNMLWriter writerTACPN = new PNMLWriter(network,guiModels, lens);
+            writerTACPN.savePNML(modelFile);
+        }
+    }
+
+    /** The query the unfolding engine is given along with the net, named as in the composed net. */
+    public static List<TAPNQuery> placeholderQueries(NameMapping mapping, TAPNLens lens) {
+        // XXX It seems this exists only to make sure that there is at least one query? -- kyrke 2022-05-08
+        //  was firstTemplate,fistPlace=1 changed to just be E<>true, to fix issue #1971420
+        List<TAPNQuery> clonedQueries = new Vector<>();
+        TCTLEFNode efNode = new TCTLEFNode(new TCTLTrueNode());
+        TAPNQuery test = new TAPNQuery("placeholder", 1000, efNode, null, null, null, false, false, false, false, null, null, lens.isColored());
+        mapQueryToNewNames(test, mapping);
+        clonedQueries.add(test);
+        return clonedQueries;
+    }
+
+    /** Writes the queries to {@code queryFile} as the unfolding engine reads them. */
+    public static void writeQueries(List<TAPNQuery> queries, TAPNLens lens, File queryFile) throws FileNotFoundException {
+        PrintStream queryStream = new PrintStream(queryFile);
+        CTLQueryVisitor XMLVisitor = new CTLQueryVisitor();
+        String formattedQueries = "";
+        for(TAPNQuery query : queries){
+            formattedQueries = XMLVisitor.getXMLQueryFor(query.getProperty(), query.getName(), lens.isGame());
+        }
+        queryStream.append(formattedQueries);
+        queryStream.close();
+    }
+
+    /** The engine options that unfold the net into {@code modelOut}; the three flags apply to untimed nets (verifypn) only. */
+    public static VerificationOptions unfoldOptions(TAPNLens lens, TimedArcPetriNetNetwork model, File modelOut, File queryOut, int numQueries,
+                                                    boolean partition, boolean computeColorFixpoint, boolean symmetricVars) {
+        if(lens.isTimed()){
+            return new VerifyDTAPNUnfoldOptions(modelOut.getAbsolutePath(), queryOut.getAbsolutePath(), model.marking().size()*2, numQueries);
+        }
+        return new VerifyPNUnfoldOptions(modelOut.getAbsolutePath(), queryOut.getAbsolutePath(), numQueries, partition, computeColorFixpoint, symmetricVars);
+    }
+
+    /** Loads the unfolded net the engine wrote. */
+    public static LoadedModel loadUnfolded(File fileOut, TAPNLens lens) throws Exception {
+        if(lens.isTimed()){
+            return new TapnEngineXmlLoader().load(fileOut);
+        }
+        return new PNMLoader().load(fileOut);
     }
 
     /** The queries of an unfolded query file, read with the lens of the net that was unfolded (not TAPAAL's current tab). */
@@ -284,7 +309,8 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         return max - min + Constants.PLACE_TRANSITION_HEIGHT + 10;
     }
 
-    private int readUnfoldedSize(List<String> lines){
+    /** The size of the unfolded net from the engine's output: all numbers on its "Size of unfolded net:" lines added up. */
+    public static int readUnfoldedSize(List<String> lines){
         int numElements = 0;
 
         for (String line : lines) {
