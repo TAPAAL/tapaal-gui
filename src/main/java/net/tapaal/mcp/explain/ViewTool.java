@@ -87,6 +87,9 @@ public final class ViewTool {
         }
 
         TimedArcPetriNet switchedTo = null;
+        if (fit && !(tab.drawingSurface().getParent() instanceof javax.swing.JViewport)) {
+            throw new ToolException(header + "The canvas is not shown now, so it cannot be fitted to the window.");
+        }
         if (target != null) {
             Template now = tab.currentTemplate();
             if ((now == null || !components.contains(now.model())) && Highlights.showComponent(tab, components.get(0))) {

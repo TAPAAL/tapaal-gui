@@ -274,7 +274,8 @@ public final class WorkspaceTools {
         PetriNetTab tab = title == null || title.isBlank() ? ws.selectedTab() : tabTitled(ws, title);
         String name = tab.getTabTitle();
         String header = "Net: " + name + "\n";
-        if (tab.getNetChanged()) {
+        boolean untouchedCopy = ConvertNet.isUntouchedCopy(tab);
+        if (tab.getNetChanged() && !untouchedCopy) {
             throw new ToolException(header + "TAPAAL has unsaved changes in " + name + "; ask the user to save or close it. "
                 + "You cannot save, and closeTab never discards changes.");
         }
@@ -286,6 +287,7 @@ public final class WorkspaceTools {
             throw new ToolException(header + "An agent verification run is going on in " + name + "; wait for it with "
                 + "getVerificationResults, or stop it with stopVerification, before closing the tab.");
         }
+        if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet made
         ws.close(tab);
         StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
         if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();

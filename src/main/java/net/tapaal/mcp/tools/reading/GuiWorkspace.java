@@ -95,6 +95,7 @@ public final class GuiWorkspace implements Workspace {
     public void close(PetriNetTab tab) throws ToolException {
         GuiFrameController controller = TAPAALGUI.getAppGuiController();
         if (controller == null) throw new ToolException("TAPAAL has no main window.");
+        if (tab.getNetChanged()) throw new ToolException("TAPAAL has unsaved changes in " + tab.getTabTitle() + "; only the user can close it.");
         controller.closeUnchangedTab(tab);
     }
 

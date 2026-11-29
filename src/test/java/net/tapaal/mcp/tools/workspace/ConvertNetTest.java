@@ -10,6 +10,7 @@ import net.tapaal.mcp.tools.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import pipe.gui.petrinet.PetriNetTab;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,8 +77,21 @@ class ConvertNetTest {
         assertTrue(answer.contains("Type: "), answer);
         assertTrue(answer.endsWith("No problems.\n") || answer.contains("Problems ("), answer);
 
-        // the user's close of an unsaved copy asks; the agent's is refused
+        // the agent may close its own untouched copy, which takes the conversion back
+        PetriNetTab copy = ws.tab();
+        String closed = call("closeTab", Map.of());
+        assertTrue(closed.contains("Closed this tab; nothing was saved"), closed);
+        assertFalse(ws.allTabs().contains(copy));
+    }
+
+    @Test
+    void aChangedCopyCannotBeClosedByTheAgent() throws Exception {
+        convert("intro-example.tapn", Map.of("timed", false));
+        PetriNetTab copy = ws.tab();
+        call("editNet", Map.of("operations", List.of(Map.of("op", "addPlace", "name", "Extra"))));
         assertTrue(refusal("closeTab", Map.of()).contains("TAPAAL has unsaved changes in intro-example-untimed.tapn"));
+        assertTrue(ws.allTabs().contains(copy));
+        assertTrue(copy.getNetChanged());
     }
 
     @Test
