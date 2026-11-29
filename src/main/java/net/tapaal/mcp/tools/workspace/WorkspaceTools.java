@@ -33,7 +33,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * openNet, newNet, selectTab and closeTab. openNet and newNet open a net in a new tab and select it, through TAPAAL's own loading code, but report what
+ * openNet, newNet, selectTab, closeTab and convertNet ({@link ConvertNet}). openNet and newNet open a net in a new tab and select it, through TAPAAL's own loading code, but report what
  * TAPAAL would show in dialogs (loader warnings, adjusted queries, renamed .xml files) in the answer instead.
  */
 public final class WorkspaceTools {
@@ -93,7 +93,8 @@ public final class WorkspaceTools {
                     + "\"tab\": {\"type\": \"string\", \"description\": \"Title of an open tab; default: the selected tab.\"}"
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
-                args -> ToolResult.ok(closeTab(ws, (String) args.get("tab"))))
+                args -> ToolResult.ok(closeTab(ws, (String) args.get("tab")))),
+            ConvertNet.tool(ws)
         );
     }
 
@@ -296,7 +297,7 @@ public final class WorkspaceTools {
     // ---------------------------------------------------------------- answers
 
     /** "Net: tab", what was done, notes, the open tabs, then the document summary (type, components, ..., queries). */
-    private static String answer(Workspace ws, PetriNetTab tab, String done, List<String> notes) throws ToolException {
+    static String answer(Workspace ws, PetriNetTab tab, String done, List<String> notes) throws ToolException {
         NetDocument doc = NetDocument.fromTab(tab);
         StringBuilder out = new StringBuilder(ReadingTools.header(doc)).append(done).append('\n');
         for (String note : notes) out.append("Note: ").append(oneLine(note)).append('\n');

@@ -1338,34 +1338,71 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	}
 
     private void createNewAndConvertUntimed() {
-	    PetriNetTab tab = duplicateTab(new TAPNLens(false, lens.isGame(), lens.isColored(), lens.isStochastic()), "-untimed");
-        convertToUntimedTab(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(false, lens.isGame(), lens.isColored(), lens.isStochastic()), "-untimed");
     }
 
     private void createNewAndConvertNonGame() {
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), false, lens.isColored(), lens.isStochastic()), "-nongame");
-        TabTransformer.removeGameInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), false, lens.isColored(), lens.isStochastic()), "-nongame");
     }
 
     private void createNewAndConvertNonColor(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()), "-noncolored");
-        TabTransformer.removeColorInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()), "-noncolored");
     }
 
     private void createNewAndConvertColor(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), true, lens.isStochastic()), "-colored");
-        TabTransformer.addColorInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), true, lens.isStochastic()), "-colored");
     }
 
     private void createNewAndConvertNonStochastic(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), lens.isColored(), false), "-nonstochastic");
-        TabTransformer.removeDistributionInformation(tab);
-        TabTransformer.convertQueriesToOrFromSmc(tab.queries());
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), lens.isColored(), false), "-nonstochastic");
+    }
+
+    private void createNewAndConvert(TAPNLens target, String appendName) {
+        PetriNetTab tab = duplicateTab(target, appendName);
+        convertCopy(tab, target);
         guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+    }
+
+    /**
+     * Converts {@code tab}, a copy of this net written with the lens {@code target}, which differs from this net's lens
+     * in one feature: removes what the new type cannot have (or adds colors), as the status-bar switches do.
+     */
+    private void convertCopy(PetriNetTab tab, TAPNLens target) {
+        if (lens.isTimed() && !target.isTimed()) {
+            convertToUntimedTab(tab);
+        } else if (lens.isGame() && !target.isGame()) {
+            TabTransformer.removeGameInformation(tab);
+        } else if (lens.isColored() != target.isColored()) {
+            if (target.isColored()) {
+                TabTransformer.addColorInformation(tab);
+            } else {
+                TabTransformer.removeColorInformation(tab);
+            }
+        } else if (lens.isStochastic() != target.isStochastic()) {
+            if (!target.isStochastic()) {
+                TabTransformer.removeDistributionInformation(tab);
+            }
+            TabTransformer.convertQueriesToOrFromSmc(tab.queries());
+        }
+    }
+
+    /**
+     * The net converted to the lens {@code target}, which differs from this net's lens in one feature, in a new tab
+     * named like the status-bar switches name it ("-untimed", "-colored", ...) that is not opened. Shows no dialog: the
+     * loader's warnings are added to {@code warnings}, and the query check ({@link #checkQueriesQuietly}) is left to
+     * the caller. This tab is not changed.
+     */
+    public PetriNetTab convertedCopyQuietly(TAPNLens target, List<String> warnings) throws Exception {
+        String appendName;
+        if (target.isTimed() != lens.isTimed()) appendName = target.isTimed() ? "-timed" : "-untimed";
+        else if (target.isGame() != lens.isGame()) appendName = target.isGame() ? "-game" : "-nongame";
+        else if (target.isColored() != lens.isColored()) appendName = target.isColored() ? "-colored" : "-noncolored";
+        else if (target.isStochastic() != lens.isStochastic()) appendName = target.isStochastic() ? "-stochastic" : "-nonstochastic";
+        else throw new IllegalArgumentException("the lens does not change");
+        PetriNetTab tab = createNewTabQuietly(new ByteArrayInputStream(writeWithLens(target).toByteArray()), duplicateName(appendName),
+            network().paintNet(), warnings);
+        convertCopy(tab, target);
+        return tab;
     }
 
     public void createNewAndUnfoldColor(boolean partition, boolean computeColorFixpoint, boolean useSymmetricVars){
@@ -2341,6 +2378,17 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	}
 
 	public PetriNetTab duplicateTab(TAPNLens overwriteLens, String appendName) {
+        try {
+            ByteArrayOutputStream outputStream = writeWithLens(overwriteLens);
+            return createNewTabFromInputStream(new ByteArrayInputStream(outputStream.toByteArray()), duplicateName(appendName), network().paintNet());
+        } catch (Exception e1) {
+            Logger.log("Could not load model");
+            e1.printStackTrace();
+        }
+        return null;
+    }
+
+    private ByteArrayOutputStream writeWithLens(TAPNLens overwriteLens) throws Exception {
         NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
             network(),
             allTemplates(),
@@ -2348,18 +2396,11 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             network().constants(),
             overwriteLens
         );
+        return tapnWriter.savePNML();
+    }
 
-        try {
-            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
-            String composedName = getTabTitle();
-            composedName = composedName.replace(".tapn", "");
-            composedName += appendName;
-            return createNewTabFromInputStream(new ByteArrayInputStream(outputStream.toByteArray()), composedName, network().paintNet());
-        } catch (Exception e1) {
-            Logger.log("Could not load model");
-            e1.printStackTrace();
-        }
-        return null;
+    private String duplicateName(String appendName) {
+        return getTabTitle().replace(".tapn", "") + appendName;
     }
 
 	static final class CanvasPlaceDrawController extends AbstractDrawingSurfaceManager {
