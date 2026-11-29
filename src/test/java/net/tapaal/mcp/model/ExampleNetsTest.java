@@ -29,9 +29,16 @@ class ExampleNetsTest {
         } finally {
             if (grid) pipe.gui.canvas.Grid.enableGrid();
         }
-        // the file also has an annotation note, which the net built from model classes has not
+        // the file also has an annotation note, which the net built from model classes has not. Its position and width
+        // are the file's (plus the loader's 1 px); its height grows to fit the text, so it depends on the system's fonts.
+        pipe.gui.petrinet.graphicElements.AnnotationNote note = doc.templates().get(0).guiModel().getLabels()[0];
+        assertEquals(568, note.getOriginalX());
+        assertEquals(60, note.getOriginalY());
+        assertEquals(351, note.getNoteWidth());
+        assertTrue(note.getNoteHeight() >= 769, String.valueOf(note.getNoteHeight()));
         String expected = NetSummaryTest.INTRO_EXAMPLE.replace("13 arcs\n", "13 arcs, 1 note\n")
-            + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x769, box to (937, 847)\n";
+            + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x" + note.getNoteHeight()
+            + ", box to (937, " + (60 + note.getNoteHeight() + 18) + ")\n";
         assertEquals(expected, NetSummary.model(doc, new TestNets.SequentialIds(doc)));
         assertEquals("No problems.\n", check(doc));
     }
