@@ -7,6 +7,7 @@ import net.tapaal.mcp.edit.QueryOptionsTools;
 import net.tapaal.mcp.edit.ReplaceText;
 import net.tapaal.mcp.explain.HighlightTools;
 import net.tapaal.mcp.explain.Highlights;
+import net.tapaal.mcp.explain.ViewTool;
 import net.tapaal.mcp.simulate.SimulatingTools;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
@@ -60,6 +61,7 @@ public final class ToolCatalog {
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
         for (Tool tool : HighlightTools.all(workspace)) registry.register(tool);
+        registry.register(ViewTool.tool(workspace));
         return registry;
     }
 
@@ -84,7 +86,8 @@ public final class ToolCatalog {
             + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
             + "stopSimulation. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
-            + "queries and passages of query text) instead of only naming it in text. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
+            + "the window or bring an element into view. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }
