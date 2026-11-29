@@ -130,6 +130,10 @@ class HyperLtlQueryTest {
             String error = assertRefused(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"category\": \"HyperLTL\", "
                 + "\"text\": \"A T1 (G (T1.RKIP = 1))\"}]}");
             assertTrue(error.contains("does not parse") && error.contains(hint), error);
+            // the parser has no implication and blames the inner quantifier, so the hint names the missing ->
+            error = assertRefused(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"category\": \"HyperLTL\", "
+                + "\"text\": \"A T1 (A T2 ((G (T1.comp1.RKIP = T2.comp1.RKIP)) -> (G (T1.comp1.ERK = T2.comp1.ERK))))\"}]}");
+            assertTrue(error.contains("does not parse") && error.contains("there is no -> or <->, so write a -> b as !a or b"), error);
             error = assertRefused(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"text\": \"EF (RKIP >\"}]}");
             assertTrue(error.contains("does not parse") && !error.contains(hint), error);
 
