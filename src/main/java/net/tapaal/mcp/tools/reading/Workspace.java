@@ -59,6 +59,11 @@ public interface Workspace {
         throw new ToolException("TAPAAL cannot select tabs here.");
     }
 
+    /** Closes an open tab that has no unsaved changes, without asking anything. */
+    default void close(PetriNetTab tab) throws ToolException {
+        throw new ToolException("TAPAAL cannot close tabs here.");
+    }
+
     /** An open tab: {@code key} identifies it (compared with ==), {@code selected} when it is the selected tab. */
     record OpenTab(Object key, NetDocument document, boolean selected) {
     }

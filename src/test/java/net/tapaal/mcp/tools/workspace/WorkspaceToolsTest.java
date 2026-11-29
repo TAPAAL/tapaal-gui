@@ -91,6 +91,14 @@ class WorkspaceToolsTest {
         public void select(PetriNetTab tab) {
             selected = tabs.indexOf(tab);
         }
+
+        /** As a JTabbedPane: the tab after the closed one is selected, or the last one. */
+        @Override
+        public void close(PetriNetTab tab) {
+            int index = tabs.indexOf(tab);
+            tabs.remove(index);
+            if (selected > index || selected == tabs.size()) selected--;
+        }
     }
 
     @TempDir
@@ -123,12 +131,16 @@ class WorkspaceToolsTest {
 
     @Test
     void bothToolsAreWorkspaceToolsOnTheEdtAndNotUndoSteps() {
-        for (String name : List.of("openNet", "newNet")) {
+        for (String name : List.of("openNet", "newNet", "selectTab")) {
             Tool tool = registry.get(name);
             assertEquals("workspace", tool.group(), name);
             assertEquals(ThreadMark.EDT, tool.mark(), name);
             assertTrue(tool.description().contains("Not an undo step"), name);
         }
+        assertEquals("workspace", registry.get("closeTab").group());
+        assertEquals(ThreadMark.EDT, registry.get("closeTab").mark());
+        assertTrue(registry.get("closeTab").description().contains("never saves"));
+        assertTrue(ToolCatalog.instructions().contains("ask the user to save"));
         assertTrue(ToolCatalog.instructions().contains("openNet"));
         assertTrue(ReadingTools.NO_NET.contains("openNet"));
     }
@@ -282,6 +294,64 @@ class WorkspaceToolsTest {
         call("newNet", Map.of("name", "mine"));
         assertEquals("A tab named mine.tapn is already open; choose another name.", refusal("newNet", Map.of("name", "mine.tapn")));
         assertTrue(refusal("newNet", Map.of("name", "a/b")).contains("must not contain"));
+        assertEquals(1, ws.tabs.size());
+    }
+
+    // --- selectTab and closeTab ------------------------------------------------------------------------------------
+
+    @Test
+    void selectTabSelectsByTitleWithOrWithoutTapn() throws Exception {
+        call("openNet", Map.of("example", "intro-example"));
+        call("newNet", Map.of());
+        String answer = call("selectTab", Map.of("tab", "intro-example"));
+        assertTrue(answer.startsWith("Net: intro-example.tapn\nSelected this tab.\n"
+            + "Open tabs: intro-example.tapn (selected), New Petri net 1.tapn\nType: timed-arc Petri net\n"), answer);
+        assertEquals(0, ws.selected);
+        String again = call("selectTab", Map.of("tab", "INTRO-EXAMPLE.tapn"));
+        assertTrue(again.startsWith("Net: intro-example.tapn\nThis tab was already selected.\n"), again);
+        call("selectTab", Map.of("tab", "New Petri net 1.tapn"));
+        assertEquals(1, ws.selected);
+    }
+
+    @Test
+    void selectTabNamesTheOpenTabsWhenTheTitleIsUnknown() throws Exception {
+        assertEquals(ReadingTools.NO_NET, refusal("selectTab", Map.of("tab", "x")));
+        call("openNet", Map.of("example", "intro-example"));
+        call("newNet", Map.of());
+        assertEquals("There is no open tab \"intro\". Open tabs: intro-example.tapn, New Petri net 1.tapn.",
+            refusal("selectTab", Map.of("tab", "intro")));
+        assertEquals(1, ws.selected);
+    }
+
+    @Test
+    void closeTabRefusesUnsavedChangesAndClosesASavedTab() throws Exception {
+        call("openNet", Map.of("example", "intro-example"));
+        call("newNet", Map.of());
+        call("editNet", Map.of("operations", List.of(Map.of("op", "addPlace", "name", "Fresh"))));
+        PetriNetTab edited = ws.tab();
+        assertTrue(edited.getNetChanged(), "an edit marks the net as changed");
+        String refused = refusal("closeTab", Map.of());
+        assertEquals("Net: New Petri net 1.tapn\nTAPAAL has unsaved changes in New Petri net 1.tapn; ask the user to save or close it. "
+            + "You cannot save, and closeTab never discards changes.", refused);
+        assertEquals(2, ws.tabs.size());
+        assertSame(edited, ws.tab());
+
+        String closed = call("closeTab", Map.of("tab", "intro-example.tapn"));
+        assertEquals("Net: intro-example.tapn\nClosed this tab; nothing was saved or written to disk.\n"
+            + "Open tabs: New Petri net 1.tapn (selected)\n", closed);
+        assertEquals(List.of(edited), ws.tabs);
+
+        edited.setNetChanged(false); // as after the user saved it
+        assertEquals("Net: New Petri net 1.tapn\nClosed this tab; nothing was saved or written to disk.\nNo tab is open now.\n",
+            call("closeTab", Map.of()));
+        assertTrue(ws.tabs.isEmpty());
+        assertEquals(ReadingTools.NO_NET, refusal("closeTab", Map.of()));
+    }
+
+    @Test
+    void closeTabNamesTheOpenTabsWhenTheTitleIsUnknown() throws Exception {
+        call("openNet", Map.of("example", "intro-example"));
+        assertEquals("There is no open tab \"nope\". Open tabs: intro-example.tapn.", refusal("closeTab", Map.of("tab", "nope")));
         assertEquals(1, ws.tabs.size());
     }
 

@@ -10,6 +10,7 @@ import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.verify.VerificationRunner;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.swingcomponents.filebrowser.FileBrowser;
 
@@ -32,7 +33,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * openNet and newNet: they open a net in a new tab and select it, through TAPAAL's own loading code, but report what
+ * openNet, newNet, selectTab and closeTab. openNet and newNet open a net in a new tab and select it, through TAPAAL's own loading code, but report what
  * TAPAAL would show in dialogs (loader warnings, adjusted queries, renamed .xml files) in the answer instead.
  */
 public final class WorkspaceTools {
@@ -73,7 +74,26 @@ public final class WorkspaceTools {
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> ToolResult.ok(newNet(ws, (String) args.get("name"), flag(args, "timed", true), flag(args, "game", false),
-                    flag(args, "colored", false), flag(args, "stochastic", false))))
+                    flag(args, "colored", false), flag(args, "stochastic", false)))),
+            new Tool("selectTab", GROUP,
+                "Selects an open tab, as clicking it in TAPAAL's tab bar does, so the following calls act on its net. Give the "
+                    + "tab's title as getContext lists it under \"Open tabs\" (.tapn may be left out). Not an undo step. Answers "
+                    + "like openNet.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"tab\": {\"type\": \"string\", \"description\": \"Title of an open tab, e.g. \\\"intro-example.tapn\\\".\"}"
+                    + "}, \"required\": [\"tab\"], \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> ToolResult.ok(selectTab(ws, (String) args.get("tab")))),
+            new Tool("closeTab", GROUP,
+                "Closes a tab that has no unsaved changes (default: the selected tab). It never saves and never asks: a tab "
+                    + "with unsaved changes is refused, and only the user can save it or discard its changes. Also refused "
+                    + "while the tab is in simulation mode or an agent verification runs on it. Your highlights and undo "
+                    + "history in that tab go with it. Answers the open tabs afterwards.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"tab\": {\"type\": \"string\", \"description\": \"Title of an open tab; default: the selected tab.\"}"
+                    + "}, \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> ToolResult.ok(closeTab(ws, (String) args.get("tab"))))
         );
     }
 
@@ -216,6 +236,63 @@ public final class WorkspaceTools {
         return answer(ws, tab, "Created an empty net in a new tab and selected it; its component is " + component.model().name() + ".", notes);
     }
 
+    // ---------------------------------------------------------------- selectTab and closeTab
+
+    /** The open tab titled {@code title} (.tapn may be left out; case is ignored when no title matches exactly). */
+    static PetriNetTab tabTitled(Workspace ws, String title) throws ToolException {
+        String wanted = title.strip();
+        List<PetriNetTab> tabs = ws.allTabs();
+        List<String> titles = new ArrayList<>();
+        for (PetriNetTab tab : tabs) titles.add(tab.getTabTitle());
+        if (tabs.isEmpty()) throw new ToolException(ReadingTools.NO_NET);
+        for (boolean ignoreCase : new boolean[] {false, true}) {
+            List<PetriNetTab> found = new ArrayList<>();
+            for (PetriNetTab tab : tabs) {
+                String t = tab.getTabTitle();
+                boolean same = ignoreCase ? t.equalsIgnoreCase(wanted) || withoutTapn(t).equalsIgnoreCase(wanted) : t.equals(wanted) || withoutTapn(t).equals(wanted);
+                if (same) found.add(tab);
+            }
+            if (found.size() == 1) return found.get(0);
+            if (found.size() > 1) {
+                throw new ToolException(found.size() + " open tabs are titled " + found.get(0).getTabTitle()
+                    + "; the tools cannot tell them apart. Ask the user to select the one they mean.");
+            }
+        }
+        throw new ToolException("There is no open tab \"" + wanted + "\". Open tabs: " + String.join(", ", titles) + ".");
+    }
+
+    static String selectTab(Workspace ws, String title) throws ToolException {
+        if (title == null || title.isBlank()) throw new ToolException("Give tab, the title of an open tab.");
+        PetriNetTab tab = tabTitled(ws, title);
+        boolean already = ws.selectedTab() == tab;
+        if (!already) ws.select(tab);
+        return answer(ws, tab, already ? "This tab was already selected." : "Selected this tab.", List.of());
+    }
+
+    static String closeTab(Workspace ws, String title) throws ToolException {
+        PetriNetTab tab = title == null || title.isBlank() ? ws.selectedTab() : tabTitled(ws, title);
+        String name = tab.getTabTitle();
+        String header = "Net: " + name + "\n";
+        if (tab.getNetChanged()) {
+            throw new ToolException(header + "TAPAAL has unsaved changes in " + name + "; ask the user to save or close it. "
+                + "You cannot save, and closeTab never discards changes.");
+        }
+        if (tab.isInAnimationMode()) {
+            throw new ToolException(header + name + " is in simulation mode; " + (tab.simulationStartedByAgent()
+                ? "stop your simulation with stopSimulation" : "ask the user to stop the simulation") + " before closing it.");
+        }
+        if (VerificationRunner.isRunningOn(tab)) {
+            throw new ToolException(header + "An agent verification run is going on in " + name + "; wait for it with "
+                + "getVerificationResults, or stop it with stopVerification, before closing the tab.");
+        }
+        ws.close(tab);
+        StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
+        if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();
+        Workspace.EditorContext ctx = ws.context();
+        out.append("Open tabs: ").append(openTabs(ctx)).append('\n');
+        return out.toString();
+    }
+
     // ---------------------------------------------------------------- answers
 
     /** "Net: tab", what was done, notes, the open tabs, then the document summary (type, components, ..., queries). */
@@ -223,12 +300,16 @@ public final class WorkspaceTools {
         NetDocument doc = NetDocument.fromTab(tab);
         StringBuilder out = new StringBuilder(ReadingTools.header(doc)).append(done).append('\n');
         for (String note : notes) out.append("Note: ").append(oneLine(note)).append('\n');
-        Workspace.EditorContext ctx = ws.context();
-        List<String> tabs = new ArrayList<>();
-        for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
-        out.append("Open tabs: ").append(String.join(", ", tabs)).append('\n');
+        out.append("Open tabs: ").append(openTabs(ws.context())).append('\n');
         out.append(NetSummary.document(doc, ws.ids(doc)));
         return out.toString();
+    }
+
+    /** "a.tapn, b.tapn (selected)". */
+    private static String openTabs(Workspace.EditorContext ctx) {
+        List<String> tabs = new ArrayList<>();
+        for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
+        return String.join(", ", tabs);
     }
 
     private static String oneLine(String text) {

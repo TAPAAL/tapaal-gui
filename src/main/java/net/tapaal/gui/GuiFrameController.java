@@ -1,6 +1,7 @@
 package net.tapaal.gui;
 
 import dk.aau.cs.debug.Logger;
+import dk.aau.cs.util.Require;
 import net.tapaal.gui.petrinet.dialog.BatchProcessingDialog;
 import net.tapaal.gui.petrinet.smartdraw.SmartDrawDialog;
 import net.tapaal.resourcemanager.ResourceManager;
@@ -149,14 +150,24 @@ public final class GuiFrameController implements GuiFrameControllerActions{
             }
 
             if (closeNet) {
-                tab.setSafeGuiFrameActions(null);
-                tab.setGuiFrameControllerActions(null);
-                //Close the gui part first, else we get an error bug #826578
-                guiFrame.detachTabFromGuiFrame(tab);
-                tabs.remove(tab);
+                detachTab(tab);
             }
         }
 
+    }
+
+    /** Closes a tab that has no unsaved changes, without asking anything (for the MCP server, which never saves). */
+    public void closeUnchangedTab(PetriNetTab tab) {
+        Require.that(!tab.getNetChanged(), "the tab has unsaved changes");
+        detachTab(tab);
+    }
+
+    private void detachTab(PetriNetTab tab) {
+        tab.setSafeGuiFrameActions(null);
+        tab.setGuiFrameControllerActions(null);
+        //Close the gui part first, else we get an error bug #826578
+        guiFrame.detachTabFromGuiFrame(tab);
+        tabs.remove(tab);
     }
 
     //TODO: 2018-05-07 //kyrke Create CloseTab function, used to close a tab

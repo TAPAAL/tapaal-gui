@@ -91,6 +91,13 @@ public final class GuiWorkspace implements Workspace {
         controller.changeToTab(tab);
     }
 
+    @Override
+    public void close(PetriNetTab tab) throws ToolException {
+        GuiFrameController controller = TAPAALGUI.getAppGuiController();
+        if (controller == null) throw new ToolException("TAPAAL has no main window.");
+        controller.closeUnchangedTab(tab);
+    }
+
     private static List<PetriNetTab> tabs() {
         GuiFrameController controller = TAPAALGUI.getAppGuiController();
         return controller == null ? List.of() : controller.getTabs();
