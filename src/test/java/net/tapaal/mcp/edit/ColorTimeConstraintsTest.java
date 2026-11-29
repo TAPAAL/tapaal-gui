@@ -196,14 +196,16 @@ class ColorTimeConstraintsTest {
             List<ColoredTimeInvariant> ctis = new ArrayList<>(voting.getCtiList());
             ctis.add(new ColoredTimeInvariant(true, new IntBound(3), Color.STAR_COLOR));
             voting.setCtiList(ctis);
-            // age 2.5 breaks the place's <= 2 but not the kept '*' entry's <= 3 (TimedPlace.invariantFor)
-            String answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"marking\": \"1'Voters1@2.5\", "
+            // age 3 breaks the place's <= 2 but not the kept '*' entry's <= 3 (TimedPlace.invariantFor)
+            String answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"marking\": \"1'Voters1@3\", "
                 + "\"colorInvariants\": [{\"color\": \"Voters2\", \"invariant\": \"<= 5\"}]}]}");
             assertTrue(answer.contains("color invariants <= 4 for Voters1, <= 3 for * -> <= 5 for Voters2, <= 3 for *"), answer);
             assertTrue(voting.getCtiList().stream().anyMatch(c -> Color.STAR_COLOR.equals(c.getColor())), voting.getCtiList().toString());
             String error = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"colorInvariants\": "
                 + "[{\"color\": \"Voters1\", \"invariant\": \"<= 1\"}]}]}");
-            assertTrue(error.contains("a token of color Voters1 has age 2.5, which breaks the invariant <= 1"), error);
+            assertTrue(error.contains("a token of color Voters1 has age 3, which breaks the invariant <= 1"), error);
+            error = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"voting\", \"marking\": \"1'Voters1@2.5\"}]}");
+            assertTrue(error.contains("token ages in the initial marking are whole numbers, as in TAPAAL's place editor; 2.5 is not one."), error);
 
             // a new type clears the list, '*' entries too, as the place editor does
             oneStep(tab, "{\"operations\": [{\"op\": \"addColorType\", \"name\": \"Pair\", \"product\": [\"Voters\", \"Voters\"]}, "

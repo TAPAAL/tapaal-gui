@@ -85,19 +85,19 @@ class TokenAgesTest {
         TestTabs.runOnEdt(() -> {
             UndoManager undo = tab.getUndoManager();
             int steps = undo.undoableCount();
-            String text = ok(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Aged\", \"tokens\": [0, 1.5, 3, 1.5], \"invariant\": \"<= 4\"}]}");
+            String text = ok(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Aged\", \"tokens\": [0, 2, 3, 2], \"invariant\": \"<= 4\"}]}");
             TimedPlace aged = place(tab, "Aged");
-            assertEquals("[0, 1.5, 1.5, 3]", ages(aged));
+            assertEquals("[0, 2, 2, 3]", ages(aged));
             assertEquals(4, aged.numberOfTokens());
             assertEquals(steps + 1, undo.undoableCount());
-            assertTrue(text.contains(" Aged") && text.contains(", tokens 4 (1 age 0, 2 age 1.5, 1 age 3), invariant <= 4"), text);
+            assertTrue(text.contains(" Aged") && text.contains(", tokens 4 (1 age 0, 2 age 2, 1 age 3), invariant <= 4"), text);
             String model = ToolCatalog.build(TestTabs.workspace(tab)).get("getModel").handler().call(Map.of()).text();
-            assertTrue(model.contains("tokens 4 (1 age 0, 2 age 1.5, 1 age 3)"), model);
+            assertTrue(model.contains("tokens 4 (1 age 0, 2 age 2, 1 age 3)"), model);
 
             undo.undo();
             assertEquals(null, place(tab, "Aged"));
             undo.redo();
-            assertEquals("[0, 1.5, 1.5, 3]", ages(place(tab, "Aged")));
+            assertEquals("[0, 2, 2, 3]", ages(place(tab, "Aged")));
         });
     }
 
@@ -109,27 +109,27 @@ class TokenAgesTest {
             TimedPlace start = place(tab, "Start");
             String uid = Ids.of(tab.network(), start);
             int steps = undo.undoableCount();
-            String text = ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": [0, 1, 2.5]}]}");
-            assertTrue(text.contains("Updated place " + uid + " Start") && text.contains("tokens 1 -> 3 (1 age 0, 1 age 1, 1 age 2.5)"), text);
-            assertEquals("[0, 1, 2.5]", ages(start));
+            String text = ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": [0, 1, 2]}]}");
+            assertTrue(text.contains("Updated place " + uid + " Start") && text.contains("tokens 1 -> 3 (1 age 0, 1 age 1, 1 age 2)"), text);
+            assertEquals("[0, 1, 2]", ages(start));
             assertEquals(steps + 1, undo.undoableCount());
 
             undo.undo();
             assertEquals("[0]", ages(start));
             assertEquals(1, start.numberOfTokens());
             undo.redo();
-            assertEquals("[0, 1, 2.5]", ages(start));
+            assertEquals("[0, 1, 2]", ages(start));
 
             // the same ages in another order change nothing
-            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": [2.5, 0, 1.0]}]}");
+            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": [2, 0, 1]}]}");
             assertEquals(steps + 1, undo.undoableCount());
 
             // a number gives that many tokens of age 0, as the place editor does
             String reset = ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": 3}]}");
-            assertTrue(reset.contains("tokens 3 (1 age 0, 1 age 1, 1 age 2.5) -> 3"), reset);
+            assertTrue(reset.contains("tokens 3 (1 age 0, 1 age 1, 1 age 2) -> 3"), reset);
             assertEquals("[0, 0, 0]", ages(start));
             undo.undo();
-            assertEquals("[0, 1, 2.5]", ages(start));
+            assertEquals("[0, 1, 2]", ages(start));
 
             ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Start\", \"tokens\": []}]}");
             assertEquals(0, start.numberOfTokens());
@@ -151,6 +151,16 @@ class TokenAgesTest {
                 .contains("would have age 6, which breaks its invariant < 6"));
             assertTrue(refused(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"X\", \"tokens\": [3], \"invariant\": \"< 3\"}]}")
                 .contains("would have age 3, which breaks its invariant < 3"));
+            // ages are whole numbers, as in TAPAAL's place editor (the schema says so; the handler checks again)
+            Tool editNet = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet");
+            @SuppressWarnings("unchecked")
+            var fractional = (Map<String, Object>) Json.parse("{\"operations\": [{\"op\": \"update\", \"target\": \"P2\", \"tokens\": [1.5]}]}");
+            @SuppressWarnings("unchecked")
+            var editSchema = (Map<String, Object>) Json.parse(editNet.inputSchemaJson());
+            assertTrue(JsonSchema.validateArguments(editSchema, fractional).toString().contains("must be an integer; got 1.5"));
+            ToolResult direct = editNet.handler().call(fractional);
+            assertTrue(direct.isError() && direct.text().contains("token ages in the initial marking are whole numbers, as in "
+                + "TAPAAL's place editor; 1.5 is not one."), direct.text());
             // the schema keeps ages at 0 or more
             Tool tool = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet");
             @SuppressWarnings("unchecked")
@@ -177,7 +187,7 @@ class TokenAgesTest {
     void agesSurviveSavingAndLoading() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         String xml = TestTabs.onEdt(() -> {
-            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"P2\", \"tokens\": [0, 0.5, 4.25]}]}");
+            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"P2\", \"tokens\": [0, 1, 4]}]}");
             List<Template> templates = new ArrayList<>();
             tab.allTemplates().forEach(templates::add);
             var writer = new TimedArcPetriNetNetworkWriter(tab.network(), templates, tab.queries(), tab.network().constants(), tab.lens);
@@ -186,7 +196,7 @@ class TokenAgesTest {
         LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         TimedPlace p2 = null;
         for (Template t : loaded.templates()) if (t.model().getPlaceByName("P2") != null) p2 = t.model().getPlaceByName("P2");
-        assertEquals("[0, 0.5, 4.25]", ages(p2));
+        assertEquals("[0, 1, 4]", ages(p2));
     }
 
     @Test

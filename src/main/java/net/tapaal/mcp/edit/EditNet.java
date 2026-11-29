@@ -156,7 +156,7 @@ public final class EditNet {
     static final String DESCRIPTION = "Edits the selected net: runs a list of operations in order, all or none, as ONE undo step "
         + "for the user (Ctrl+Z undoes the whole call). Prefer one call with many operations over many calls. Operations "
         + "(op): addComponent {name}; addPlace {component?, name?, tokens? (a number of tokens of age 0, or in timed nets without "
-        + "colors their ages, like [0, 1.5, 3]), invariant? like \"<= 5\"}; addTransition "
+        + "colors their ages, like [0, 1, 3]; ages are whole numbers), invariant? like \"<= 5\"}; addTransition "
         + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
@@ -173,7 +173,7 @@ public final class EditNet {
         + "addColorType {name, colors: [\"red\", \"blue\"] | range: [1, 5] | product: [\"Type1\", \"Type2\"]}, "
         + "updateColorType {name, newName?, colors|range|product?}, deleteColorType {name}, addVariable {name, type}, "
         + "updateVariable {name, newName?, type?}, deleteVariable {name} (deletes are refused while used); places take type "
-        + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2.5\" gives an age), transitions guard like \"x = red "
+        + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2\" gives an age, a whole number), transitions guard like \"x = red "
         + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"). "
         + "Timed colored nets also take per-color time constraints that override invariant/interval for those colors, each "
         + "call replacing the whole list ([] clears it): places colorInvariants [{color, invariant}], input and transport "
@@ -229,8 +229,8 @@ public final class EditNet {
         + "\"height\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note height; at least what the text needs.\"}, "
         + "\"border\": {\"type\": \"boolean\", \"description\": \"Whether a note has a border.\"}, "
         + "\"tokens\": {\"oneOf\": [{\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
-        + "{\"type\": \"array\", \"maxItems\": " + MAX_TOKENS + ", \"items\": {\"type\": \"number\", \"minimum\": 0}, "
-        + "\"description\": \"Token ages, one per token, e.g. [0, 1.5, 3] (timed nets without colors); each must keep to the place's invariant.\"}]}, "
+        + "{\"type\": \"array\", \"maxItems\": " + MAX_TOKENS + ", \"items\": {\"type\": \"integer\", \"minimum\": 0}, "
+        + "\"description\": \"Token ages as whole numbers, one per token, e.g. [0, 1, 3] (timed nets without colors); each must keep to the place's invariant.\"}]}, "
         + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
         + "\"urgent\": {\"type\": \"boolean\"}, "
         + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"]}, "
@@ -1685,7 +1685,7 @@ public final class EditNet {
         requireTimed("token ages; give tokens as a number");
         if (tab.lens.isColored()) {
             throw new ToolException("tokens as a list of ages is for timed nets without colors; in a colored net give the ages in "
-                + "marking, like \"1'red@1.5\".");
+                + "marking, like \"1'red@2\".");
         }
         if (list.size() > MAX_TOKENS) throw new ToolException("`tokens` may list at most " + MAX_TOKENS + " ages.");
         List<BigDecimal> ages = new ArrayList<>();
@@ -1695,6 +1695,7 @@ public final class EditNet {
             else if (value instanceof Number n && Double.isFinite(n.doubleValue())) age = new BigDecimal(n.toString());
             else throw new ToolException("`tokens` must list token ages as numbers; " + value + " is not one.");
             if (age.signum() < 0) throw new ToolException("a token age must be 0 or more, not " + age.toPlainString() + ".");
+            if (!LensFields.isWhole(age)) throw new ToolException(LensFields.WHOLE_AGES + "; " + age.toPlainString() + " is not one.");
             ages.add(age.signum() == 0 ? BigDecimal.ZERO : age);
         }
         return ages;

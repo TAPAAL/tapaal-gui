@@ -88,6 +88,13 @@ import java.util.regex.Pattern;
  * the undo commands of TAPAAL's place, transition and arc editors.
  */
 final class LensFields {
+    /** Initial token ages are whole numbers, as TAPAAL's place editor allows (its age field steps by 1, PlaceEditorPanel). */
+    static final String WHOLE_AGES = "token ages in the initial marking are whole numbers, as in TAPAAL's place editor";
+
+    static boolean isWhole(java.math.BigDecimal age) {
+        return age.signum() == 0 || age.stripTrailingZeros().scale() <= 0;
+    }
+
     private static final Set<String> COLORED = Set.of("type", "marking", "guard", "expression", "colorInvariants", "colorIntervals");
     private static final Set<String> STOCHASTIC = Set.of("distribution", "firingMode");
     private static final Set<String> GAME = Set.of("controllable");
@@ -440,7 +447,7 @@ final class LensFields {
     }
 
     /**
-     * Parses a colored marking like "2'red + 1'blue" (terms may end in @age in timed nets, like "1'red@2.5") into
+     * Parses a colored marking like "2'red + 1'blue" (terms may end in @age in timed nets, like "1'red@2") into
      * tokens and the expression the place editor stores (a sum of number-of terms).
      */
     private Marking marking(String text, ColorType ct, TimedPlace place, List<ColoredTimeInvariant> ctis) throws ToolException {
@@ -457,9 +464,10 @@ final class LensFields {
                 try {
                     age = new BigDecimal(term.substring(at + 1).strip());
                 } catch (NumberFormatException e) {
-                    throw new ToolException("marking `" + text + "`: `" + term.substring(at + 1).strip() + "` is not an age; write ages like 1'red@2.5.");
+                    throw new ToolException("marking `" + text + "`: `" + term.substring(at + 1).strip() + "` is not an age; write ages like 1'red@2.");
                 }
                 if (age.signum() < 0) throw new ToolException("marking `" + text + "`: token ages cannot be negative.");
+                if (!isWhole(age)) throw new ToolException("marking `" + text + "`: " + WHOLE_AGES + "; " + age.toPlainString() + " is not one.");
                 term = term.substring(0, at).strip();
             }
             ArcExpression parsed;
