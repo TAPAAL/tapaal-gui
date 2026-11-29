@@ -19,7 +19,16 @@ class ExampleNetsTest {
 
     @Test
     void loadedIntroExampleMatchesTheGolden() throws Exception {
-        NetDocument doc = TestNets.load("intro-example.tapn");
+        // Loading puts notes on the grid when it is on. The grid is global, and TAPAAL's MovePetriNetObjectCommand
+        // turns it on after every undo or redo of a move, so whether it is on here depends on which tests ran before.
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        pipe.gui.canvas.Grid.disableGrid();
+        NetDocument doc;
+        try {
+            doc = TestNets.load("intro-example.tapn");
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid();
+        }
         // the file also has an annotation note, which the net built from model classes has not
         String expected = NetSummaryTest.INTRO_EXAMPLE.replace("13 arcs\n", "13 arcs, 1 note\n")
             + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x769, box to (937, 847)\n";
