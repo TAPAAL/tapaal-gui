@@ -306,10 +306,18 @@ public final class NetSummary {
         return out.toString();
     }
 
-    /** Where a note is and how big, so an agent can lay notes out without guessing: "at (x, y), WxH". */
+    /**
+     * Where a note is and how big, so an agent can lay notes out without guessing: "at (x, y), WxH, box to (x2, y2)".
+     * WxH is the text area (the width and height fields); TAPAAL draws the box around it RESERVED_BORDER / 2 inside
+     * (x, y) and RESERVED_BORDER bigger ({@code Note.updateBounds}), so the box ends at (x2, y2).
+     */
     public static String noteBox(AnnotationNote n) {
-        return "at (" + n.getOriginalX() + ", " + n.getOriginalY() + "), " + n.getNoteWidth() + "x" + n.getNoteHeight();
+        return "at (" + n.getOriginalX() + ", " + n.getOriginalY() + "), " + n.getNoteWidth() + "x" + n.getNoteHeight()
+            + ", box to (" + (n.getOriginalX() + n.getNoteWidth() + NOTE_FRAME) + ", " + (n.getOriginalY() + n.getNoteHeight() + NOTE_FRAME) + ")";
     }
+
+    /** How far a note's drawn box reaches past (x, y) beyond its text area's width and height. */
+    public static final int NOTE_FRAME = pipe.gui.Constants.RESERVED_BORDER / 2 + pipe.gui.Constants.RESERVED_BORDER;
 
     /** The annotation notes drawn in component {@code c}. */
     private List<AnnotationNote> notes(TimedArcPetriNet c) {

@@ -349,7 +349,10 @@ class LayoutAndReplaceToolsTest {
     @ValueSource(strings = {"intro-example.tapn", "alternating-bit-protocol-components.tapn"})
     void replaceModelRoundTrip(String net) throws Exception {
         // as in TAPAAL, which starts with the grid on (loading places annotation notes by it)
+        // Grid is global: put it back for the tests that run after this one
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
         pipe.gui.canvas.Grid.enableGrid();
+        try {
         PetriNetTab tab = TestTabs.load(net);
         TestTabs.runOnEdt(() -> {
             String title = tab.getTabTitle();
@@ -378,6 +381,9 @@ class LayoutAndReplaceToolsTest {
             assertEquals(withoutNoteSizes(xml), withoutNoteSizes(modelXml(tab)));
             assertGuiInSync(tab);
         });
+        } finally {
+            if (!grid) pipe.gui.canvas.Grid.disableGrid();
+        }
     }
 
     @Test
