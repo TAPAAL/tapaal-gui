@@ -22,7 +22,7 @@ class ExampleNetsTest {
         NetDocument doc = TestNets.load("intro-example.tapn");
         // the file also has an annotation note, which the net built from model classes has not
         String expected = NetSummaryTest.INTRO_EXAMPLE.replace("13 arcs\n", "13 arcs, 1 note\n")
-            + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\"\n";
+            + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x769\n";
         assertEquals(expected, NetSummary.model(doc, new TestNets.SequentialIds(doc)));
         assertEquals("No problems.\n", check(doc));
     }

@@ -1083,7 +1083,7 @@ public final class EditNet {
 
         defineAs(op, note, c, null);
         String shortText = NetSummary.noteText(text);
-        report(() -> "Added note " + uid(note) + " \"" + shortText + "\"" + where(c) + " at (" + note.getOriginalX() + ", " + note.getOriginalY() + ").",
+        report(() -> "Added note " + uid(note) + " \"" + shortText + "\"" + where(c) + " " + NetSummary.noteBox(note) + ".",
             "Added note \"" + shortText + "\"" + where(c) + " (deleted again later in this call).");
     }
 

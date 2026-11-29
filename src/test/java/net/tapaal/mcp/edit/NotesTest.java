@@ -173,7 +173,7 @@ class NotesTest {
             assertEquals("The sender resends\nafter a timeout.", note.getText());
             assertTrue(note.isShowingBorder());
             assertTrue(answer[0].contains("\nAdded note " + n + " \"The sender resends after a timeout.\" at (" + note.getOriginalX() + ", "
-                + note.getOriginalY() + ").\nAdded: hint → " + n + "\n"), answer[0]);
+                + note.getOriginalY() + "), " + note.getNoteWidth() + "x" + note.getNoteHeight() + ".\nAdded: hint → " + n + "\n"), answer[0]);
 
             // without x and y, the note goes below everything drawn
             for (PetriNetObject o : layer.getPetriNetObjects()) {
@@ -202,7 +202,7 @@ class NotesTest {
                 + "\"x\": 300, \"y\": 450, \"width\": 120, \"height\": 80, \"border\": false}]}");
             AnnotationNote note = template(tab, "Receiver").guiModel().getLabels()[1];
             assertEquals(new NoteEditCommand.State("Acks", 300, 450, 120, 80, false), NoteEditCommand.State.of(note));
-            assertTrue(answer.contains("\nAdded note " + uid(tab, note) + " \"Acks\" in Receiver at (300, 450).\n"), answer);
+            assertTrue(answer.contains("\nAdded note " + uid(tab, note) + " \"Acks\" in Receiver at (300, 450), 120x80.\n"), answer);
 
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"addNote\", \"text\": \"  \"}]}").contains("`text` is missing"));
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"addNote\", \"component\": \"Sender\", \"text\": \"a\", \"x\": 5}]}")
@@ -291,7 +291,9 @@ class NotesTest {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol.tapn");
         TestTabs.runOnEdt(() -> {
             String n = uid(tab, onlyNote(tab, "Protocol"));
-            String line = "Notes (1):\n  " + n + " \"Classical Alternating Bit Protocol with timeouts for resend…\"\n";
+            AnnotationNote note = onlyNote(tab, "Protocol");
+            String line = "Notes (1):\n  " + n + " \"Classical Alternating Bit Protocol with timeouts for resend…\" at ("
+                + note.getOriginalX() + ", " + note.getOriginalY() + "), " + note.getNoteWidth() + "x" + note.getNoteHeight() + "\n";
             String component = call(tab, "getComponent", "{\"component\": \"Protocol\"}").text();
             assertTrue(component.endsWith(line), component);
             String model = call(tab, "getModel", "{}").text();

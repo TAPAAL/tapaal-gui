@@ -301,9 +301,14 @@ public final class NetSummary {
         List<AnnotationNote> notes = notes(c);
         if (!notes.isEmpty()) {
             out.append("Notes (").append(notes.size()).append("):\n");
-            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\"\n");
+            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
         }
         return out.toString();
+    }
+
+    /** Where a note is and how big, so an agent can lay notes out without guessing: "at (x, y), WxH". */
+    public static String noteBox(AnnotationNote n) {
+        return "at (" + n.getOriginalX() + ", " + n.getOriginalY() + "), " + n.getNoteWidth() + "x" + n.getNoteHeight();
     }
 
     /** The annotation notes drawn in component {@code c}. */
