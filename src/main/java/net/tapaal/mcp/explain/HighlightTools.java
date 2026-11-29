@@ -36,11 +36,11 @@ public final class HighlightTools {
         return List.of(
             new Tool("highlight", GROUP,
                 "Points at things in TAPAAL while you explain the net: each item gets a numbered badge (1, 2, 3, ...) next to "
-                    + "its place, transition or arc on the canvas, on its query in the query list, or in the canvas corner "
+                    + "its place, transition, arc or note on the canvas, on its query in the query list, or in the canvas corner "
                     + "for a component, and its note is listed in the Agent highlights panel beside the canvas under the "
                     + "item's name, id and component, where the user can click it to show the element; so the note need not "
                     + "repeat the name. A target is an element (id like p12, t5, a7, or a name, or "
-                    + "Component.Name), a component (c1 or its name), a query (q2 or its name), or a passage of a query's "
+                    + "Component.Name), an annotation note (n4), a component (c1 or its name), a query (q2 or its name), or a passage of a query's "
                     + "text as {\"query\": \"q2\", \"text\": \"EF\"}. mode=replace (default) removes your earlier highlights, "
                     + "add appends with the next numbers. With replace, when none of the items is on the component shown, "
                     + "the canvas switches to the component of the first item drawn in one; add never switches it. Highlights are "

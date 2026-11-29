@@ -5,8 +5,10 @@ import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedTransition;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.tools.ToolException;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,19 +19,20 @@ import java.util.regex.Pattern;
 
 /**
  * Resolves what an agent wrote (a uid like p12, a name unique in the document, or Component.Name) to an element.
+ * Annotation notes have no names; they are found by uid (n4) only.
  * Failures are {@link ToolException}s whose message lists the valid choices.
  */
 public final class ElementResolver {
     /** Choices listed in an error message. */
     public static final int MAX_CHOICES = 30;
-    private static final Pattern UID = Pattern.compile("^[ptsacq][0-9]+$");
+    private static final Pattern UID = Pattern.compile("^[ptsacqn][0-9]+$");
 
     public enum Kind {
         PLACE("place", "places"),
         TRANSITION("transition", "transitions"),
         ARC("arc", "arcs"),
         QUERY("query", "queries"),
-        /** A place, transition, shared transition, arc or component. */
+        /** A place, transition, shared transition, arc, component or annotation note. */
         ELEMENT("element", "elements");
 
         final String singular;
@@ -43,7 +46,7 @@ public final class ElementResolver {
 
     /**
      * @param element   the model object (TimedPlace incl. SharedPlace, TimedTransition, SharedTransition, an arc,
-     *                  TimedArcPetriNet, or TAPNQuery)
+     *                  TimedArcPetriNet, or TAPNQuery), or an AnnotationNote (a drawn object)
      * @param component the component the element was found in; null for shared places/transitions, components and queries
      */
     public record Resolved(Object element, TimedArcPetriNet component, String uid) {
@@ -218,6 +221,12 @@ public final class ElementResolver {
                 c.transportArcs().forEach(a -> result.add(new Resolved(a, c, ids.of(a))));
             }
         }
+        if (kind == Kind.ELEMENT) {
+            for (Template t : doc.templates()) {
+                if (t.guiModel() == null) continue;
+                for (AnnotationNote n : t.guiModel().getLabels()) result.add(new Resolved(n, t.model(), ids.of(n)));
+            }
+        }
         if (kind == Kind.QUERY) {
             for (TAPNQuery q : doc.queries()) result.add(new Resolved(q, null, ids.ofQuery(q)));
         }
@@ -239,6 +248,7 @@ public final class ElementResolver {
         if (element instanceof SharedTransition) return "shared transition";
         if (element instanceof TimedArcPetriNet) return "component";
         if (element instanceof TAPNQuery) return "query";
+        if (element instanceof AnnotationNote) return "note";
         return "arc";
     }
 

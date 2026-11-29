@@ -7,6 +7,7 @@ import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ToolException;
 import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.tapn.TimedInhibitorArcComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedInputArcComponent;
@@ -58,7 +59,7 @@ public final class GuiWorkspace implements Workspace {
         return result;
     }
 
-    /** The model object a drawn place, transition or arc shows, or null for anything else. */
+    /** The model object a drawn place, transition or arc shows, the note itself for an annotation note, or null for anything else. */
     public static Object underlying(PetriNetObject o) {
         if (o instanceof TimedPlaceComponent p) return p.underlyingPlace();
         if (o instanceof TimedTransitionComponent t) return t.underlyingTransition();
@@ -66,6 +67,7 @@ public final class GuiWorkspace implements Workspace {
         if (o instanceof TimedInhibitorArcComponent a) return a.underlyingTimedInhibitorArc();
         if (o instanceof TimedInputArcComponent a) return a.underlyingTimedInputArc();
         if (o instanceof TimedOutputArcComponent a) return a.underlyingArc();
+        if (o instanceof AnnotationNote n) return n;
         return null;
     }
 

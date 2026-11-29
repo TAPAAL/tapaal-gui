@@ -8,7 +8,7 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery;
  * interface instead of {@link Ids} so they can run headless with any uid scheme.
  */
 public interface IdSource {
-    /** The uid of a place, transition, shared transition, arc or component (TimedArcPetriNet). */
+    /** The uid of a place, transition, shared transition, arc, component (TimedArcPetriNet) or annotation note. */
     String of(Object element);
 
     /** The uid of a query. */

@@ -13,6 +13,8 @@ import java.util.EnumMap;
 
 import javax.swing.*;
 
+import dk.aau.cs.model.tapn.HasUid;
+
 import net.tapaal.swinghelpers.DispatchEventsToParentHandler;
 import pipe.gui.TAPAALGUI;
 import pipe.gui.canvas.Grid;
@@ -27,9 +29,11 @@ import pipe.gui.petrinet.editor.AnnotationPanel;
 import pipe.gui.swingcomponents.EscapableDialog;
 import net.tapaal.gui.petrinet.undo.Command;
 
-public class AnnotationNote extends Note {
+public class AnnotationNote extends Note implements HasUid {
 
 	private boolean fillNote = true;
+	/** The note's stable id (kind n), see {@link HasUid}; a copy gets none. */
+	private String uid;
 
 	private final EnumMap<dragPoint, ResizePoint> dragPoints = new EnumMap<>(dragPoint.class);
 
@@ -401,6 +405,16 @@ public class AnnotationNote extends Note {
 		}
 	}
 	
+	@Override
+	public String getUid() {
+		return uid;
+	}
+
+	@Override
+	public void setUid(String uid) {
+		this.uid = uid;
+	}
+
 	public AnnotationNote copy() {
         return new AnnotationNote(note.getText(), getOriginalX(), getOriginalY(),	note.getWidth(), note.getHeight(), this.isShowingBorder());
 	}

@@ -55,7 +55,7 @@ public class TapnXmlLoader {
 	private boolean firstInhibitorIntervalWarning = true;
 	private boolean firstPlaceRenameWarning = true;
 	private final IdResolver idResolver = new IdResolver();
-	private static final Pattern UID_PATTERN = Pattern.compile("[ptsacq][1-9][0-9]{0,8}");
+	private static final Pattern UID_PATTERN = Pattern.compile("[ptsacqn][1-9][0-9]{0,8}");
 	/** Uid numbers from this one up are dropped, so the counter (at most this number) still fits the 9 digits accepted. */
 	private static final int MAX_UID_NUMBER = TimedArcPetriNetNetwork.MAX_UID_NUMBER;
 	private final Map<Arc, String> arcUids = new LinkedHashMap<>();
@@ -167,7 +167,7 @@ public class TapnXmlLoader {
                 messages.add(message);
             }
         }
-		repairUids(network, loadedQueries != null ? loadedQueries.getQueries() : List.of(), doc);
+		repairUids(network, loadedQueries != null ? loadedQueries.getQueries() : List.of(), templates, doc);
 		network.buildConstraints();
         network.setDefaultBound(3); // Ignores k-bounds in .tapn files
 
@@ -558,7 +558,9 @@ public class TapnXmlLoader {
 		} else {
 			borderInput = true;
 		}
-        return new AnnotationNote(text, positionXInput, positionYInput, widthInput, heightInput, borderInput);
+        AnnotationNote note = new AnnotationNote(text, positionXInput, positionYInput, widthInput, heightInput, borderInput);
+        note.setUid(uidAttribute(annotation));
+        return note;
 	}
 
 	private TimedTransitionComponent parseTransition(Element transition, TimedArcPetriNetNetwork network, TimedArcPetriNet tapn, ConstantStore constants) {
@@ -1184,9 +1186,9 @@ public class TapnXmlLoader {
 	/**
 	 * Drops malformed uids and duplicates (the first holder in document order keeps the uid), moves the uid counter
 	 * past every uid in use and past the saved counter, and then gives every element without a uid a fresh one in a
-	 * fixed order, so loading an unsaved net again gives the same uids.
+	 * fixed order, so loading an unsaved net again gives the same uids. Annotation notes of {@code templates} come last.
 	 */
-	static void repairUids(TimedArcPetriNetNetwork network, Iterable<? extends HasUid> queries, Document doc) {
+	static void repairUids(TimedArcPetriNetNetwork network, Iterable<? extends HasUid> queries, Iterable<Template> templates, Document doc) {
 		UidRepair repair = new UidRepair();
 		for (SharedPlace place : network.sharedPlaces()) repair.keep(place, 'p');
 		for (SharedTransition transition : network.sharedTransitions()) repair.keep(transition, 's');
@@ -1200,6 +1202,9 @@ public class TapnXmlLoader {
 			for (TransportArc arc : tapn.transportArcs()) repair.keep(arc, 'a');
 		}
 		for (HasUid query : queries) repair.keep(query, 'q');
+		for (Template template : templates) {
+			for (AnnotationNote note : template.guiModel().getLabels()) repair.keep(note, 'n');
+		}
 
 		int savedNextUid = 0;
 		String nextUid = doc.getDocumentElement().getAttribute("nextUid");
@@ -1208,6 +1213,9 @@ public class TapnXmlLoader {
 		}
 		network.setNextUid(Math.max(savedNextUid, repair.maxNumber + 1));
 		network.assignMissingUids(queries);
+		for (Template template : templates) {
+			for (AnnotationNote note : template.guiModel().getLabels()) network.uidOf(note, 'n');
+		}
 	}
 
 	private static class UidRepair {

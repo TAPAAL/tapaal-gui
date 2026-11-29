@@ -61,15 +61,18 @@ import net.tapaal.gui.petrinet.undo.UnshareTransitionCommand;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetSummary;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.Workspace;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.observations.Observation;
+import pipe.gui.Constants;
 import pipe.gui.canvas.Grid;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.dataLayer.DataLayer;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.Place;
@@ -81,6 +84,7 @@ import pipe.gui.petrinet.graphicElements.tapn.TimedOutputArcComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
+import pipe.gui.petrinet.undo.DeleteAnnotationNoteCommand;
 
 import java.awt.Point;
 import java.util.ArrayList;
@@ -108,10 +112,12 @@ public final class EditNet {
     /** The most tokens a place may get from one edit, and the largest coordinate (more would freeze the GUI). */
     static final int MAX_TOKENS = 10_000;
     static final int MAX_COORDINATE = 100_000;
+    /** A new note without width gets the width of its longest line, but at most this. */
+    static final int MAX_DEFAULT_NOTE_WIDTH = 240;
 
     private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*");
     private static final Pattern COMPONENT_NAME = Pattern.compile("[a-zA-Z][_a-zA-Z0-9]*");
-    private static final Pattern UID = Pattern.compile("[ptsacq][0-9]+");
+    private static final Pattern UID = Pattern.compile("[ptsacqn][0-9]+");
     private static final Pattern WORD = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private static final Map<String, List<String>> FIELDS = new LinkedHashMap<>();
@@ -121,8 +127,9 @@ public final class EditNet {
         FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "colorInvariants", "near", "x", "y"));
         FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "near", "x", "y"));
         FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "colorIntervals", "weight", "expression", "as"));
+        FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
-            "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "x", "y"));
+            "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
@@ -143,7 +150,9 @@ public final class EditNet {
         + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
-        + "weight (arc), active (component), x, y}; delete {target, alsoDeleteQueries?} (a place or transition takes its "
+        + "weight (arc), active (component), x, y}; addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
+        + "adds an annotation note (a text box on the canvas; without x and y it goes below the component's drawing); update "
+        + "a note (n4) with text, x, y, width, height, border; delete {target, alsoDeleteQueries?} (a place or transition takes its "
         + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
         + "name?}; addConstant {name, value: an integer; a real number (or real: true) makes a real constant, stochastic "
@@ -163,7 +172,7 @@ public final class EditNet {
         + "values?: [delays >= 0], randomStart?} samples from the net's value list of that name, which values define or "
         + "replace for every transition using it), weight (number, "
         + "\"inf\" or constant) and firingMode (Random|Oldest|Youngest). Games only: transitions take controllable "
-        + "(false = the environment's). Refer to elements by id (p12, t4, s2, a7, c1), by unique name, or by Component.Name; new elements can "
+        + "(false = the environment's). Refer to elements by id (p12, t4, s2, a7, c1, notes n4), by unique name, or by Component.Name; new elements can "
         + "take an \"as\" name that later operations in the same call can use. component defaults to the component shown "
         + "on the canvas. Without x and y, new places and transitions are placed next to what they connect to (or to "
         + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
@@ -176,7 +185,7 @@ public final class EditNet {
 
     static final String SCHEMA = "{\"type\": \"object\", \"properties\": {\"operations\": {\"type\": \"array\", \"minItems\": 1, "
         + "\"description\": \"The operations, run in order.\", \"items\": {\"type\": \"object\", \"properties\": {"
-        + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"update\", "
+        + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"addNote\", \"update\", "
         + "\"delete\", \"share\", \"unshare\", \"addConstant\", \"updateConstant\", \"deleteConstant\", \"addColorType\", "
         + "\"updateColorType\", \"deleteColorType\", \"addVariable\", \"updateVariable\", \"deleteVariable\"]}, "
         + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element or declaration, the new name in update and "
@@ -201,7 +210,11 @@ public final class EditNet {
         + "\"firingMode\": {\"type\": \"string\", \"enum\": [\"Random\", \"Oldest\", \"Youngest\"], \"description\": \"Stochastic nets.\"}, "
         + "\"controllable\": {\"type\": \"boolean\", \"description\": \"false: the environment fires it (games).\"}, "
         + "\"as\": {\"type\": \"string\", \"description\": \"A name later operations of this call can use for the new element.\"}, "
-        + "\"component\": {\"type\": \"string\", \"description\": \"Component (id or name) for a new place or transition.\"}, "
+        + "\"component\": {\"type\": \"string\", \"description\": \"Component (id or name) for a new place, transition or note.\"}, "
+        + "\"text\": {\"type\": \"string\", \"description\": \"Text of an annotation note (new lines allowed).\"}, "
+        + "\"width\": {\"type\": \"integer\", \"minimum\": " + Constants.ANNOTATION_MIN_WIDTH + ", \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note width; default fits the text.\"}, "
+        + "\"height\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note height; at least what the text needs.\"}, "
+        + "\"border\": {\"type\": \"boolean\", \"description\": \"Whether a note has a border.\"}, "
         + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
         + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
         + "\"urgent\": {\"type\": \"boolean\"}, "
@@ -261,6 +274,8 @@ public final class EditNet {
     /** New places and transitions without x and y, with the element given as near (or null), placed at the end. */
     private final Map<PlaceTransitionObject, PlaceTransitionObject> toPlace = new LinkedHashMap<>();
     private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
+    /** New notes without x and y, placed at the end below the drawing of their component. */
+    private final List<AnnotationNote> notesToPlace = new ArrayList<>();
 
     private final DeclarationOps declarations;
     private final LensFields lensFields;
@@ -286,6 +301,7 @@ public final class EditNet {
                     case "addPlace" -> addPlace(op);
                     case "addTransition" -> addTransition(op);
                     case "addArc" -> addArc(op);
+                    case "addNote" -> addNote(op);
                     case "update" -> update(op);
                     case "delete" -> delete(op);
                     case "share" -> share(op);
@@ -479,6 +495,7 @@ public final class EditNet {
         if (element instanceof TimedInhibitorArc a) return "inhibitor arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
         if (element instanceof TimedInputArc a) return "input arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
         if (element instanceof TimedOutputArc a) return "output arc " + uid + " (" + a.source().name() + " -> " + a.destination().name() + ")" + where(a.model());
+        if (element instanceof AnnotationNote n) return "note " + uid + " \"" + NetSummary.noteText(n.getText()) + "\"" + where(noteComponent(n));
         return uid;
     }
 
@@ -521,6 +538,14 @@ public final class EditNet {
             if (t.model() == component) return t;
         }
         throw new IllegalStateException("component " + component.name() + " has no template");
+    }
+
+    /** The component whose drawing holds {@code note}, or null if none does. */
+    private TimedArcPetriNet noteComponent(AnnotationNote note) {
+        for (Template t : tab.allTemplates()) {
+            if (t.guiModel() == note.getGuiModel()) return t.model();
+        }
+        return null;
     }
 
     TimedPlaceComponent placeObject(TimedPlace place, TimedArcPetriNet component) {
@@ -765,6 +790,54 @@ public final class EditNet {
             moveTo(object, spot.x, spot.y);
             pending.remove(object);
         }
+        Set<AnnotationNote> pendingNotes = new LinkedHashSet<>(notesToPlace);
+        for (AnnotationNote note : notesToPlace) {
+            pendingNotes.remove(note);
+            if (note.isDeleted()) continue;
+            Point spot = belowDrawing(note, pendingNotes);
+            NoteEditCommand.State now = NoteEditCommand.State.of(note);
+            // a new note: placing it directly is undone with the note
+            new NoteEditCommand.State(now.text(), spot.x, spot.y, now.width(), now.height(), now.border()).applyTo(note);
+        }
+    }
+
+    /**
+     * Where a new note goes when no position is given: below everything else drawn in its component (places,
+     * transitions with their name labels, and notes), at the left edge of the drawing.
+     */
+    private static Point belowDrawing(AnnotationNote note, Set<AnnotationNote> unplaced) {
+        int left = Integer.MAX_VALUE;
+        int bottom = Integer.MIN_VALUE;
+        for (PetriNetObject o : note.getGuiModel().getPetriNetObjects()) {
+            if (o == note || unplaced.contains(o)) continue;
+            int end;
+            if (o instanceof PlaceTransitionObject) end = o.getOriginalY() + Constants.PLACE_TRANSITION_HEIGHT + MARGIN;
+            else if (o instanceof AnnotationNote n) end = n.getOriginalY() + n.getNoteHeight() + 2 * Constants.RESERVED_BORDER;
+            else continue;
+            left = Math.min(left, o.getOriginalX());
+            bottom = Math.max(bottom, end);
+        }
+        if (left == Integer.MAX_VALUE) return new Point(STEP, STEP);
+        return snap(new Point(left, bottom + MARGIN));
+    }
+
+    /** The width a new note gets when none is given: its longest line, between the minimum and {@link #MAX_DEFAULT_NOTE_WIDTH}. */
+    private static int defaultNoteWidth(String text) {
+        AnnotationNote probe = new AnnotationNote(text, 0, 0, MAX_DEFAULT_NOTE_WIDTH, 1, true);
+        var metrics = probe.getNote().getFontMetrics(probe.getNote().getFont());
+        int longest = 0;
+        for (String line : text.split("\n", -1)) longest = Math.max(longest, metrics.stringWidth(line));
+        var insets = probe.getNote().getInsets();
+        // a little more than the text, as a text area wraps a line that just fits
+        int width = longest + insets.left + insets.right + 4;
+        return Math.max(Constants.ANNOTATION_MIN_WIDTH, Math.min(MAX_DEFAULT_NOTE_WIDTH, width));
+    }
+
+    /** The height {@code text} needs in a note {@code width} wide (lines wrap at word boundaries). */
+    private static int fittedNoteHeight(String text, int width) {
+        AnnotationNote probe = new AnnotationNote(text, 0, 0, width, 1, true);
+        probe.getNote().setSize(width, MAX_COORDINATE);
+        return probe.getNote().getPreferredSize().height;
     }
 
     private static Point snap(Point p) {
@@ -992,6 +1065,78 @@ public final class EditNet {
         throw new ToolException(describe(shared) + " is not used in component " + c.name() + ".");
     }
 
+    private void addNote(Map<?, ?> op) throws ToolException {
+        TimedArcPetriNet c = component(string(op, "component"));
+        String text = noteText(op);
+        Point at = notePosition(op, null);
+        Integer width = noteWidth(op);
+        Integer height = bounded(op, "height", MAX_COORDINATE);
+        boolean border = !Boolean.FALSE.equals(bool(op, "border"));
+        int w = width != null ? width : defaultNoteWidth(text);
+        int h = Math.max(height != null ? height : 0, fittedNoteHeight(text, w));
+
+        AnnotationNote note = new AnnotationNote(text, 0, 0, w, h, border);
+        Point position = at != null ? at : new Point(MARGIN, MARGIN);
+        new NoteEditCommand.State(text, position.x, position.y, w, h, border).applyTo(note);
+        tab.guiModelManager.addAnnotationNote(template(c).guiModel(), note);
+        if (at == null) notesToPlace.add(note);
+
+        defineAs(op, note, c, null);
+        String shortText = NetSummary.noteText(text);
+        report(() -> "Added note " + uid(note) + " \"" + shortText + "\"" + where(c) + " at (" + note.getOriginalX() + ", " + note.getOriginalY() + ").",
+            "Added note \"" + shortText + "\"" + where(c) + " (deleted again later in this call).");
+    }
+
+    /** The note text given as `text`: required, not blank. */
+    private static String noteText(Map<?, ?> op) throws ToolException {
+        Object value = op.get("text");
+        String text = value == null ? "" : value.toString().strip();
+        if (text.isEmpty()) throw new ToolException("`text` is missing; a note needs some text.");
+        return text;
+    }
+
+    /** The note width given as `width`, or null; at least TAPAAL's minimum note width. */
+    private static Integer noteWidth(Map<?, ?> op) throws ToolException {
+        Integer width = bounded(op, "width", MAX_COORDINATE);
+        if (width != null && width < Constants.ANNOTATION_MIN_WIDTH) {
+            throw new ToolException("`width` must be at least " + Constants.ANNOTATION_MIN_WIDTH + ".");
+        }
+        return width;
+    }
+
+    /** The position given by x and y (one of them may be left out when the note has a position), or null. */
+    private static Point notePosition(Map<?, ?> op, AnnotationNote current) throws ToolException {
+        Integer x = bounded(op, "x", MAX_COORDINATE);
+        Integer y = bounded(op, "y", MAX_COORDINATE);
+        if (x == null && y == null) return null;
+        if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
+        return new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY());
+    }
+
+    private void updateNote(Map<?, ?> op, AnnotationNote note, List<String> changes) throws ToolException {
+        NoteEditCommand.State old = NoteEditCommand.State.of(note);
+        String text = op.get("text") != null ? noteText(op) : old.text();
+        Point at = notePosition(op, note);
+        Integer width = noteWidth(op);
+        Integer height = bounded(op, "height", MAX_COORDINATE);
+        Boolean border = bool(op, "border");
+        int w = width != null ? width : old.width();
+        int h;
+        if (height != null) h = Math.max(height, fittedNoteHeight(text, w));
+        else if (!text.equals(old.text()) || w != old.width()) h = fittedNoteHeight(text, w);
+        else h = old.height();
+        NoteEditCommand.State next = new NoteEditCommand.State(text, at != null ? at.x : old.x(), at != null ? at.y : old.y(), w, h,
+            border != null ? border : old.border());
+        if (next.equals(old)) return;
+        execute(new NoteEditCommand(note, next));
+        if (!next.text().equals(old.text())) changes.add("text -> \"" + NetSummary.noteText(next.text()) + "\"");
+        if (next.x() != old.x() || next.y() != old.y()) changes.add("moved to (" + note.getOriginalX() + ", " + note.getOriginalY() + ")");
+        if (next.width() != old.width() || next.height() != old.height()) {
+            changes.add("size " + old.width() + "x" + old.height() + " -> " + note.getNoteWidth() + "x" + note.getNoteHeight());
+        }
+        if (next.border() != old.border()) changes.add(next.border() ? "border on" : "border off");
+    }
+
     private void update(Map<?, ?> op) throws ToolException {
         String ref = required(op, "target");
         Node node = node(ref, ElementResolver.Kind.ELEMENT);
@@ -1003,6 +1148,7 @@ public final class EditNet {
         else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y");
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
+        else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
         else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression");
         else valid = List.of("interval", "colorIntervals", "weight", "expression");
         List<String> given = new ArrayList<>();
@@ -1011,7 +1157,7 @@ public final class EditNet {
         }
         for (String field : given) {
             if (!valid.contains(field)) {
-                String kind = describe(element).replaceFirst(" [ptsac][0-9]+.*", "");
+                String kind = describe(element).replaceFirst(" [ptsacn][0-9]+.*", "");
                 throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", lensFields.applicable(element instanceof TimedTransition || element instanceof SharedTransition ? "addTransition" : "update", valid))
                     + (element instanceof SharedPlace && node.component() == null && (field.equals("x") || field.equals("y"))
                     ? " (for a position, name the place in one component, like Component.Name)" : "") + ".");
@@ -1024,6 +1170,7 @@ public final class EditNet {
         if (element instanceof TimedPlace place) updatePlace(op, node, place, changes);
         else if (element instanceof TimedTransition || element instanceof SharedTransition) updateTransition(op, element, changes);
         else if (element instanceof TimedArcPetriNet c) updateComponent(op, c, changes);
+        else if (element instanceof AnnotationNote note) updateNote(op, note, changes);
         else updateArc(op, element, changes);
         if (!changes.isEmpty()) report.add(() -> "Updated " + before + ": " + String.join(", ", changes) + ".");
     }
@@ -1202,6 +1349,9 @@ public final class EditNet {
         String line;
         if (element instanceof TimedArcPetriNet c) {
             line = deleteComponent(c, queries);
+        } else if (element instanceof AnnotationNote note) {
+            execute(new DeleteAnnotationNoteCommand(note, note.getGuiModel()));
+            line = "Deleted " + what + ".";
         } else {
             if (!queries.isEmpty()) execute(new DeleteQueriesCommand(tab, queries));
             if (element instanceof SharedPlace shared && node.component() == null) {

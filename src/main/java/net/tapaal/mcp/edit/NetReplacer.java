@@ -31,6 +31,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXParseException;
 import pipe.gui.canvas.Zoomer;
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -229,6 +230,9 @@ public final class NetReplacer {
         tab.network().setNextUid(loaded.network().nextUid());
         // the uids now in the net count as handed out, so messages about them later say "was deleted"
         tab.network().assignMissingUids(tab.queries());
+        for (Template t : tab.allTemplates()) {
+            for (AnnotationNote note : t.guiModel().getLabels()) tab.network().uidOf(note, 'n');
+        }
         return command;
     }
 
@@ -273,8 +277,8 @@ public final class NetReplacer {
     }
 
     /**
-     * The elements whose uids the XML may keep, by uid: every element and query of the document, or for a component
-     * only its own component, places, transitions and arcs.
+     * The elements whose uids the XML may keep, by uid: every element, note and query of the document, or for a
+     * component only its own component, places, transitions, arcs and notes.
      */
     private static Map<String, Object> holders(EditTransaction tx, TimedArcPetriNet only) {
         Map<String, Object> holders = new HashMap<>();
@@ -297,13 +301,17 @@ public final class NetReplacer {
             c.inhibitorArcs().forEach(elements::add);
             c.transportArcs().forEach(elements::add);
         }
+        for (Template t : tx.tab().allTemplates()) {
+            if (only != null && t.model() != only) continue;
+            elements.addAll(List.of(t.guiModel().getLabels()));
+        }
         for (HasUid e : elements) {
             if (e.getUid() != null) holders.put(e.getUid(), e);
         }
         return holders;
     }
 
-    private static final List<String> UID_TAGS = List.of("net", "place", "shared-place", "transition", "shared-transition", "arc", "query");
+    private static final List<String> UID_TAGS = List.of("net", "place", "shared-place", "transition", "shared-transition", "arc", "query", "labels");
 
     /**
      * Keeps a uid in the XML (under {@code root}, itself included) only where an element of the same kind holds it now;
@@ -345,7 +353,7 @@ public final class NetReplacer {
         }
         for (Map.Entry<String, List<Element>> entry : candidates.entrySet()) {
             Element kept = entry.getValue().get(0);
-            if ("arc".equals(kept.getTagName())) continue;
+            if ("arc".equals(kept.getTagName()) || "labels".equals(kept.getTagName())) continue;
             Set<String> names = holderNames(holders.get(entry.getKey()));
             String name = xmlName(kept);
             if (!names.contains(name)) {
@@ -386,6 +394,7 @@ public final class NetReplacer {
             case "shared-transition" -> holder instanceof SharedTransition;
             case "arc" -> holder instanceof TimedInputArc || holder instanceof TimedOutputArc || holder instanceof TransportArc;
             case "query" -> holder instanceof TAPNQuery;
+            case "labels" -> holder instanceof AnnotationNote;
             default -> false;
         };
     }

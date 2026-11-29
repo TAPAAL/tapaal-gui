@@ -193,6 +193,7 @@ public final class TestNets {
             if (e instanceof SharedTransition) return "s";
             if (e instanceof TimedTransition) return "t";
             if (e instanceof TimedArcPetriNet) return "c";
+            if (e instanceof pipe.gui.petrinet.graphicElements.AnnotationNote) return "n";
             return "a";
         }
     }

@@ -12,7 +12,9 @@ import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TransportArc;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import java.util.Optional;
 
@@ -20,16 +22,24 @@ import java.util.Optional;
  * Stable, document-unique ids ("uids") for agent tools. Contract for phase 1; implemented by the ids task.
  * A uid is a kind prefix plus a number from one counter per document: p (place, incl. shared places),
  * t (transition), s (shared transition), a (arc: input, output, inhibitor, or a whole transport arc),
- * c (component), q (query). Example: "p12". Uids are saved in the file, never change and are never reused.
+ * c (component), q (query), n (annotation note: a text box on a component's canvas). Example: "p12". Uids are saved in the file, never change and are never reused.
  * Call on the EDT.
  */
 public final class Ids {
     private Ids() {}
 
-    /** The uid of a place, transition, shared transition, arc or component of {@code net}, assigning one if it has none yet. */
+    /**
+     * The uid of a place, transition, shared transition, arc or component of {@code net}, or of an annotation note
+     * drawn in one of its components, assigning one if it has none yet. A note is a drawn object the model does not
+     * know, so for a note this only checks that it is drawn (not deleted).
+     */
     public static String of(TimedArcPetriNetNetwork net, Object element) {
         if (element instanceof TAPNQuery) {
             return of(net, (TAPNQuery) element);
+        }
+        if (element instanceof AnnotationNote note) {
+            if (!isDrawn(note)) throw new IllegalArgumentException("The note " + note.getUid() + " is not drawn in a component");
+            return net.uidOf(note, 'n');
         }
         char kind = kindOf(element);
         if (!belongsTo(net, element)) {
@@ -80,6 +90,25 @@ public final class Ids {
             default:
                 return Optional.empty();
         }
+    }
+
+    /** The annotation note with this uid in one of {@code templates}, if it exists. */
+    public static Optional<AnnotationNote> findNote(Iterable<Template> templates, String uid) {
+        if (uid == null || !uid.startsWith("n")) return Optional.empty();
+        for (Template t : templates) {
+            for (AnnotationNote note : t.guiModel().getLabels()) {
+                if (uid.equals(note.getUid())) return Optional.of(note);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isDrawn(AnnotationNote note) {
+        if (note.isDeleted() || note.getGuiModel() == null) return false;
+        for (AnnotationNote drawn : note.getGuiModel().getLabels()) {
+            if (drawn == note) return true;
+        }
+        return false;
     }
 
     private static Optional<Object> findIn(Iterable<? extends HasUid> elements, String uid) {

@@ -29,8 +29,10 @@ import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.model.tapn.Weight;
 import dk.aau.cs.model.tapn.simulation.RandomFiringMode;
 import net.tapaal.gui.petrinet.TAPNLens;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.EngineSupportOptions;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -51,6 +53,8 @@ public final class NetSummary {
     private static final int MAX_LISTED_COLORS = 30;
     private static final int MAX_NAME_PAD = 20;
     private static final int MAX_LISTED_VALUES = 10;
+    /** Note texts are shown up to this many characters. */
+    public static final int MAX_NOTE_TEXT = 60;
 
     private final NetDocument doc;
     private final IdSource ids;
@@ -80,7 +84,7 @@ public final class NetSummary {
         return new NetSummary(doc, ids).document();
     }
 
-    /** Places, transitions and arcs of one component. */
+    /** Places, transitions, arcs and annotation notes of one component. */
     public static String component(NetDocument doc, IdSource ids, TimedArcPetriNet component) {
         return new NetSummary(doc, ids).component(component);
     }
@@ -119,7 +123,9 @@ public final class NetSummary {
         for (TimedArcPetriNet c : components) {
             List<String> fields = new ArrayList<>();
             if (!c.isActive()) fields.add("inactive");
-            fields.add(plural(c.places().size(), "place") + ", " + plural(c.transitions().size(), "transition") + ", " + plural(arcCount(c), "arc"));
+            int notes = notes(c).size();
+            fields.add(plural(c.places().size(), "place") + ", " + plural(c.transitions().size(), "transition") + ", " + plural(arcCount(c), "arc")
+                + (notes == 0 ? "" : ", " + plural(notes, "note")));
             table.add(ids.of(c), c.name(), fields);
         }
         table.appendTo(out);
@@ -291,7 +297,27 @@ public final class NetSummary {
             arcs.add(ids.of(a), "transport", fields);
         }
         arcs.appendTo(out);
+
+        List<AnnotationNote> notes = notes(c);
+        if (!notes.isEmpty()) {
+            out.append("Notes (").append(notes.size()).append("):\n");
+            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\"\n");
+        }
         return out.toString();
+    }
+
+    /** The annotation notes drawn in component {@code c}. */
+    private List<AnnotationNote> notes(TimedArcPetriNet c) {
+        for (Template t : doc.templates()) {
+            if (t.model() == c && t.guiModel() != null) return List.of(t.guiModel().getLabels());
+        }
+        return List.of();
+    }
+
+    /** A note's text on one line (runs of white space become one space), cut at {@link #MAX_NOTE_TEXT} characters with "…". */
+    public static String noteText(String text) {
+        String line = text == null ? "" : text.strip().replaceAll("\\s+", " ");
+        return line.length() <= MAX_NOTE_TEXT ? line : line.substring(0, MAX_NOTE_TEXT - 1).stripTrailing() + "…";
     }
 
     private static int arcCount(TimedArcPetriNet c) {

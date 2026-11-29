@@ -20,6 +20,7 @@ import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.model.tapn.Weight;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
@@ -33,8 +34,8 @@ import java.util.Objects;
 import java.util.TreeMap;
 
 /**
- * A compact, uid-keyed description of a document at one moment: every element as its kind, name, component and
- * normalized fields, node positions, queries, constants, color types and variables. {@link #changesSince} lists what
+ * A compact, uid-keyed description of a document at one moment: every element (and annotation note) as its kind,
+ * name, component and normalized fields, node and note positions, queries, constants, color types and variables. {@link #changesSince} lists what
  * differs between two snapshots of the same document, as lines for the agent. Take it on the EDT.
  */
 public final class NetSnapshot {
@@ -119,6 +120,15 @@ public final class NetSnapshot {
                 Object element = o instanceof TimedPlaceComponent p ? p.underlyingPlace()
                     : o instanceof TimedTransitionComponent t ? t.underlyingTransition() : null;
                 if (element != null) s.positions.put(ids.of(element) + "@" + cid, o.getOriginalX() + "," + o.getOriginalY());
+            }
+            for (AnnotationNote n : template.guiModel().getLabels()) {
+                String uid = ids.of(n);
+                Map<String, String> f = new LinkedHashMap<>();
+                f.put("text", "\"" + NetSummary.noteText(n.getText()) + "\"");
+                f.put("size", n.getNoteWidth() + "x" + n.getNoteHeight());
+                f.put("border", yesNo(n.isShowingBorder()));
+                s.add(new Entry("note", uid, cid, "\"" + NetSummary.noteText(n.getText()) + "\"", List.of(), f));
+                s.positions.put(uid + "@" + cid, n.getOriginalX() + "," + n.getOriginalY());
             }
         }
         for (TAPNQuery q : doc.queries()) {

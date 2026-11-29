@@ -326,7 +326,9 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 	private void appendAnnotationNotes(Document document, DataLayer guiModel, Element NET) {
 		AnnotationNote[] labels = guiModel.getLabels();
 		for (AnnotationNote label : labels) {
-			NET.appendChild(createAnnotationNoteElement(label, document));
+			Element labelElement = createAnnotationNoteElement(label, document);
+			writeUid(labelElement, label, 'n');
+			NET.appendChild(labelElement);
 		}
 	}
 

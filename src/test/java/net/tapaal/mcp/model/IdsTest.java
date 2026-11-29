@@ -5,10 +5,12 @@ import dk.aau.cs.io.PNMLoader;
 import dk.aau.cs.io.TapnXmlLoader;
 import dk.aau.cs.io.TimedArcPetriNetNetworkWriter;
 import dk.aau.cs.model.tapn.*;
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -51,6 +53,9 @@ class IdsTest {
             for (TransportArc a : tapn.transportArcs()) elements.put(a, 'a');
         }
         for (TAPNQuery q : model.queries()) elements.put(q, 'q');
+        for (Template t : model.templates()) {
+            for (AnnotationNote n : t.guiModel().getLabels()) elements.put(n, 'n');
+        }
         return elements;
     }
 
@@ -112,7 +117,10 @@ class IdsTest {
             assertTrue(uid.matches(e.getValue() + "[1-9][0-9]*"), "uid " + uid + " of " + e.getKey());
             assertTrue(seen.add(uid), "duplicate uid " + uid);
             assertEquals(uid, Ids.of(model.network(), e.getKey()), "uids are stable");
-            assertSame(e.getKey(), Ids.find(model.network(), model.queries(), uid).orElseThrow());
+            Object found = e.getKey() instanceof AnnotationNote
+                ? Ids.findNote(model.templates(), uid).orElseThrow()
+                : Ids.find(model.network(), model.queries(), uid).orElseThrow();
+            assertSame(e.getKey(), found);
         }
         assertEquals(seen.size() + 1, model.network().nextUid());
         assertTrue(Ids.find(model.network(), model.queries(), "p999999").isEmpty());

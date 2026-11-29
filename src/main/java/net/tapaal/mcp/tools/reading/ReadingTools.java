@@ -16,6 +16,7 @@ import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,7 +54,7 @@ public final class ReadingTools {
                 "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "
                     + "shared places and transitions, constants, color types and variables, and queries, each with its id "
                     + "(like p12, t3, q1); for nets up to " + NetSummary.DETAIL_LIMIT + " places, transitions and arcs it also lists every "
-                    + "component's places, transitions and arcs, otherwise call getComponent for them. format=xml answers with "
+                    + "component's places, transitions, arcs and notes (n4), otherwise call getComponent for them. format=xml answers with "
                     + "the whole .tapn file as TAPAAL saves it (large; includes layout).",
                 "{\"type\": \"object\", \"properties\": {" + FORMAT_SCHEMA + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
@@ -63,8 +64,8 @@ public final class ReadingTools {
                 }),
             new Tool("getComponent", GROUP,
                 "Reads one component of the selected net. format=summary (default) lists its places (marking, invariant, "
-                    + "color type), transitions (urgency, guard, ...) and arcs (kind, source -> target, interval, weight, "
-                    + "expression), each with its id. format=xml answers with the component's <net> element from the .tapn "
+                    + "color type), transitions (urgency, guard, ...), arcs (kind, source -> target, interval, weight, "
+                    + "expression) and annotation notes (text boxes on the canvas, text shortened), each with its id. format=xml answers with the component's <net> element from the .tapn "
                     + "file; shared place and transition declarations are in getModel's xml.",
                 "{\"type\": \"object\", \"properties\": {\"component\": {\"type\": \"string\", "
                     + "\"description\": \"Component id (like c1) or name.\"}, " + FORMAT_SCHEMA + "}, "
@@ -126,6 +127,7 @@ public final class ReadingTools {
         if (element instanceof TransportArc a) return uid + " (" + a.source().name() + " -> " + a.transition().name() + " -> " + a.destination().name() + ")";
         if (element instanceof TimedInputArc a) return uid + " (" + a.source().name() + " -> " + a.destination().name() + ")";
         if (element instanceof TimedOutputArc a) return uid + " (" + a.source().name() + " -> " + a.destination().name() + ")";
+        if (element instanceof AnnotationNote n) return uid + " \"" + NetSummary.noteText(n.getText()) + "\"";
         return uid;
     }
 

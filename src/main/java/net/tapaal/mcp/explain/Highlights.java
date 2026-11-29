@@ -19,6 +19,7 @@ import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import pipe.gui.canvas.DrawingSurfaceImpl;
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 
 import java.util.ArrayList;
@@ -35,8 +36,9 @@ import java.util.List;
 public final class Highlights {
     /**
      * @param number    the badge number, 1, 2, ...
-     * @param target    a place, transition, shared transition, arc, component (TimedArcPetriNet) or query (TAPNQuery)
-     * @param component the component a place, transition or arc was found in; null for shared elements, components and queries
+     * @param target    a place, transition, shared transition, arc, component (TimedArcPetriNet), query (TAPNQuery)
+     *                  or annotation note (AnnotationNote)
+     * @param component the component a place, transition, arc or note was found in; null for shared elements, components and queries
      * @param passage   for a query, the passage of its text that is meant, or null for the whole query
      * @param note      the agent's note, or null
      * @param label     how the item was named when it was highlighted, like "p12 Buffer" (used once it is deleted)
@@ -137,6 +139,11 @@ public final class Highlights {
         if (target instanceof TimedInhibitorArc) return contains(c.inhibitorArcs(), target);
         if (target instanceof TimedInputArc) return contains(c.inputArcs(), target);
         if (target instanceof TimedOutputArc) return contains(c.outputArcs(), target);
+        if (target instanceof AnnotationNote) {
+            for (Template t : tab.allTemplates()) {
+                if (t.model() == c) return t.guiModel() != null && contains(java.util.List.of(t.guiModel().getLabels()), target);
+            }
+        }
         return false;
     }
 

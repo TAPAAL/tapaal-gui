@@ -4,6 +4,7 @@ import net.tapaal.gui.petrinet.Template;
 import pipe.gui.Constants;
 import pipe.gui.canvas.DrawingSurfaceImpl;
 import pipe.gui.canvas.Zoomer;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.ArcPath;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
@@ -32,8 +33,8 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Draws the numbered badges of the {@link Highlights} on the canvas, above the net: at the top right of a place or
- * transition, at the middle of an arc, and in the top left corner of the visible canvas for a highlighted component.
+ * Draws the numbered badges of the {@link Highlights} on the canvas, above the net: at the top right of a place,
+ * transition or annotation note, at the middle of an arc, and in the top left corner of the visible canvas for a highlighted component.
  * Positions are read from the drawn objects when painting, so the badges follow zoom, scrolling and moves. It takes
  * no mouse events and is left out when printing or exporting the net.
  */
@@ -130,6 +131,7 @@ public final class HighlightOverlay extends JComponent {
     /** Where a drawn object's badge is centred, in view coordinates. */
     static Point anchor(PetriNetObject o, int zoom) {
         if (o instanceof PlaceTransitionObject pt) return elementAnchor(pt.getOriginalX(), pt.getOriginalY(), zoom);
+        if (o instanceof AnnotationNote n) return noteAnchor(n.getOriginalX(), n.getOriginalY(), n.getNoteWidth(), zoom);
         if (o instanceof Arc arc) {
             ArcPath path = arc.getArcPath();
             if (path == null || path.getNumPoints() == 0) return null;
@@ -146,6 +148,15 @@ public final class HighlightOverlay extends JComponent {
      */
     static Point elementAnchor(int modelX, int modelY, int zoom) {
         return new Point(Zoomer.getZoomedValue(modelX + Constants.PLACE_TRANSITION_HEIGHT, zoom), Zoomer.getZoomedValue(modelY, zoom));
+    }
+
+    /**
+     * The badge centre of an annotation note whose box starts at model position (x, y) and holds text {@code width}
+     * wide: the box's top right corner, in view coordinates at {@code zoom} percent.
+     */
+    static Point noteAnchor(int modelX, int modelY, int width, int zoom) {
+        int border = Constants.RESERVED_BORDER;
+        return new Point(Zoomer.getZoomedValue(modelX + border / 2 + width + border, zoom), Zoomer.getZoomedValue(modelY + border / 2, zoom));
     }
 
     /**
