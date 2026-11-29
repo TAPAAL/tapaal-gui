@@ -5,7 +5,12 @@ import dk.aau.cs.TCTL.visitors.ContainsSharedPlaceVisitor;
 import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
 import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
+import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.CPN.Expressions.AddExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
+import dk.aau.cs.model.CPN.Expressions.ColorExpression;
+import dk.aau.cs.model.CPN.Expressions.DotConstantExpression;
+import dk.aau.cs.model.CPN.Expressions.NumberOfExpression;
 import dk.aau.cs.model.tapn.Bound;
 import dk.aau.cs.model.tapn.ConstantStore;
 import dk.aau.cs.model.tapn.ConstantWeight;
@@ -87,13 +92,17 @@ import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
 import pipe.gui.petrinet.undo.DeleteAnnotationNoteCommand;
 
 import java.awt.Point;
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.Vector;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -146,7 +155,8 @@ public final class EditNet {
 
     static final String DESCRIPTION = "Edits the selected net: runs a list of operations in order, all or none, as ONE undo step "
         + "for the user (Ctrl+Z undoes the whole call). Prefer one call with many operations over many calls. Operations "
-        + "(op): addComponent {name}; addPlace {component?, name?, tokens?, invariant? like \"<= 5\"}; addTransition "
+        + "(op): addComponent {name}; addPlace {component?, name?, tokens? (a number of tokens of age 0, or in timed nets without "
+        + "colors their ages, like [0, 1.5, 3]), invariant? like \"<= 5\"}; addTransition "
         + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
@@ -218,7 +228,9 @@ public final class EditNet {
         + "\"width\": {\"type\": \"integer\", \"minimum\": " + Constants.ANNOTATION_MIN_WIDTH + ", \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note width; default fits the text.\"}, "
         + "\"height\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note height; at least what the text needs.\"}, "
         + "\"border\": {\"type\": \"boolean\", \"description\": \"Whether a note has a border.\"}, "
-        + "\"tokens\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
+        + "\"tokens\": {\"oneOf\": [{\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
+        + "{\"type\": \"array\", \"maxItems\": " + MAX_TOKENS + ", \"items\": {\"type\": \"number\", \"minimum\": 0}, "
+        + "\"description\": \"Token ages, one per token, e.g. [0, 1.5, 3] (timed nets without colors); each must keep to the place's invariant.\"}]}, "
         + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
         + "\"urgent\": {\"type\": \"boolean\"}, "
         + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"]}, "
@@ -921,6 +933,7 @@ public final class EditNet {
         }
         Integer tokens = bounded(op, "tokens", MAX_TOKENS);
         lensFields.checkTokens(op, null);
+        List<BigDecimal> ages = ages(op);
         TimeInvariant invariant = op.get("invariant") == null ? null : invariant(string(op, "invariant"));
         Point at = position(op, null);
 
@@ -934,12 +947,15 @@ public final class EditNet {
             tab.getNameGenerator().updateIndices(c, name);
         }
         if (tokens != null && tokens > 0) execute(new TimedPlaceMarkingEditCommand(object, tokens));
+        if (ages != null && !ages.isEmpty()) setAges(object, ages);
         if (invariant != null && !invariant.equals(place.invariant())) execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
+        if (ages != null) checkAges(place);
         List<String> colors = lensFields.placeColors(op, place);
         if (at == null) autoPlace(op, object, c);
 
         defineAs(op, place, c, place.name());
         String details = (tokens != null && tokens > 0 ? ", " + tokens + (tokens == 1 ? " token" : " tokens") : "")
+            + (ages != null && !ages.isEmpty() ? ", tokens " + tokensText(place) : "")
             + (invariant != null && !invariant.equals(TimeInvariant.LESS_THAN_INFINITY) ? ", invariant " + invariant : "")
             + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking ")
                 .replace("color invariants none -> ", "color invariants "));
@@ -1196,14 +1212,15 @@ public final class EditNet {
             changes.add("renamed to " + name);
         }
         Integer tokens = bounded(op, "tokens", MAX_TOKENS);
-        if (tokens != null && tokens != place.numberOfTokens()) {
-            TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
-            if (c == null) {
-                List<TimedArcPetriNet> using = componentsUsing((SharedPlace) place);
-                if (using.isEmpty()) throw new ToolException(describe(place) + " is not used in any component, so it has no marking to set.");
-                c = using.get(0);
-            }
-            TimedPlaceComponent object = placeObject(place, c);
+        List<BigDecimal> ages = ages(op);
+        // as the place editor: a number of tokens for a place with aged tokens gives it that many tokens of age 0
+        if (tokens != null && hasAgedTokens(place)) ages = new ArrayList<>(Collections.nCopies(tokens, BigDecimal.ZERO));
+        if (ages != null && !sortedAges(place.tokens()).equals(sorted(ages))) {
+            String old = tokensText(place);
+            setAges(markingObject(place, node), ages);
+            changes.add("tokens " + old + " -> " + tokensText(place));
+        } else if (ages == null && tokens != null && tokens != place.numberOfTokens()) {
+            TimedPlaceComponent object = markingObject(place, node);
             int old = place.numberOfTokens();
             execute(new TimedPlaceMarkingEditCommand(object, tokens - old));
             changes.add("tokens " + old + " -> " + tokens);
@@ -1216,6 +1233,7 @@ public final class EditNet {
                 execute(new ChangedInvariantCommand(place, place.invariant(), invariant));
             }
         }
+        if (ages != null || op.get("invariant") != null) checkAges(place);
         changes.addAll(lensFields.placeColors(op, place));
         if (op.get("x") != null || op.get("y") != null) {
             TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
@@ -1648,6 +1666,98 @@ public final class EditNet {
         TimedArcPetriNet component = c;
         report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
             + (onlyHere ? " (the shared place was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
+    }
+
+    /** The drawn place whose marking an edit of {@code place} changes; for a shared place, one in a component using it. */
+    private TimedPlaceComponent markingObject(TimedPlace place, Node node) throws ToolException {
+        TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
+        if (c == null) {
+            List<TimedArcPetriNet> using = componentsUsing((SharedPlace) place);
+            if (using.isEmpty()) throw new ToolException(describe(place) + " is not used in any component, so it has no marking to set.");
+            c = using.get(0);
+        }
+        return placeObject(place, c);
+    }
+
+    /** `tokens` given as token ages (timed nets without colors), or null when it is a number or not given. */
+    private List<BigDecimal> ages(Map<?, ?> op) throws ToolException {
+        if (!(op.get("tokens") instanceof List<?> list)) return null;
+        requireTimed("token ages; give tokens as a number");
+        if (tab.lens.isColored()) {
+            throw new ToolException("tokens as a list of ages is for timed nets without colors; in a colored net give the ages in "
+                + "marking, like \"1'red@1.5\".");
+        }
+        if (list.size() > MAX_TOKENS) throw new ToolException("`tokens` may list at most " + MAX_TOKENS + " ages.");
+        List<BigDecimal> ages = new ArrayList<>();
+        for (Object value : list) {
+            BigDecimal age;
+            if (value instanceof Long || value instanceof Integer) age = BigDecimal.valueOf(((Number) value).longValue());
+            else if (value instanceof Number n && Double.isFinite(n.doubleValue())) age = new BigDecimal(n.toString());
+            else throw new ToolException("`tokens` must list token ages as numbers; " + value + " is not one.");
+            if (age.signum() < 0) throw new ToolException("a token age must be 0 or more, not " + age.toPlainString() + ".");
+            ages.add(age.signum() == 0 ? BigDecimal.ZERO : age);
+        }
+        return ages;
+    }
+
+    /**
+     * Gives the place drawn as {@code object} tokens of the given ages, as the place editor does when non-zero ages are
+     * allowed (PlaceEditorPanel.doOkColors): one ColoredPlaceMarkingEditCommand with dot tokens.
+     */
+    private void setAges(TimedPlaceComponent object, List<BigDecimal> ages) {
+        TimedPlace place = object.underlyingPlace();
+        ArrayList<TimedToken> tokens = new ArrayList<>();
+        for (BigDecimal age : ages) tokens.add(new TimedToken(place, age, ColorType.COLORTYPE_DOT.getFirstColor()));
+        ArcExpression expression = null;
+        if (!tokens.isEmpty()) {
+            Vector<ColorExpression> dot = new Vector<>();
+            dot.add(new DotConstantExpression());
+            Vector<ArcExpression> terms = new Vector<>();
+            terms.add(new NumberOfExpression(tokens.size(), dot));
+            expression = new AddExpression(terms);
+        }
+        execute(new ColoredPlaceMarkingEditCommand(new ArrayList<>(place.tokens()), tokens, place.getTokensAsExpression(), expression,
+            new Context(tab), object, new ArrayList<>(place.getCtiList()), place.getColorType(), place.numberOfTokens(), tokens.size()));
+    }
+
+    /** Refuses a token of {@code place} whose age breaks its invariant, as the place editor does (colored places: LensFields). */
+    private void checkAges(TimedPlace place) throws ToolException {
+        if (!tab.lens.isTimed() || tab.lens.isColored()) return;
+        TimeInvariant invariant = place.invariant() == null ? TimeInvariant.LESS_THAN_INFINITY : place.invariant();
+        for (TimedToken t : place.tokens()) {
+            if (!invariant.isSatisfied(t.age())) {
+                throw new ToolException("a token of " + describe(place) + " would have age " + t.age().stripTrailingZeros().toPlainString()
+                    + ", which breaks its invariant " + invariant.toString(true) + "; give ages that keep to it, or another invariant in the same operation.");
+            }
+        }
+    }
+
+    private static boolean hasAgedTokens(TimedPlace place) {
+        return place.tokens().stream().anyMatch(t -> t.age().signum() != 0);
+    }
+
+    private static List<BigDecimal> sortedAges(List<TimedToken> tokens) {
+        List<BigDecimal> ages = new ArrayList<>();
+        for (TimedToken t : tokens) ages.add(t.age());
+        return sorted(ages);
+    }
+
+    private static List<BigDecimal> sorted(List<BigDecimal> ages) {
+        List<BigDecimal> result = new ArrayList<>();
+        for (BigDecimal age : ages) result.add(age.signum() == 0 ? BigDecimal.ZERO : age.stripTrailingZeros());
+        result.sort(null);
+        return result;
+    }
+
+    /** "3", or with an aged token "3 (2 age 0, 1 age 1.5)", as getModel shows a place's tokens. */
+    private static String tokensText(TimedPlace place) {
+        List<TimedToken> tokens = place.tokens();
+        if (!hasAgedTokens(place)) return Integer.toString(tokens.size());
+        Map<BigDecimal, Integer> byAge = new TreeMap<>();
+        for (BigDecimal age : sortedAges(tokens)) byAge.merge(age, 1, Integer::sum);
+        List<String> parts = new ArrayList<>();
+        byAge.forEach((age, count) -> parts.add(count + " age " + age.toPlainString()));
+        return tokens.size() + " (" + String.join(", ", parts) + ")";
     }
 
     /**
