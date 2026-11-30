@@ -126,7 +126,8 @@ public final class VerifyingTools {
             new Tool("unfoldNet", GROUP,
                 "Unfolds the selected colored net into an equivalent net without colors, as TAPAAL's Unfold net does, with its "
                     + "engine (verifypn, or verifydtapn for timed nets). The unfolded net opens in a new tab named like "
-                    + "referendum-colored-unfolded.tapn and is selected; the original tab is not changed. The new tab is not "
+                    + "referendum-colored-unfolded.tapn and is selected; the original tab is not changed, and its queries are not "
+                    + "copied (as in TAPAAL). The new tab is not "
                     + "saved; only the user can save it, and you may close it with closeTab while nothing in it has changed. It "
                     + "runs like a verification: a quick unfolding answers in the same call with the new tab's summary; a longer "
                     + "one goes on in TAPAAL after waitSeconds (the user sees it with a Stop button), and you fetch its result "
@@ -273,6 +274,12 @@ public final class VerifyingTools {
                 + run.netName() + " is unchanged. The new tab is not saved; only the user can save it. You may close it with "
                 + "closeTab while nothing in it has changed.";
             List<String> notes = new ArrayList<>(u.notes());
+            int originalQueries = original == null ? 0 : count(original.queries());
+            if (originalQueries > 0 && count(unfolded.queries()) == 0) {
+                notes.add("As in TAPAAL's own unfold, the " + (originalQueries == 1 ? "query" : originalQueries + " queries") + " of "
+                    + run.netName() + " " + (originalQueries == 1 ? "is" : "are") + " not copied to the new tab; add them with "
+                    + "editQueries if they are needed there.");
+            }
             if (!unfolded.network().isNetDrawable() && unfolded.network().paintNet()) {
                 notes.add("The net is too big for TAPAAL to draw well; the user may want to save it and open it again.");
             }
@@ -290,6 +297,12 @@ public final class VerifyingTools {
             case ERROR -> "error: " + u.error();
         }).append('\n');
         return out.toString();
+    }
+
+    private static int count(Iterable<?> items) {
+        int n = 0;
+        for (Object ignored : items) n++;
+        return n;
     }
 
     private static String line(QueryOutcome o) {

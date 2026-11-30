@@ -307,6 +307,8 @@ class UnfoldNetToolTest {
         assertTrue(answer.contains("the unfolded net is in this new tab, which is selected. The tab referendum-colored.tapn is unchanged. "
             + "The new tab is not saved;"), answer);
         assertTrue(answer.contains("Open tabs: referendum-colored.tapn, referendum-colored-unfolded.tapn (selected)"), answer);
+        assertTrue(answer.contains("As in TAPAAL's own unfold, the 2 queries of referendum-colored.tapn are not copied to the new "
+            + "tab; add them with editQueries if they are needed there."), answer);
         assertTrue(answer.contains("Type: Petri net\n"), answer);
         assertTrue(answer.contains("No problems.") || answer.contains("Problems ("), answer);
         assertFalse(unfolded.lens.isColored());
