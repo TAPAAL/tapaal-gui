@@ -201,6 +201,9 @@ class SimulationEngineTest {
             assertEquals(0, tools.steps());
         }
         assertTrue(tools.refused("delay", Map.of("amount", 0.5)).contains("whole time units"));
+        String tokens = tools.refused("fire", Map.of("transition", some.getKey(), "tokens", Map.of("Sender", List.of(0L))));
+        assertTrue(tokens.contains("tokens cannot be chosen in a colored net: TAPAAL's engine picks the tokens of the binding"), tokens);
+        assertEquals(0, tools.steps());
 
         String fired = tools.ok("fire", Map.of("transition", some.getKey(), "binding", some.getValue()));
         assertTrue(fired.contains("Fired "), fired);

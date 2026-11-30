@@ -9,7 +9,9 @@ import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep;
 import dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace;
 import dk.aau.cs.verification.VerifyTAPN.TraceType;
 import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
@@ -533,7 +535,120 @@ class SimulatingToolsTest {
         assertTrue(followed.contains("Followed the loaded trace to step 5."), followed);
         assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
         assertTrue(sim.refused("delay", args("amount", 2L)).contains("would leave the loaded trace"));
+        assertTrue(sim.refused("fire", args("transition", "T0", "tokens", Map.of("Start", List.of(5L))))
+            .contains("A trace is loaded, and firing follows its next step with the trace's tokens; leave out tokens."));
         assertTrue(sim.refused("goToStep", args("step", 5000L)).contains("by at most " + SimulatingTools.MAX_RANDOM_STEPS + " steps"));
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    /** Sets the token ages of places of the first component with editNet, before simulating. */
+    private static void setAges(PetriNetTab tab, String placesToAgesJson) throws Exception {
+        TestTabs.runOnEdt(() -> {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ages = (Map<String, Object>) Json.parse(placesToAgesJson);
+            List<Object> operations = new ArrayList<>();
+            ages.forEach((place, tokens) -> operations.add(Map.of("op", "update", "target", place, "tokens", tokens)));
+            ToolResult r = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet").handler().call(Map.of("operations", operations));
+            assertFalse(r.isError(), r.text());
+        });
+    }
+
+    /** The ages of a place's tokens in the shown marking, sorted. */
+    private static List<String> ages(PetriNetTab tab, String place) throws Exception {
+        return TestTabs.onEdt(() -> {
+            List<BigDecimal> ages = new ArrayList<>();
+            for (TimedToken t : tab.network().activeTemplates().get(0).getPlaceByName(place).tokens()) ages.add(t.age());
+            ages.sort(null);
+            List<String> out = new ArrayList<>();
+            for (BigDecimal a : ages) out.add(a.signum() == 0 ? "0" : a.stripTrailingZeros().toPlainString());
+            return out;
+        });
+    }
+
+    @Test
+    void fireConsumesTheChosenTokensAndRefusesInvalidChoicesWithTheTokens() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        setAges(tab, "{\"Start\": [1, 2, 3]}");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        String start = placeUid(tab, "Start");
+        String t0 = uid(tab, "T0");
+
+        // after the delay the ages are 1.5, 2.5 and 3.5; the arc's interval [2, 4] allows 2.5 and 3.5, and oldest would take 3.5
+        String fired = sim.ok("fire", args("transition", "T0", "delay", 0.5, "tokens", Map.of("Start", List.of(2.5))));
+        assertTrue(fired.contains("Fired " + t0 + " T0 after a delay of 0.5 (consumes " + start + " Start (age 2.5)): now at step 2."), fired);
+        assertEquals(List.of("1.5", "3.5"), ages(tab, "Start"));
+        assertTrue(fired.contains("Token choice: oldest."), fired);
+        TAPNNetworkTimedTransitionStep step = TestTabs.onEdt(() -> (TAPNNetworkTimedTransitionStep) tab.getAnimator().getActionHistory().get(1));
+        assertEquals(0, step.getConsumedTokens().get(0).age().compareTo(new BigDecimal("2.5")));
+        assertEquals(TestTabs.onEdt(() -> tab.getAnimator().getFiringmode().getClass()), dk.aau.cs.model.tapn.simulation.OldestFiringMode.class);
+
+        // the step is in the history like any firing: back and forward again
+        sim.ok("goToStep", args("step", 0L));
+        assertEquals(List.of("1", "2", "3"), ages(tab, "Start"));
+        sim.ok("goToStep", args("step", 2L));
+        assertEquals(List.of("1.5", "3.5"), ages(tab, "Start"));
+
+        // invalid choices are refused with the place's tokens, and change nothing
+        String outside = sim.refused("fire", args("transition", "T0", "tokens", Map.of("Start", List.of(1.5))));
+        assertTrue(outside.contains("tokens: the token of age 1.5 in " + start + " Start cannot be consumed by " + t0 + " T0: "
+            + "the arc's interval [2, 4] does not allow it. Tokens of " + start + " Start now: ages 1.5, 3.5; " + t0
+            + " T0 can consume those of age 3.5."), outside);
+        String missing = sim.refused("fire", args("transition", "T0", "tokens", Map.of("Start", List.of(7L))));
+        assertTrue(missing.contains("tokens: " + start + " Start has no token of age 7 now. Tokens of " + start + " Start now: ages 1.5, 3.5"), missing);
+        String later = sim.refused("fire", args("transition", "T0", "delay", 0.5, "tokens", Map.of("Start", List.of(3.5))));
+        assertTrue(later.contains("has no token of age 3.5 after the delay of 0.5. Tokens of " + start + " Start after the delay of 0.5: ages 2, 4"), later);
+        String count = sim.refused("fire", args("transition", "T0", "tokens", Map.of("Start", List.of(3.5, 1.5))));
+        assertTrue(count.contains("tokens: " + t0 + " T0 consumes 1 token from " + start + " Start, so give 1 age, not 2."), count);
+        String notInput = sim.refused("fire", args("transition", "T0", "tokens", Map.of("P2", List.of(0L))));
+        assertTrue(notInput.contains("tokens: P2 is not an input place of " + t0 + " T0; its input places are " + start + " Start."), notInput);
+        assertTrue(sim.refused("fire", args("transition", "T0", "tokens", Map.of("Start", List.of(-1L)))).contains("must be numbers ≥ 0"));
+        assertTrue(sim.refused("fire", args("transition", "T0", "tokens", Map.of())).contains("tokens is empty"));
+        assertEquals(2, sim.steps());
+        assertEquals(List.of("1.5", "3.5"), ages(tab, "Start"));
+
+        // without tokens the token choice decides, as before: oldest
+        String oldest = sim.ok("fire", args("transition", "T0"));
+        assertTrue(oldest.contains("(consumes " + start + " Start (age 3.5))"), oldest);
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void chosenTokensWorkWithTheManualTokenChoiceAndAWeightedArc() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        setAges(tab, "{\"P5\": [0, 1, 2], \"P6\": [0, 4]}");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        TestTabs.runOnEdt(() -> tab.getAnimator().setFiringmode("Manual")); // the user's choice in the simulator
+        String p5 = placeUid(tab, "P5");
+        String p6 = placeUid(tab, "P6");
+        String t4 = uid(tab, "T4");
+        String partial = sim.refused("fire", args("transition", "T4", "tokens", Map.of("P5", List.of(0L, 2L))));
+        assertTrue(partial.contains("The token choice is manual (chosen by the user in TAPAAL), so give tokens for " + p6 + " P6 too. "
+            + "Tokens of " + p6 + " P6 now: ages 0, 4; " + t4 + " T4 can consume those of ages 0, 4."), partial);
+        assertTrue(sim.refused("fire", args("transition", "T4")).endsWith(SimulatingTools.MANUAL_TOKEN_CHOICE));
+        assertEquals(0, sim.steps());
+
+        String fired = sim.ok("fire", args("transition", "T4", "tokens", Map.of("P5", List.of(2L, 0L), "P6", List.of(4L))));
+        assertTrue(fired.contains("(consumes " + p5 + " P5 ×2 (ages 0, 2), " + p6 + " P6 (age 4))"), fired);
+        assertTrue(fired.contains("Token choice: manual (the user chose it)."), fired);
+        assertEquals(List.of("1"), ages(tab, "P5"));
+        assertEquals(List.of("0"), ages(tab, "P6"));
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void tokensAreRefusedInUntimedNets() throws Exception {
+        PetriNetTab tab = TestTabs.load("ERK.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        String enabled = TestTabs.onEdt(() -> {
+            for (TimedTransition t : tab.network().activeTemplates().get(0).transitions()) if (t.isEnabled()) return t.name();
+            return null;
+        });
+        String refused = sim.refused("fire", args("transition", enabled, "tokens", Map.of("RKIP", List.of(0L))));
+        assertTrue(refused.contains("tokens is for timed nets; in an untimed net the tokens of a place are all alike."), refused);
+        assertEquals(0, sim.steps());
         sim.ok("stopSimulation", Map.of());
     }
 

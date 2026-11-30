@@ -319,7 +319,7 @@ final class SimulationText {
         return tokens.size() + " (" + ages(tokens) + ")";
     }
 
-    private static String ages(List<TimedToken> tokens) {
+    static String ages(List<TimedToken> tokens) {
         List<TimedToken> sorted = new ArrayList<>(tokens);
         sorted.sort(Comparator.comparing(TimedToken::age));
         Map<String, Integer> byAge = new LinkedHashMap<>();

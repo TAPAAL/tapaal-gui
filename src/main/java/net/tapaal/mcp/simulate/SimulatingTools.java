@@ -10,7 +10,10 @@ import dk.aau.cs.model.tapn.TimeInterval;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.TransportArc;
+import dk.aau.cs.model.tapn.simulation.FiringMode;
 import dk.aau.cs.model.tapn.simulation.ColoredTAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.RandomDelayMode;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep;
@@ -46,6 +49,7 @@ import javax.swing.SwingUtilities;
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -100,14 +104,22 @@ public final class SimulatingTools {
                 ThreadMark.EDT, args -> onTab(workspace, SimulatingTools::stopSimulation)),
             new Tool("fire", GROUP,
                 "Fires a transition in the simulator, optionally after letting time pass (delay). Uses the token choice set by "
-                    + "startSimulation; in a colored net give the binding of its variables, or TAPAAL picks a valid one. Refused, "
-                    + "with the reason and the enabled transitions (or valid bindings), when the transition cannot fire. With a loaded "
-                    + "trace, only the trace's next step can be fired. Answers with what fired and the new state.",
+                    + "startSimulation, or in a timed net without colors the tokens you choose, as TAPAAL's manual token choice "
+                    + "does: tokens gives, per input place, the ages of the tokens to consume at the moment of firing (after the "
+                    + "delay), as many as the arc's weight; places left out use the token choice. In a colored net give the binding "
+                    + "of its variables, or TAPAAL picks a valid one (TAPAAL's engine then picks the tokens). Refused, with the reason "
+                    + "and the enabled transitions (valid bindings; the place's tokens for a token choice), when the transition cannot "
+                    + "fire. With a loaded trace, only the trace's next step can be fired. Answers with what fired (the tokens "
+                    + "consumed) and the new state.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"transition\": {\"type\": \"string\", \"description\": \"Transition id (like t3), name, or Component.Name.\"}, "
                     + "\"delay\": {\"type\": \"number\", \"minimum\": 0, \"description\": \"Time to let pass before firing (timed nets).\"}, "
                     + "\"binding\": {\"type\": \"object\", \"additionalProperties\": {\"type\": [\"string\", \"integer\"]}, "
-                    + "\"description\": \"Colored nets: the color of each variable, like {\\\"x\\\": \\\"red\\\"}.\"}}, "
+                    + "\"description\": \"Colored nets: the color of each variable, like {\\\"x\\\": \\\"red\\\"}.\"}, "
+                    + "\"tokens\": {\"type\": \"object\", \"additionalProperties\": {\"type\": \"array\", \"items\": {\"type\": \"number\", "
+                    + "\"minimum\": 0}}, \"description\": \"Timed nets without colors: the tokens to consume, per input place (id, name "
+                    + "or Component.Name), as their ages when the transition fires, like {\\\"P1\\\": [2.5]}; places left out use the "
+                    + "token choice.\"}}, "
                     + "\"required\": [\"transition\"], \"additionalProperties\": false}",
                 ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> fire(tab, args))),
             new Tool("delay", GROUP,
@@ -390,6 +402,18 @@ public final class SimulatingTools {
         String label = text.transitionLabel(transition);
         boolean colored = tab.getLens().isColored();
         if (bindingArg != null && !colored) throw new ToolException("binding is only for colored nets; this net has no colors.");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> tokensArg = (Map<String, Object>) args.get("tokens");
+        if (tokensArg != null) {
+            if (colored) {
+                throw new ToolException("tokens cannot be chosen in a colored net: TAPAAL's engine picks the tokens of the binding "
+                    + "(and in a timed net their ages); choose the colors with binding.");
+            }
+            if (!tab.getLens().isTimed()) throw new ToolException("tokens is for timed nets; in an untimed net the tokens of a place are all alike.");
+            if (animator.getTrace() != null) {
+                throw new ToolException("A trace is loaded, and firing follows its next step with the trace's tokens; leave out tokens.");
+            }
+        }
         if (delay.signum() > 0 && !tab.getLens().isTimed()) {
             throw new ToolException("This net is untimed, so time does not pass in it; fire without delay.");
         }
@@ -403,16 +427,23 @@ public final class SimulatingTools {
         if (colored) {
             what = fireColored(tab, text, transition, label, delay, bindingArg);
         } else {
-            if (animator.getFiringmode() == null) throw new ToolException(MANUAL_TOKEN_CHOICE);
+            if (animator.getFiringmode() == null && tokensArg == null) throw new ToolException(MANUAL_TOKEN_CHOICE);
             if (delay.signum() > 0) {
                 String problem = delayProblem(tab, text, delay);
                 if (problem != null) throw new ToolException("Cannot fire " + label + " after a delay of " + SimulationText.number(delay) + ": " + problem);
             }
             if (!enabledAfter(tab, transition, delay)) throw notEnabled(tab, text, transition, label, delay);
+            FiringMode chosen = tokensArg == null ? null : chosenTokens(tab, text, transition, label, delay, tokensArg);
             if (delay.signum() > 0 && !animator.letTimePass(delay)) {
                 throw new ToolException("TAPAAL did not let " + SimulationText.number(delay) + " pass; nothing changed.");
             }
-            animator.fireTransitionNow(transition);
+            FiringMode choice = animator.getFiringmode();
+            if (chosen != null) animator.firingmode = chosen; // the tokens TAPAAL's manual choice would give, without its dialog
+            try {
+                animator.fireTransitionNow(transition);
+            } finally {
+                animator.firingmode = choice;
+            }
             what = "Fired " + label;
             if (delay.signum() > 0 && animator.getCurrentMarkingIndex() == stepBefore + 1) {
                 animator.discardCurrentStep(); // all or none: only the delay happened, take it back
@@ -429,6 +460,155 @@ public final class SimulatingTools {
         String detail = text.stepText(step, null).substring("fire ".length() + label.length());
         return what + (delay.signum() > 0 ? " after a delay of " + SimulationText.number(delay) : "") + detail
             + ": now at step " + animator.getCurrentMarkingIndex() + ".\n" + text.state();
+    }
+
+    /**
+     * The tokens chosen for a firing, as TAPAAL's manual token choice (AnimationTokenSelectDialog) gives them: for each input
+     * or transport arc of the transition (all members of a shared one), as many tokens of its source place as its weight,
+     * among those the arc can consume. Places not chosen use {@code fallback} (the token choice), or with the manual choice
+     * the arc's tokens when there are exactly as many as its weight, as the simulator does without asking.
+     */
+    private static final class ChosenTokens implements FiringMode {
+        private final Map<TimedPlace, List<BigDecimal>> wanted = new LinkedHashMap<>();
+        private final FiringMode fallback;
+
+        ChosenTokens(Map<TimedPlace, List<BigDecimal>> wanted, FiringMode fallback) {
+            wanted.forEach((place, ages) -> this.wanted.put(place, new ArrayList<>(ages)));
+            this.fallback = fallback;
+        }
+
+        @Override
+        public List<TimedToken> pickTokensFrom(List<TimedToken> eligible, int count) {
+            if (eligible.isEmpty()) return new ArrayList<>();
+            List<BigDecimal> ages = wanted.get(eligible.get(0).place());
+            if (ages == null) return fallback != null ? fallback.pickTokensFrom(eligible, count) : new ArrayList<>(eligible.subList(0, Math.min(count, eligible.size())));
+            List<TimedToken> left = new ArrayList<>(eligible);
+            List<TimedToken> picked = new ArrayList<>();
+            for (var it = ages.iterator(); it.hasNext() && picked.size() < count; ) {
+                BigDecimal age = it.next();
+                for (TimedToken t : left) {
+                    if (t.age().compareTo(age) == 0) {
+                        picked.add(t);
+                        left.remove(t);
+                        it.remove();
+                        break;
+                    }
+                }
+            }
+            return picked;
+        }
+    }
+
+    /**
+     * Checks the tokens chosen for firing {@code t} after {@code delay} as TAPAAL's manual token choice allows them (they
+     * exist, as many as each arc's weight, and the arc can consume them: interval, and for a transport arc the invariant
+     * of its destination) and returns the firing mode that consumes them; refuses with the place's tokens otherwise.
+     */
+    private static FiringMode chosenTokens(PetriNetTab tab, SimulationText text, TimedTransition t, String label, BigDecimal delay,
+                                           Map<String, Object> tokensArg) throws ToolException {
+        if (tokensArg.isEmpty()) throw new ToolException("tokens is empty; give the ages of the tokens to consume per input place, or leave it out.");
+        List<TimedTransition> members = new ArrayList<>();
+        if (t.isShared()) {
+            for (TimedTransition m : t.sharedTransition().transitions()) if (m.model().isActive()) members.add(m);
+        } else {
+            members.add(t);
+        }
+        // the arcs the transition consumes by, in the order TAPAAL picks their tokens: source place, weight, how it can consume
+        record In(TimedPlace place, int weight, String rule, Supplier<List<TimedToken>> eligible) {}
+        List<In> arcs = new ArrayList<>();
+        Map<TimedPlace, Integer> weights = new LinkedHashMap<>();
+        for (TimedTransition m : members) {
+            for (TimedInputArc a : m.getInputArcs()) {
+                arcs.add(new In(a.source(), a.getWeight().value(), "the arc's interval " + SimulationText.interval(a.interval()), a::getElligibleTokens));
+            }
+            for (TransportArc a : m.getTransportArcsGoingThrough()) {
+                arcs.add(new In(a.source(), a.getWeight().value(), "the transport arc's interval " + SimulationText.interval(a.interval())
+                    + " and the invariant " + a.destination().invariant() + " of " + text.placeLabel(a.destination()), a::getElligibleTokens));
+            }
+        }
+        for (In in : arcs) weights.merge(in.place(), in.weight(), Integer::sum);
+        List<String> inputs = new ArrayList<>();
+        weights.keySet().forEach(p -> inputs.add(text.placeLabel(p)));
+
+        NetDocument doc = NetDocument.fromTab(tab);
+        ElementResolver resolver = new ElementResolver(doc, IdSource.forNetwork(tab.network()));
+        Map<TimedPlace, List<BigDecimal>> wanted = new LinkedHashMap<>();
+        for (var e : tokensArg.entrySet()) {
+            Object element = resolver.resolve(e.getKey(), ElementResolver.Kind.PLACE).element();
+            TimedPlace place = null;
+            for (TimedPlace p : weights.keySet()) if (p.equals(element)) place = p;
+            if (place == null) {
+                throw new ToolException("tokens: " + e.getKey() + " is not an input place of " + label + "; its input places are "
+                    + String.join(", ", inputs) + ".");
+            }
+            List<BigDecimal> ages = new ArrayList<>();
+            List<?> given = e.getValue() instanceof List<?> list ? list : e.getValue() == null ? List.of() : List.of(e.getValue());
+            for (Object age : given) {
+                try {
+                    BigDecimal a = decimal(age);
+                    if (a.signum() < 0) throw new NumberFormatException();
+                    ages.add(a);
+                } catch (NumberFormatException ex) {
+                    throw new ToolException("tokens: the ages for " + text.placeLabel(place) + " must be numbers ≥ 0; `" + age + "` is not.");
+                }
+            }
+            int weight = weights.get(place);
+            if (ages.size() != weight) {
+                throw new ToolException("tokens: " + label + " consumes " + weight + (weight == 1 ? " token" : " tokens") + " from "
+                    + text.placeLabel(place) + ", so give " + weight + (weight == 1 ? " age" : " ages") + ", not " + ages.size() + ".");
+            }
+            wanted.put(place, ages);
+        }
+
+        FiringMode fallback = tab.getAnimator().getFiringmode();
+        NetworkMarking now = tab.network().marking();
+        if (delay.signum() > 0) tab.network().setMarking(now.delay(delay));
+        try {
+            Map<TimedPlace, List<BigDecimal>> left = new LinkedHashMap<>();
+            wanted.forEach((place, ages) -> left.put(place, new ArrayList<>(ages)));
+            for (In in : arcs) {
+                List<TimedToken> eligible = in.eligible().get();
+                List<BigDecimal> ages = left.get(in.place());
+                if (ages == null) {
+                    if (fallback == null && eligible.size() != in.weight()) {
+                        throw new ToolException("The token choice is manual (chosen by the user in TAPAAL), so give tokens for "
+                            + text.placeLabel(in.place()) + " too. " + available(text, in.place(), eligible, label, delay) + ".");
+                    }
+                    continue;
+                }
+                List<TimedToken> free = new ArrayList<>(eligible);
+                int picked = 0;
+                for (var it = ages.iterator(); it.hasNext() && picked < in.weight(); ) {
+                    BigDecimal age = it.next();
+                    TimedToken match = null;
+                    for (TimedToken token : free) if (token.age().compareTo(age) == 0) match = token;
+                    if (match == null) {
+                        boolean exists = in.place().tokens().stream().anyMatch(token -> token.age().compareTo(age) == 0);
+                        String when = delay.signum() > 0 ? " after the delay of " + SimulationText.number(delay) : " now";
+                        throw new ToolException("tokens: " + (exists
+                            ? "the token of age " + SimulationText.number(age) + " in " + text.placeLabel(in.place()) + " cannot be consumed by "
+                                + label + ": " + in.rule() + " does not allow it" + (free.size() < eligible.size() ? " (or it is chosen already)" : "")
+                            : text.placeLabel(in.place()) + " has no" + (free.size() < eligible.size() ? " other" : "") + " token of age "
+                                + SimulationText.number(age) + when) + ". " + available(text, in.place(), eligible, label, delay) + ".");
+                    }
+                    free.remove(match);
+                    it.remove();
+                    picked++;
+                }
+            }
+        } finally {
+            if (delay.signum() > 0) tab.network().setMarking(now);
+        }
+        return new ChosenTokens(wanted, fallback);
+    }
+
+    /** "Its tokens now: ages 1, 2.5 ×2; T0 can consume those of ages 2.5 ×2" for the place's tokens in the current marking. */
+    private static String available(SimulationText text, TimedPlace place, List<TimedToken> eligible, String label, BigDecimal delay) {
+        String when = delay.signum() > 0 ? " after the delay of " + SimulationText.number(delay) : " now";
+        List<TimedToken> all = place.tokens();
+        if (all.isEmpty()) return text.placeLabel(place) + " has no tokens" + when;
+        return "Tokens of " + text.placeLabel(place) + when + ": " + SimulationText.ages(all) + "; " + label + " can consume "
+            + (eligible.isEmpty() ? "none of them" : "those of " + SimulationText.ages(eligible));
     }
 
     private static boolean isFiring(TAPNNetworkTraceStep step) {
