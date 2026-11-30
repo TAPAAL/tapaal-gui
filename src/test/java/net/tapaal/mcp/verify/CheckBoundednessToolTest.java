@@ -148,7 +148,8 @@ class CheckBoundednessToolTest {
         open("home-construction.tapn");
         String refused = refusal("checkBoundedness", "query", "q999");
         assertTrue(refused.startsWith("Net: home-construction.tapn\n"), refused);
-        assertTrue(refused.contains("q999"), refused);
+        assertTrue(refused.contains("There is no query with id `q999`. The queries are q"), refused);
+        assertTrue(refused.contains(" \"Finish two constructions\", q"), refused);
         assertTrue(VerificationRunner.active().isEmpty(), "no run started");
     }
 

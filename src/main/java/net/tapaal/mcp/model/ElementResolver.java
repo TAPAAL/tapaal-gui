@@ -188,6 +188,12 @@ public final class ElementResolver {
             return "`" + r + "` was merged into " + into + ", which no longer exists.";
         }
         if (doc.network().wasUidSeen(r)) return "`" + r + "` was deleted; it is no longer in the net.";
+        if (kind == Kind.QUERY) {
+            List<String> queries = new ArrayList<>();
+            for (TAPNQuery q : doc.queries()) queries.add(ids.ofQuery(q) + " \"" + q.getName() + "\"");
+            return "There is no query with id `" + r + "`. "
+                + (queries.isEmpty() ? "The net has no queries." : "The queries are " + String.join(", ", queries) + ".");
+        }
         return "There is no " + kind.singular + " with id `" + r + "`.";
     }
 
