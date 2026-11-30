@@ -460,10 +460,11 @@ public class QueryPane extends JPanel implements SidePane {
 			Component superRenderer = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
 			AgentMark mark = value instanceof TAPNQuery ? agentMarks.apply((TAPNQuery)value) : null;
 			if(value instanceof TAPNQuery)
-				setText(mark == null ? ((TAPNQuery)value).getName()
-				    : "<html><b>[" + escapeHtml(mark.badges()) + "]</b> " + escapeHtml(((TAPNQuery)value).getName()) + "</html>");
+				setText(((TAPNQuery)value).getName());
 			else
 				setText("");
+			// The agent's highlight badges, drawn as on the canvas
+			setIcon(mark == null ? null : new net.tapaal.mcp.explain.BadgeIcon(mark.badges(), 16));
 			if (isSelected) {
 				setBackground(list.getSelectionBackground());
 				setForeground(list.getSelectionForeground());

@@ -221,9 +221,9 @@ public final class HighlightNotesPanel extends JPanel {
                 FontMetrics metrics = g2.getFontMetrics();
                 int size = HighlightOverlay.BADGE_SIZE;
                 int w = getWidth();
-                g2.setColor(deleted ? GREY : HighlightOverlay.FILL);
+                g2.setColor(deleted ? GREY : BadgeIcon.FILL);
                 g2.fillRoundRect(0, 0, w, size, size, size);
-                g2.setColor(HighlightOverlay.TEXT);
+                g2.setColor(BadgeIcon.TEXT);
                 g2.drawString(text, (w - metrics.stringWidth(text)) / 2, (size - metrics.getHeight()) / 2 + metrics.getAscent());
             } finally {
                 g2.dispose();

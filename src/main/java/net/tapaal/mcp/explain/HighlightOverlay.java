@@ -11,15 +11,12 @@ import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 
 import javax.swing.JComponent;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.ComponentListener;
@@ -40,8 +37,6 @@ import java.util.WeakHashMap;
  */
 public final class HighlightOverlay extends JComponent {
     static final int BADGE_SIZE = 18;
-    static final Color FILL = new Color(0xD3, 0x54, 0x00);
-    static final Color TEXT = Color.WHITE;
 
     private final Highlights highlights;
     /** Drawn objects with a badge: when one moves or is resized, the badges are repainted. */
@@ -200,21 +195,12 @@ public final class HighlightOverlay extends JComponent {
         }
         Graphics2D g2 = (Graphics2D) g.create();
         try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g2.setFont(getFont() == null ? new Font(Font.SANS_SERIF, Font.BOLD, 11) : getFont().deriveFont(Font.BOLD, 11f));
+            BadgeIcon.prepare(g2);
             FontMetrics metrics = g2.getFontMetrics();
             for (Badge badge : badges()) {
                 String text = String.valueOf(badge.number());
-                int width = Math.max(BADGE_SIZE, metrics.stringWidth(text) + 8);
-                int x = badge.centre().x - width / 2;
-                int y = badge.centre().y - BADGE_SIZE / 2;
-                g2.setColor(FILL);
-                g2.fillRoundRect(x, y, width, BADGE_SIZE, BADGE_SIZE, BADGE_SIZE);
-                g2.setColor(TEXT);
-                g2.drawRoundRect(x, y, width - 1, BADGE_SIZE - 1, BADGE_SIZE, BADGE_SIZE);
-                g2.drawString(text, x + (width - metrics.stringWidth(text)) / 2,
-                    y + (BADGE_SIZE - metrics.getHeight()) / 2 + metrics.getAscent());
+                int width = BadgeIcon.width(metrics, text, BADGE_SIZE);
+                BadgeIcon.paint(g2, text, badge.centre().x - width / 2, badge.centre().y - BADGE_SIZE / 2, BADGE_SIZE);
             }
         } finally {
             g2.dispose();
