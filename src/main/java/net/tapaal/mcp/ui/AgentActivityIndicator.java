@@ -5,6 +5,10 @@ import java.awt.Color;
 import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,7 +37,43 @@ public final class AgentActivityIndicator {
     /** The longest label; the rest is in its tooltip. */
     private static final int MAX_CHARS = 40;
 
-    private static final JLabel LABEL = new JLabel();
+    /** How the label is highlighted: a rounded background in the state's color, so the agent's state stands out. */
+    enum Look {
+        /** The agent is running a tool or a verification. */
+        BUSY(new Color(255, 205, 90)),
+        /** Connected, or showing a finished run's summary. */
+        CONNECTED(new Color(190, 230, 190)),
+        IDLE(new Color(222, 222, 222)),
+        /** The user stopped the agent. */
+        STOPPED(new Color(255, 175, 175));
+
+        final Color background;
+
+        Look(Color background) {
+            this.background = background;
+        }
+    }
+
+    /** The label's look for the agent's state. */
+    static Look look(boolean stopped, boolean busy, boolean connected) {
+        if (stopped) return Look.STOPPED;
+        if (busy) return Look.BUSY;
+        return connected ? Look.CONNECTED : Look.IDLE;
+    }
+
+    private static Look currentLook = Look.IDLE;
+
+    private static final JLabel LABEL = new JLabel() {
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(currentLook.background);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    };
     private static final AtomicBoolean PENDING = new AtomicBoolean();
     private static boolean installed;
     /** Runs only while the endpoint is on. */
@@ -55,6 +95,9 @@ public final class AgentActivityIndicator {
         slot.add(LABEL, BorderLayout.CENTER);
         slot.add(AgentRunIndicator.PANEL, BorderLayout.EAST);
         LABEL.setMinimumSize(new Dimension(0, 0));
+        LABEL.setFont(LABEL.getFont().deriveFont(Font.BOLD));
+        LABEL.setForeground(Color.BLACK); // dark text on the light highlight, also with a dark look and feel
+        LABEL.setBorder(BorderFactory.createEmptyBorder(1, 8, 1, 8));
         slot.setVisible(false);
         LABEL.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         LABEL.addMouseListener(new MouseAdapter() {
@@ -107,6 +150,12 @@ public final class AgentActivityIndicator {
             + "Click for the agent's recent calls; right-click to stop the agent");
         String text = full.length() > MAX_CHARS ? full.substring(0, MAX_CHARS - 1) + "…" : full;
         boolean visible = on || run != null;
+        Look newLook = look(a.isStopped(), showRun ? AgentRunIndicator.isRunning() : own.startsWith("Agent: working"),
+            showRun || a.connected(System.currentTimeMillis()));
+        if (newLook != currentLook) {
+            currentLook = newLook;
+            LABEL.repaint();
+        }
         if (text.equals(LABEL.getText()) && LABEL.isVisible() == visible) return;
         LABEL.setText(text);
         LABEL.setVisible(visible);
