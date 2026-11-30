@@ -1,7 +1,11 @@
 package net.tapaal.mcp.verify;
 
+import dk.aau.cs.model.tapn.TimedPlace;
+import net.tapaal.gui.petrinet.dialog.WorkflowDialog;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.edit.EditTransaction;
 import net.tapaal.mcp.model.ElementResolver;
+import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.model.ProblemCollector;
 import net.tapaal.mcp.tools.ThreadMark;
@@ -21,8 +25,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * verifyQueries, getVerificationResults, stopVerification, unfoldNet and checkBoundedness. They run on the server thread (ENGINE): they start or
- * stop a run on the EDT, then wait for results off the EDT.
+ * verifyQueries, getVerificationResults, stopVerification, unfoldNet, checkBoundedness and analyzeWorkflow. They run on the server
+ * thread (ENGINE): they start or stop a run on the EDT, then wait for results off the EDT.
  *
  * <p>Answer format:
  * <pre>
@@ -53,6 +57,18 @@ import java.util.concurrent.atomic.AtomicReference;
  * Net: intro-example.tapn
  * Run r5: boundedness check of intro-example.tapn with 4 extra tokens (verifytapn): finished in 0.30 s. The net is bounded: ...
  * </pre>
+ *
+ * <p>analyzeWorkflow starts a workflow analysis run ({@link AgentWorkflow}), also taken by getVerificationResults and
+ * stopVerification, with the meaning of the result texts of TAPAAL's workflow dialog:
+ * <pre>
+ * Net: workflow-simple.tapn
+ * Run r6: workflow analysis of workflow-simple.tapn with 3 extra tokens (verifydtapn): finished in 0.40 s.
+ * Workflow net: yes, a monotonic workflow net. Input place: p0 Workflow.Start; output place: p7 Workflow.Done; ...
+ * Soundness: satisfied, the workflow net is sound.
+ * Minimum duration: 5 time units; trace available (getTrace query minimumDuration runId r6).
+ * Strong soundness: ...
+ * </pre>
+ * A net that is not a workflow net is answered at once, with the dialog's reasons, and no run is started.
  */
 public final class VerifyingTools {
     public static final String GROUP = "verifying";
@@ -65,7 +81,7 @@ public final class VerifyingTools {
     private static final String WAIT_SCHEMA = "\"waitSeconds\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_WAIT_SECONDS
         + ", \"default\": " + DEFAULT_WAIT_SECONDS + ", \"description\": \"How long to wait for results before answering with what is "
         + "done so far (0 answers at once). The run goes on either way.\"}";
-    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries, unfoldNet or checkBoundedness.";
+    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries, unfoldNet, checkBoundedness or analyzeWorkflow.";
 
     private VerifyingTools() {}
 
@@ -100,7 +116,8 @@ public final class VerifyingTools {
             new Tool("getVerificationResults", GROUP,
                 "Waits for the results of a verification run started by verifyQueries and answers in the same form: each "
                     + "query's result, or still running / queued. Call it again while queries are still running. For an "
-                    + "unfolding started by unfoldNet or a check started by checkBoundedness it answers as that tool does.",
+                    + "unfolding started by unfoldNet, a check started by checkBoundedness or a workflow analysis started by "
+                    + "analyzeWorkflow it answers as that tool does.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the latest run.\"}, " + WAIT_SCHEMA
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
@@ -111,7 +128,7 @@ public final class VerifyingTools {
             new Tool("stopVerification", GROUP,
                 "Stops a verification run: the engine working on a query is killed, and queued queries are not verified. "
                     + "Answers what finished before and what was stopped. Also stops an unfolding started by unfoldNet (no tab "
-                    + "is opened then) and a boundedness check started by checkBoundedness.",
+                    + "is opened then), a boundedness check started by checkBoundedness and a workflow analysis started by analyzeWorkflow.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the run going on.\"}}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
@@ -202,8 +219,117 @@ public final class VerifyingTools {
                         }
                     });
                     return ToolResult.ok(waitAndRender(run, waitMillis(args), null));
+                }),
+            new Tool("analyzeWorkflow", GROUP,
+                "Analyses the selected net as a timed-arc workflow net, as TAPAAL's Tools > Workflow analysis does. First it "
+                    + "says whether the net is a workflow net, and why not: exactly one input place with no incoming arcs, "
+                    + "exactly one output place with no outgoing arcs, every other place with incoming and outgoing arcs, every "
+                    + "transition with an incoming arc (inhibitor arcs do not count), no strict intervals, and just one token, "
+                    + "in the input place. A workflow net is monotonic, or extended when it has inhibitor arcs, age invariants "
+                    + "or urgent transitions. Then it checks soundness (always, as the dialog does) and as chosen the minimum "
+                    + "duration (for sound nets), strong soundness and the maximum duration (for strongly sound nets), with "
+                    + "verifydtapn. It runs like a verification: a quick analysis answers in the same call, a longer one goes "
+                    + "on in TAPAAL after waitSeconds (the user sees it with a Stop button), and you fetch its result with "
+                    + "getVerificationResults and stop it with stopVerification. Only one run goes at a time, and the net "
+                    + "cannot be edited while it runs. The traces the dialog shows (soundness or strong soundness "
+                    + "counterexample, minimum or maximum duration) are read with getTrace: give the trace's name "
+                    + "(soundness, minimumDuration, strongSoundness, maximumDuration) as query and the run as runId. No query "
+                    + "is added or changed, and the net's own number of extra tokens is not changed. Not for colored nets or "
+                    + "games, for which TAPAAL has no workflow analysis.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"extraTokens\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_WORKFLOW_EXTRA_TOKENS
+                    + ", \"description\": \"The number of extra tokens, which bounds the markings explored; an extended "
+                    + "workflow net needs enough of them for a conclusive answer (checkBoundedness tells how many). Default: "
+                    + "the net's own number, as the dialog starts with.\"}, "
+                    + "\"minimumDuration\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Calculate the "
+                    + "minimum duration of the workflow.\"}, "
+                    + "\"strongSoundness\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Check strong "
+                    + "soundness (proper termination within a bounded time).\"}, "
+                    + "\"maximumDuration\": {\"type\": \"boolean\", \"description\": \"Calculate the maximum duration of "
+                    + "the workflow; needs strongSoundness. Default: as strongSoundness.\"}, "
+                    + WAIT_SCHEMA + "}, \"additionalProperties\": false}",
+                ThreadMark.ENGINE,
+                args -> {
+                    Object tokens = args.get("extraTokens");
+                    Integer extraTokens = tokens == null ? null : extraTokens(tokens);
+                    if (extraTokens != null && extraTokens > MAX_WORKFLOW_EXTRA_TOKENS) {
+                        throw new ToolException("extraTokens must be at most " + MAX_WORKFLOW_EXTRA_TOKENS + ", as in TAPAAL's workflow dialog.");
+                    }
+                    boolean minimum = flag(args, "minimumDuration");
+                    boolean strong = flag(args, "strongSoundness");
+                    boolean maximum = args.get("maximumDuration") == null ? strong : flag(args, "maximumDuration");
+                    if (maximum && !strong) {
+                        throw new ToolException("maximumDuration needs strongSoundness: TAPAAL computes the maximum duration only "
+                            + "for strongly sound nets. Leave out maximumDuration, or give strongSoundness: true.");
+                    }
+                    Object started = onEdt(() -> {
+                        PetriNetTab tab = workspace.selectedTab();
+                        try {
+                            return startWorkflow(runner, tab, extraTokens, minimum, strong, maximum);
+                        } catch (ToolException e) {
+                            throw new ToolException(ReadingTools.header(NetDocument.fromTab(tab)) + e.getMessage());
+                        }
+                    });
+                    if (started instanceof String notAWorkflowNet) return ToolResult.ok(notAWorkflowNet);
+                    return ToolResult.ok(waitAndRender((VerificationRunner.Run) started, waitMillis(args), null));
                 })
         );
+    }
+
+    /** The names of the traces of a workflow analysis run, which getTrace takes with the run's id. */
+    public static final List<String> WORKFLOW_TRACES = AgentWorkflow.TRACE_NAMES;
+
+    /** The most extra tokens TAPAAL's workflow dialog allows (its spinner's maximum). */
+    static final int MAX_WORKFLOW_EXTRA_TOKENS = 100_000;
+
+    /**
+     * Starts the workflow analysis of {@code tab}, or answers at once (a String) when the net is not a workflow net, as
+     * the dialog shows it without analysing. Call on the EDT.
+     */
+    private static Object startWorkflow(VerificationRunner runner, PetriNetTab tab, Integer extraTokens, boolean minimum,
+                                        boolean strong, boolean maximum) throws ToolException {
+        if (tab.lens.isColored() || tab.lens.isGame()) {
+            throw new ToolException("TAPAAL has no workflow analysis for " + (tab.lens.isColored() ? "colored nets" : "games")
+                + " (Tools > Workflow analysis is disabled for them).");
+        }
+        // the dialog is disabled in simulation mode, where the marking is the simulator's
+        if (tab.isInAnimationMode()) throw new ToolException(EditTransaction.inSimulation(tab));
+        WorkflowDialog.Workflow workflow = WorkflowDialog.checkWorkflow(tab.network());
+        if (!workflow.isWorkflowNet()) {
+            StringBuilder out = new StringBuilder(ReadingTools.header(NetDocument.fromTab(tab)));
+            out.append("Workflow net: no. This net is not a workflow net for the following reason")
+                .append(workflow.problems().size() > 1 ? "s" : "").append(":\n");
+            for (String problem : workflow.problems()) out.append("- ").append(problem.replace("<br>", "")).append('\n');
+            out.append("A workflow net has exactly one input place with no incoming arcs and exactly one output place with no "
+                + "outgoing arcs; every other place has at least one incoming and one outgoing arc, every transition has at "
+                + "least one incoming arc (inhibitor arcs do not count), and strict time intervals are not allowed. Its "
+                + "marking must be the initial one: just one token, in the input place. No analysis was run, and nothing "
+                + "was changed.\n");
+            return out.toString();
+        }
+        int k = extraTokens != null ? extraTokens : tab.network().getDefaultBound();
+        return runner.startWorkflowAnalysis(tab, k, minimum, strong, maximum, !workflow.monotonic(), workflowText(tab, workflow));
+    }
+
+    /** "a monotonic workflow net. Input place: p0 Start; output place: p5 Done; inhibitor arcs: no, ...". Call on the EDT. */
+    private static String workflowText(PetriNetTab tab, WorkflowDialog.Workflow workflow) {
+        var network = tab.network();
+        return (workflow.monotonic() ? "a monotonic workflow net" : "an extended workflow net") + ". Input place: "
+            + placeLabel(tab, workflow.in()) + "; output place: " + placeLabel(tab, workflow.out()) + "; inhibitor arcs: "
+            + yesNo(network.hasInhibitorArcs()) + ", urgent transitions: " + yesNo(network.hasUrgentTransitions())
+            + ", age invariants: " + yesNo(network.hasInvariants()) + ".";
+    }
+
+    private static String placeLabel(PetriNetTab tab, TimedPlace place) {
+        try {
+            return IdSource.forNetwork(tab.network()).of(place) + " " + place;
+        } catch (IllegalArgumentException e) {
+            return place.toString();
+        }
+    }
+
+    private static String yesNo(boolean yes) {
+        return yes ? "yes" : "no";
     }
 
     /** The dialog's default number of extra tokens (its spinner's start value). */
@@ -217,7 +343,7 @@ public final class VerifyingTools {
         throw new ToolException("extraTokens must be an integer ≥ 0, not " + value + ".");
     }
 
-    /** A boolean option of unfoldNet; true (as in TAPAAL's unfold dialog) when left out. */
+    /** A boolean option of unfoldNet or analyzeWorkflow; true (as in TAPAAL's dialogs) when left out. */
     private static boolean flag(Map<String, Object> args, String name) throws ToolException {
         Object value = args.get(name);
         if (value == null) return true;
@@ -304,6 +430,7 @@ public final class VerifyingTools {
     static String render(VerificationRunner.Run run, String firstLine) throws ToolException {
         if (run.isUnfolding()) return renderUnfolding(run, firstLine);
         if (run.isBoundednessCheck()) return renderBoundedness(run, firstLine);
+        if (run.isWorkflowAnalysis()) return renderWorkflow(run, firstLine);
         PetriNetTab tab = run.tab();
         StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
         if (firstLine != null) out.append(firstLine).append('\n');
@@ -405,6 +532,89 @@ public final class VerifyingTools {
                     out.append(" The check unfolds the colored net; the explicit engine may need fewer extra tokens.");
                 }
                 out.append(" No query was changed").append(b.bounded() ? "; setQueryOptions sets a query's capacity if the user wants." : ".");
+            }
+        }
+        return out.append('\n').toString();
+    }
+
+    /** The answer for a workflow analysis run, with the meaning of the workflow dialog's result texts. Call on the EDT. */
+    private static String renderWorkflow(VerificationRunner.Run run, String firstLine) throws ToolException {
+        AgentWorkflow w = run.workflow;
+        PetriNetTab tab = run.tab();
+        StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
+        if (firstLine != null) out.append(firstLine).append('\n');
+        out.append("Run ").append(run.id()).append(": workflow analysis of ").append(run.netName()).append(" with ")
+            .append(tokens(w.extraTokens)).append(" (verifydtapn): ");
+        switch (w.status()) {
+            case RUNNING -> out.append("still running (").append(w.phase()).append(").\nWorkflow net: yes, ").append(w.workflowText)
+                .append("\nCall getVerificationResults ").append(run.id()).append(" to wait for it, or stopVerification ")
+                .append(run.id()).append(" to stop it.");
+            case STOPPED -> out.append("stopped.");
+            case ERROR -> out.append("error: ").append(w.error());
+            case FINISHED -> {
+                out.append(String.format(java.util.Locale.ROOT, "finished in %.2f s.", w.millis() / 1000.0));
+                out.append("\nWorkflow net: yes, ").append(w.workflowText);
+                String trace = " (getTrace query %s runId " + run.id() + ")";
+                AgentWorkflow.Verdict sound = w.soundness();
+                out.append("\nSoundness: ").append(switch (sound) {
+                    case SATISFIED -> "satisfied, the workflow net is sound.";
+                    case NOT_SATISFIED -> "not satisfied, the workflow net is not sound.";
+                    case INCONCLUSIVE -> "inconclusive.";
+                });
+                if (w.soundnessExplanation() != null) out.append(' ').append(w.soundnessExplanation());
+                if (sound == AgentWorkflow.Verdict.INCONCLUSIVE) {
+                    out.append(" checkBoundedness tells how many extra tokens the net needs.");
+                }
+                if (w.hasTrace(AgentWorkflow.SOUNDNESS)) {
+                    out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.SOUNDNESS)).append('.');
+                }
+                if (sound == AgentWorkflow.Verdict.SATISFIED && w.discreteOnly) {
+                    out.append(" Because the workflow contains age invariants and/or urgent transitions, this result is only "
+                        + "valid for the discrete semantics (integer delays).");
+                }
+                if (!w.unusedTransitions().isEmpty()) {
+                    out.append(" The workflow contains the following redundant transitions that are never enabled: ")
+                        .append(String.join(", ", w.unusedTransitions())).append('.');
+                }
+                if (w.minimumDuration) {
+                    out.append("\nMinimum duration: ");
+                    if (sound == AgentWorkflow.Verdict.SATISFIED) {
+                        out.append(w.minimum()).append(" time units");
+                        if (w.hasTrace(AgentWorkflow.MINIMUM_DURATION)) {
+                            out.append("; trace available").append(trace.formatted(AgentWorkflow.MINIMUM_DURATION));
+                        }
+                        out.append('.');
+                    } else {
+                        out.append("undefined (").append(sound == AgentWorkflow.Verdict.INCONCLUSIVE ? "soundness is inconclusive"
+                            : "the workflow net is not sound").append(").");
+                    }
+                }
+                if (w.strongSoundness) {
+                    AgentWorkflow.Verdict strong = w.strong();
+                    out.append("\nStrong soundness: ").append(switch (strong) {
+                        case SATISFIED -> "satisfied, the workflow net is strongly sound.";
+                        case NOT_SATISFIED -> "not satisfied, the workflow net is not strongly sound.";
+                        case INCONCLUSIVE -> "inconclusive.";
+                    });
+                    if (w.strongExplanation() != null) out.append(' ').append(w.strongExplanation());
+                    if (w.hasTrace(AgentWorkflow.STRONG_SOUNDNESS)) {
+                        out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.STRONG_SOUNDNESS)).append('.');
+                    }
+                    if (w.maximumDuration) {
+                        out.append("\nMaximum duration: ");
+                        if (strong == AgentWorkflow.Verdict.SATISFIED) {
+                            out.append(w.maximum()).append(" time units");
+                            if (w.hasTrace(AgentWorkflow.MAXIMUM_DURATION)) {
+                                out.append("; trace available").append(trace.formatted(AgentWorkflow.MAXIMUM_DURATION));
+                            }
+                            out.append('.');
+                        } else {
+                            out.append("undefined (").append(strong == AgentWorkflow.Verdict.INCONCLUSIVE
+                                ? "strong soundness is inconclusive" : "the workflow net is not strongly sound").append(").");
+                        }
+                    }
+                }
+                out.append("\nThe net and its queries are unchanged; no query was added.");
             }
         }
         return out.append('\n').toString();

@@ -13,6 +13,7 @@ import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.verify.QueryOutcome;
 import net.tapaal.mcp.verify.TraceSource;
 import net.tapaal.mcp.verify.TraceText;
+import net.tapaal.mcp.verify.VerifyingTools;
 
 import java.util.Map;
 import java.util.Optional;
@@ -28,10 +29,12 @@ public final class GetTraceTool {
         + "the transition with the tokens it consumed and their ages (in a colored net: its variable binding), then the places "
         + "it changed. "
         + "Each page starts with the full marking; full=true shows the full marking after every step. "
-        + "Without runId it uses the query's latest finished run.";
+        + "Without runId it uses the query's latest finished run. For a workflow analysis (analyzeWorkflow), give the "
+        + "trace's name as query (soundness, minimumDuration, strongSoundness or maximumDuration) and the run as runId.";
 
     private static final String SCHEMA = "{\"type\": \"object\", \"properties\": {"
-        + "\"query\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name.\"}, "
+        + "\"query\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name; for a workflow analysis "
+        + "run, the trace's name.\"}, "
         + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) whose trace to show; default: the query's latest finished run.\"}, "
         + "\"page\": {\"type\": \"integer\", \"minimum\": 0, \"default\": 0, \"description\": \"0-based page.\"}, "
         + "\"pageSize\": {\"type\": \"integer\", \"minimum\": 1, \"maximum\": " + TraceText.MAX_PAGE_SIZE + ", \"default\": "
@@ -61,6 +64,14 @@ public final class GetTraceTool {
         int pageSize = args.get("pageSize") == null ? TraceText.DEFAULT_PAGE_SIZE : ((Number) args.get("pageSize")).intValue();
         boolean full = Boolean.TRUE.equals(args.get("full"));
 
+        if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref)) {
+            // a trace of a workflow analysis run, which verified no query of the net
+            Optional<QueryOutcome> named = traces.find(runId, ref);
+            if (named.isPresent()) return TraceText.render(named.get(), IdSource.forNetwork(named.get().traceNetwork()), page, pageSize, full);
+            throw new ToolException("Run " + runId + " has no " + ref + " trace. Only a workflow analysis (analyzeWorkflow) has "
+                + "traces by name, and only those its answer says are available.");
+        }
+
         TAPNQuery query = null;
         String uid;
         try {
@@ -68,6 +79,10 @@ public final class GetTraceTool {
             query = (TAPNQuery) resolved.element();
             uid = resolved.uid();
         } catch (ToolException e) {
+            if (VerifyingTools.WORKFLOW_TRACES.contains(ref)) {
+                throw new ToolException("For a trace of a workflow analysis, give the run as runId too, e.g. getTrace query "
+                    + ref + " runId r5 (the run analyzeWorkflow named).");
+            }
             // A query deleted since its run still has its outcome.
             if (!QUERY_UID.matcher(ref).matches()) throw e;
             uid = ref;

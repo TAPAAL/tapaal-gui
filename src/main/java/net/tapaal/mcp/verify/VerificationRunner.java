@@ -130,8 +130,8 @@ public final class VerificationRunner implements TraceSource {
     }
 
     /**
-     * One agent run: some queries of one tab, verified in order, the unfolding of a colored tab ({@link #unfold}), or a
-     * boundedness check ({@link #bound}).
+     * One agent run: some queries of one tab, verified in order, the unfolding of a colored tab ({@link #unfold}), a
+     * boundedness check ({@link #bound}), or a workflow analysis ({@link #workflow}).
      */
     public static final class Run {
         private final String id;
@@ -146,6 +146,8 @@ public final class VerificationRunner implements TraceSource {
         final AgentUnfold unfold;
         /** The boundedness check this run makes; null for other runs. */
         final AgentBoundedness bound;
+        /** The workflow analysis this run makes; null for other runs. */
+        final AgentWorkflow workflow;
         private final CountDownLatch finished = new CountDownLatch(1);
         private volatile boolean stopRequested;
         private volatile int current = -1;
@@ -162,7 +164,7 @@ public final class VerificationRunner implements TraceSource {
         private File reducedNetFile;
 
         private Run(String id, PetriNetTab tab, String xml, TAPNLens tabLens, List<TAPNQuery> userQueries, QueryOutcome[] outcomes,
-                    AgentUnfold unfold, AgentBoundedness bound) {
+                    AgentUnfold unfold, AgentBoundedness bound, AgentWorkflow workflow) {
             this.id = id;
             this.tab = new WeakReference<>(tab);
             this.netName = tab.getTabTitle();
@@ -172,6 +174,7 @@ public final class VerificationRunner implements TraceSource {
             this.outcomes = outcomes;
             this.unfold = unfold;
             this.bound = bound;
+            this.workflow = workflow;
         }
 
         public String id() { return id; }
@@ -185,10 +188,12 @@ public final class VerificationRunner implements TraceSource {
         public boolean isUnfolding() { return unfold != null; }
         /** Whether this run checks boundedness instead of verifying queries. */
         public boolean isBoundednessCheck() { return bound != null; }
+        /** Whether this run analyses its net as a workflow net instead of verifying queries. */
+        public boolean isWorkflowAnalysis() { return workflow != null; }
         TAPNLens tabLens() { return tabLens; }
 
-        /** The outcomes so far, in the order the queries run. */
-        public synchronized List<QueryOutcome> outcomes() { return List.of(outcomes); }
+        /** The outcomes so far, in the order the queries run; for a workflow analysis, its traces (named soundness, ...). */
+        public synchronized List<QueryOutcome> outcomes() { return workflow != null ? workflow.traces() : List.of(outcomes); }
 
         /** Waits up to {@code millis} for the run to end; true when it has. */
         public boolean await(long millis) throws InterruptedException {
@@ -315,7 +320,7 @@ public final class VerificationRunner implements TraceSource {
                 : error(id, uids.get(i), user.getName(), problem);
         }
 
-        return launch(new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes, null, null), "TAPAAL agent verification " + id);
+        return launch(new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes, null, null, null), "TAPAAL agent verification " + id);
     }
 
     /**
@@ -336,7 +341,7 @@ public final class VerificationRunner implements TraceSource {
             id = "r" + nextRunNumber++;
         }
         AgentUnfold unfold = new AgentUnfold(workspace, partitioning, colorFixpoint, symmetricVars);
-        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], unfold, null), "TAPAAL agent unfolding " + id);
+        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], unfold, null, null), "TAPAAL agent unfolding " + id);
     }
 
     /**
@@ -365,7 +370,30 @@ public final class VerificationRunner implements TraceSource {
         }
         AgentBoundedness bound = new AgentBoundedness(extraTokens, uid, query == null ? -1 : query.getCapacity(),
             Verifier.kBoundEngine(tab.network(), tab.lens), tab.lens);
-        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], null, bound), "TAPAAL agent boundedness check " + id);
+        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], null, bound, null), "TAPAAL agent boundedness check " + id);
+    }
+
+    /**
+     * Starts TAPAAL's workflow analysis (Tools > Workflow analysis, "Analyse the workflow") of the net of {@code tab},
+     * which must be a workflow net, and returns at once: soundness, and as chosen the minimum duration, strong soundness
+     * and (with strong soundness) the maximum duration, with {@code extraTokens} extra tokens. {@code extended}: the net
+     * is an extended (not monotonic) workflow net; {@code workflowText} describes the workflow net for the answer. Neither the net nor its queries are changed. Call on the EDT.
+     *
+     * @throws ToolException when a run is going on, the tab is in simulation mode, a modal dialog is open, or the net
+     *                       cannot be copied
+     */
+    public Run startWorkflowAnalysis(PetriNetTab tab, int extraTokens, boolean minimumDuration, boolean strongSoundness,
+                                     boolean maximumDuration, boolean extended, String workflowText) throws ToolException {
+        checkStartable(tab);
+        String xml = saved(tab, "the workflow analysis", "analyse it");
+        String id;
+        synchronized (LOCK) {
+            id = "r" + nextRunNumber++;
+        }
+        TimedArcPetriNetNetwork network = tab.network();
+        AgentWorkflow workflow = new AgentWorkflow(extraTokens, minimumDuration, strongSoundness, maximumDuration, workflowText,
+            extended, network.hasUrgentTransitions() || network.hasInvariants());
+        return launch(new Run(id, tab, xml, tab.lens, List.of(), new QueryOutcome[0], null, null, workflow), "TAPAAL agent workflow analysis " + id);
     }
 
     /** Refuses a new run while one is going on, in simulation mode, or while TAPAAL shows a modal dialog. Call on the EDT. */
@@ -423,12 +451,17 @@ public final class VerificationRunner implements TraceSource {
         if (worker != null) worker.stop();
         if (run.unfold != null) run.unfold.stop();
         if (run.bound != null) run.bound.stop();
+        if (run.workflow != null) run.workflow.stop();
         // Off the EDT: stopping waits up to a few seconds for the engine to exit.
         if (interactive != null) new Thread(interactive::stopInteractiveMode, "agent-stop-interactive-" + run.id).start();
     }
 
     /** "Run r3 is still verifying q30 (2 of 3) in <net>. ..." */
     static String busyMessage(Run run) {
+        if (run.workflow != null) {
+            return "Run " + run.id + " is still analysing the workflow " + run.netName + "; only one agent run goes at a time. Call "
+                + "getVerificationResults " + run.id + " to wait for it, or stopVerification " + run.id + " to stop it.";
+        }
         if (run.bound != null) {
             return "Run " + run.id + " is still checking boundedness of " + run.netName + "; only one agent run goes at a time. Call "
                 + "getVerificationResults " + run.id + " to wait for it, or stopVerification " + run.id + " to stop it.";
@@ -549,6 +582,14 @@ public final class VerificationRunner implements TraceSource {
         if (run.bound != null) {
             try {
                 run.bound.execute(run);
+            } finally {
+                end(run);
+            }
+            return;
+        }
+        if (run.workflow != null) {
+            try {
+                run.workflow.execute(run);
             } finally {
                 end(run);
             }
@@ -825,6 +866,7 @@ public final class VerificationRunner implements TraceSource {
     private static String summary(Run run) {
         if (run.unfold != null) return "run " + run.id + ": " + run.unfold.summary();
         if (run.bound != null) return "run " + run.id + ": " + run.bound.summary();
+        if (run.workflow != null) return "run " + run.id + ": " + run.workflow.summary();
         List<String> parts = new ArrayList<>();
         for (QueryOutcome o : run.outcomes()) {
             String what = o.status() == QueryOutcome.Status.FINISHED ? o.result() : o.status().name().toLowerCase();
@@ -919,11 +961,11 @@ public final class VerificationRunner implements TraceSource {
     }
 
     /** Collects what TAPAAL's verification code would show in message dialogs, so it can go into the answer instead. */
-    static final class AgentMessenger implements Messenger {
+    public static final class AgentMessenger implements Messenger {
         private final List<String> messages = new ArrayList<>();
 
         /** The messages so far as " TAPAAL said: ..." (empty when none), and forgets them. */
-        synchronized String drain() {
+        public synchronized String drain() {
             if (messages.isEmpty()) return "";
             String text = " TAPAAL said: " + String.join(" ", messages);
             messages.clear();
