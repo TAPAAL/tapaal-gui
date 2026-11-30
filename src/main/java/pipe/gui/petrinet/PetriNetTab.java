@@ -1993,10 +1993,9 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     @Override
     public void mergeNetComponents() {
-        TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
-
         int openCTLDialog;
         boolean inlineConstants = false;
+        boolean keepConstants = false;
 
         if (!tapnNetwork.constants().isEmpty()) {
             Object[] options = {
@@ -2009,13 +2008,34 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             if (openCTLDialog == JOptionPane.YES_OPTION) {
                 inlineConstants = true;
             } else if (openCTLDialog == JOptionPane.NO_OPTION) {
-                network.setConstants(tapnNetwork.constants());
+                keepConstants = true;
             }
+        }
+        NetWriter tapnWriter = composedNetWriter(inlineConstants, keepConstants, new MessengerImpl());
+
+        try {
+            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
+
+            TAPAALGUI.openNewTabFromStream(new ByteArrayInputStream(outputStream.toByteArray()), composedNetName());
+        } catch (Exception e1) {
+            e1.printStackTrace();
+        }
+    }
+
+    /**
+     * The composed net of the active components as Merge net components makes it, for saving: one component, the color
+     * types and variables, and no queries. {@code inlineConstants} replaces the constants by their values; else
+     * {@code keepConstants} copies them to the composed net. What the composer would tell the user goes to {@code messenger}.
+     */
+    public NetWriter composedNetWriter(boolean inlineConstants, boolean keepConstants, dk.aau.cs.Messenger messenger) {
+        TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
+        if (keepConstants) {
+            network.setConstants(tapnNetwork.constants());
         }
         network.setColorTypes(tapnNetwork.colorTypes());
         network.setVariables(tapnNetwork.variables());
 
-        TAPNComposer composer = new TAPNComposer(new MessengerImpl(), guiModels, lens, true, inlineConstants);
+        TAPNComposer composer = new TAPNComposer(messenger, guiModels, lens, true, inlineConstants);
         Tuple<TimedArcPetriNet, NameMapping> transformedModel = composer.transformModel(tapnNetwork);
 
         ArrayList<Template> templates = new ArrayList<>(1);
@@ -2023,17 +2043,13 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         templates.add(new Template(transformedModel.value1(), composer.getGuiModel(), new Zoomer()));
         network.add(transformedModel.value1());
 
-        NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(network, templates, new ArrayList<>(0), network.constants(), lens);
+        return new TimedArcPetriNetNetworkWriter(network, templates, new ArrayList<>(0), network.constants(), lens);
+    }
 
-        try {
-            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
-
-            String composedName = "composed-" + getTabTitle();
-            composedName = composedName.replace(".tapn", "");
-            TAPAALGUI.openNewTabFromStream(new ByteArrayInputStream(outputStream.toByteArray()), composedName);
-        } catch (Exception e1) {
-            e1.printStackTrace();
-        }
+    /** The name Merge net components gives the composed net: composed-, then the tab's title without .tapn. */
+    public String composedNetName() {
+        String composedName = "composed-" + getTabTitle();
+        return composedName.replace(".tapn", "");
     }
 
     /* GUI Model / Actions */

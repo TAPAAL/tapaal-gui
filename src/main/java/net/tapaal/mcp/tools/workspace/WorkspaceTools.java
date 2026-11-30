@@ -33,7 +33,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * openNet, newNet, selectTab, closeTab and convertNet ({@link ConvertNet}). openNet and newNet open a net in a new tab and select it, through TAPAAL's own loading code, but report what
+ * openNet, newNet, selectTab, closeTab, convertNet ({@link ConvertNet}) and mergeComponents ({@link MergeComponents}). openNet and newNet open a net in a new tab and select it, through TAPAAL's own loading code, but report what
  * TAPAAL would show in dialogs (loader warnings, adjusted queries, renamed .xml files) in the answer instead.
  */
 public final class WorkspaceTools {
@@ -94,7 +94,8 @@ public final class WorkspaceTools {
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> ToolResult.ok(closeTab(ws, (String) args.get("tab")))),
-            ConvertNet.tool(ws)
+            ConvertNet.tool(ws),
+            MergeComponents.tool(ws)
         );
     }
 
@@ -287,7 +288,7 @@ public final class WorkspaceTools {
             throw new ToolException(header + "An agent verification run is going on in " + name + "; wait for it with "
                 + "getVerificationResults, or stop it with stopVerification, before closing the tab.");
         }
-        if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet or unfoldNet made
+        if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet, mergeComponents or unfoldNet made
         ws.close(tab);
         StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
         if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();

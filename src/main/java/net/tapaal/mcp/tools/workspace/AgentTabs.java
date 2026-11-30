@@ -7,8 +7,8 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * The new, unsaved tabs the agent's tools made: convertNet's converted copies and unfoldNet's unfolded nets. Held
- * weakly, so a closed tab is forgotten.
+ * The new, unsaved tabs the agent's tools made: convertNet's converted copies, mergeComponents' composed nets and
+ * unfoldNet's unfolded nets. Held weakly, so a closed tab is forgotten.
  */
 public final class AgentTabs {
     private static final Set<PetriNetTab> MADE = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
