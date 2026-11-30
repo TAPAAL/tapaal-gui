@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * verifyQueries, getVerificationResults, stopVerification and unfoldNet. They run on the server thread (ENGINE): they start or
+ * verifyQueries, getVerificationResults, stopVerification, unfoldNet and checkBoundedness. They run on the server thread (ENGINE): they start or
  * stop a run on the EDT, then wait for results off the EDT.
  *
  * <p>Answer format:
@@ -46,6 +46,13 @@ import java.util.concurrent.atomic.AtomicReference;
  * Once it has finished, the answer is about the new tab, like convertNet's: its "Net:" line, the run with "finished in
  * 1.20 s; the unfolded net is in this new tab, which is selected. ...", notes, the open tabs, the getModel summary
  * without elements and the net's problems.
+ *
+ * <p>checkBoundedness starts a boundedness check run ({@link AgentBoundedness}), also taken by getVerificationResults and
+ * stopVerification:
+ * <pre>
+ * Net: intro-example.tapn
+ * Run r5: boundedness check of intro-example.tapn with 4 extra tokens (verifytapn): finished in 0.30 s. The net is bounded: ...
+ * </pre>
  */
 public final class VerifyingTools {
     public static final String GROUP = "verifying";
@@ -58,7 +65,7 @@ public final class VerifyingTools {
     private static final String WAIT_SCHEMA = "\"waitSeconds\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_WAIT_SECONDS
         + ", \"default\": " + DEFAULT_WAIT_SECONDS + ", \"description\": \"How long to wait for results before answering with what is "
         + "done so far (0 answers at once). The run goes on either way.\"}";
-    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries or unfoldNet.";
+    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries, unfoldNet or checkBoundedness.";
 
     private VerifyingTools() {}
 
@@ -93,7 +100,7 @@ public final class VerifyingTools {
             new Tool("getVerificationResults", GROUP,
                 "Waits for the results of a verification run started by verifyQueries and answers in the same form: each "
                     + "query's result, or still running / queued. Call it again while queries are still running. For an "
-                    + "unfolding started by unfoldNet it answers as unfoldNet does.",
+                    + "unfolding started by unfoldNet or a check started by checkBoundedness it answers as that tool does.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the latest run.\"}, " + WAIT_SCHEMA
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
@@ -103,8 +110,8 @@ public final class VerifyingTools {
                 }),
             new Tool("stopVerification", GROUP,
                 "Stops a verification run: the engine working on a query is killed, and queued queries are not verified. "
-                    + "Answers what finished before and what was stopped. Also stops an unfolding started by unfoldNet; no tab "
-                    + "is opened then.",
+                    + "Answers what finished before and what was stopped. Also stops an unfolding started by unfoldNet (no tab "
+                    + "is opened then) and a boundedness check started by checkBoundedness.",
                 "{\"type\": \"object\", \"properties\": {" + RUN_SCHEMA + " Default: the run going on.\"}}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
@@ -156,8 +163,58 @@ public final class VerifyingTools {
                         }
                     });
                     return ToolResult.ok(waitAndRender(run, waitMillis(args), null));
+                }),
+            new Tool("checkBoundedness", GROUP,
+                "Checks whether the selected net is bounded with a number of extra tokens, as the Check boundedness button "
+                    + "of TAPAAL's query dialog does, and so whether that many extra tokens (a query's capacity, its k-bound) "
+                    + "are enough for exact verification; for a bounded net it also says how many are needed. Fewer than "
+                    + "needed make verification explore only markings with at most that many tokens (an under-approximation). "
+                    + "It runs like a verification: a quick check answers in the same call, a longer one goes on in TAPAAL "
+                    + "after waitSeconds (the user sees it with a Stop button), and you fetch its result with "
+                    + "getVerificationResults and stop it with stopVerification. Only one run goes at a time, and the net "
+                    + "cannot be edited while it runs. It changes no query: to give a query the extra tokens it needs, set its "
+                    + "capacity with setQueryOptions if the user wants that. Not for stochastic nets, which TAPAAL cannot "
+                    + "check.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"extraTokens\": {\"type\": \"integer\", \"minimum\": 0, \"description\": \"The number of extra "
+                    + "tokens to check with. Default: the query's capacity when query is given, else 4 (as in the dialog).\"}, "
+                    + "\"query\": {\"type\": \"string\", \"description\": \"A query (id such as q3, or name) whose dialog "
+                    + "would check: its capacity is the default extraTokens, and the answer says whether it is enough. The "
+                    + "query is not changed.\"}, "
+                    + WAIT_SCHEMA + "}, \"additionalProperties\": false}",
+                ThreadMark.ENGINE,
+                args -> {
+                    Object tokens = args.get("extraTokens");
+                    Integer extraTokens = tokens == null ? null : extraTokens(tokens);
+                    String queryRef = (String) args.get("query");
+                    VerificationRunner.Run run = onEdt(() -> {
+                        PetriNetTab tab = workspace.selectedTab();
+                        try {
+                            TAPNQuery query = null;
+                            if (queryRef != null) {
+                                NetDocument doc = workspace.selected();
+                                query = (TAPNQuery) new ElementResolver(doc, workspace.ids(doc)).resolve(queryRef, ElementResolver.Kind.QUERY).element();
+                            }
+                            int k = extraTokens != null ? extraTokens : query != null ? query.getCapacity() : DEFAULT_EXTRA_TOKENS;
+                            return runner.startBoundednessCheck(tab, k, query);
+                        } catch (ToolException e) {
+                            throw new ToolException(ReadingTools.header(NetDocument.fromTab(tab)) + e.getMessage());
+                        }
+                    });
+                    return ToolResult.ok(waitAndRender(run, waitMillis(args), null));
                 })
         );
+    }
+
+    /** The dialog's default number of extra tokens (its spinner's start value). */
+    static final int DEFAULT_EXTRA_TOKENS = 4;
+
+    private static int extraTokens(Object value) throws ToolException {
+        if (value instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) && n.doubleValue() >= 0
+            && n.doubleValue() <= Integer.MAX_VALUE) {
+            return n.intValue();
+        }
+        throw new ToolException("extraTokens must be an integer ≥ 0, not " + value + ".");
     }
 
     /** A boolean option of unfoldNet; true (as in TAPAAL's unfold dialog) when left out. */
@@ -246,6 +303,7 @@ public final class VerifyingTools {
     /** The answer for a run, as in the class comment. Call on the EDT. */
     static String render(VerificationRunner.Run run, String firstLine) throws ToolException {
         if (run.isUnfolding()) return renderUnfolding(run, firstLine);
+        if (run.isBoundednessCheck()) return renderBoundedness(run, firstLine);
         PetriNetTab tab = run.tab();
         StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
         if (firstLine != null) out.append(firstLine).append('\n');
@@ -297,6 +355,63 @@ public final class VerifyingTools {
             case ERROR -> "error: " + u.error();
         }).append('\n');
         return out.toString();
+    }
+
+    /** The answer for a boundedness check run, with the meaning of RunKBoundAnalysis's result texts. Call on the EDT. */
+    private static String renderBoundedness(VerificationRunner.Run run, String firstLine) throws ToolException {
+        AgentBoundedness b = run.bound;
+        PetriNetTab tab = run.tab();
+        StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
+        if (firstLine != null) out.append(firstLine).append('\n');
+        out.append("Run ").append(run.id()).append(": boundedness check of ").append(run.netName()).append(" with ")
+            .append(tokens(b.extraTokens)).append(" (").append(b.engineName).append("): ");
+        switch (b.status()) {
+            case RUNNING -> out.append("still running.\nCall getVerificationResults ").append(run.id())
+                .append(" to wait for it, or stopVerification ").append(run.id()).append(" to stop it.");
+            case STOPPED -> out.append("stopped.");
+            case ERROR -> out.append("error: ").append(b.error());
+            case FINISHED -> {
+                out.append(String.format(java.util.Locale.ROOT, "finished in %.2f s. ", b.millis() / 1000.0));
+                int needed = b.neededExtraTokens();
+                if (!b.bounded()) {
+                    out.append("The net is not bounded with ").append(tokens(b.extraTokens)).append(": it is unbounded, or needs more "
+                        + "extra tokens for an exact answer. With ").append(tokens(b.extraTokens)).append(", verification "
+                        + "explores only part of the net's behaviour (an under-approximation). If the net may be bounded, check "
+                        + "again with more extra tokens.");
+                } else if (needed >= 0) {
+                    out.append("The net is bounded: at most ").append(b.maxTokens()).append(b.maxTokens() == 1 ? " token is" : " tokens are")
+                        .append(" ever in it (").append(b.tokensInNet()).append(" now), so ").append(tokens(needed))
+                        .append(needed == 1 ? " is" : " are").append(" enough for exact verification.");
+                } else {
+                    out.append("The net is bounded: ").append(tokens(b.extraTokens)).append(b.extraTokens == 1 ? " is" : " are")
+                        .append(" enough for exact verification (").append(b.engineName).append(" did not report the fewest needed).");
+                }
+                if (b.queryUid != null) {
+                    out.append(' ').append(b.queryUid).append(" uses ").append(tokens(b.queryExtraTokens));
+                    boolean enough = b.bounded() && (needed >= 0 ? b.queryExtraTokens >= needed : b.queryExtraTokens >= b.extraTokens);
+                    if (enough) {
+                        out.append(", which is enough.");
+                    } else if (b.bounded() && needed >= 0) {
+                        out.append(", which is not enough: an exact answer needs ").append(needed).append(".");
+                    } else if (b.bounded()) {
+                        out.append(", which is not known to be enough.");
+                    } else if (b.queryExtraTokens <= b.extraTokens) {
+                        out.append(", which is not enough for an exact answer either.");
+                    } else {
+                        out.append("; check with that many to see whether it is enough.");
+                    }
+                }
+                if (b.coloredUntimed) {
+                    out.append(" The check unfolds the colored net; the explicit engine may need fewer extra tokens.");
+                }
+                out.append(" No query was changed").append(b.bounded() ? "; setQueryOptions sets a query's capacity if the user wants." : ".");
+            }
+        }
+        return out.append('\n').toString();
+    }
+
+    private static String tokens(int n) {
+        return n + (n == 1 ? " extra token" : " extra tokens");
     }
 
     private static int count(Iterable<?> items) {

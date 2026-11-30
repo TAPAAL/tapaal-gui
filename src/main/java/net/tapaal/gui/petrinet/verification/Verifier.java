@@ -166,16 +166,23 @@ public class Verifier {
         return reducedNetTempFile.getAbsolutePath();
     }
 
-    public static void analyzeKBound(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens, HashMap<TimedArcPetriNet, DataLayer> guiModels, int k, JSpinner tokensControl, TAPNQuery query) {
-        ModelChecker modelChecker;
-
+    /** The engine the boundedness check runs for the net: VerifyPN, VerifyDTAPN or VerifyTAPN. */
+    public static ReductionOption kBoundEngine(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens) {
         if ((lens == null && tapnNetwork.isUntimed()) || (lens != null && !lens.isTimed()))
-            modelChecker = getVerifyPN();
+            return ReductionOption.VerifyPN;
         else if ((lens == null && tapnNetwork.isColored()) || (lens != null && lens.isColored()) || tapnNetwork.hasWeights() ||
                 tapnNetwork.hasUrgentTransitions() || tapnNetwork.hasUncontrollableTransitions())
-            modelChecker = getVerifyDTAPN();
+            return ReductionOption.VerifyDTAPN;
         else
-            modelChecker = getVerifyTAPN();
+            return ReductionOption.VerifyTAPN;
+    }
+
+    public static void analyzeKBound(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens, HashMap<TimedArcPetriNet, DataLayer> guiModels, int k, JSpinner tokensControl, TAPNQuery query) {
+        ModelChecker modelChecker = switch (kBoundEngine(tapnNetwork, lens)) {
+            case VerifyPN -> getVerifyPN();
+            case VerifyDTAPN -> getVerifyDTAPN();
+            default -> getVerifyTAPN();
+        };
 
         if (!modelChecker.isCorrectVersion()) {
             new MessengerImpl().displayErrorMessage(
