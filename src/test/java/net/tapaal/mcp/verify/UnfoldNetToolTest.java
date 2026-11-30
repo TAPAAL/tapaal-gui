@@ -225,15 +225,20 @@ class UnfoldNetToolTest {
     @Test
     void aNetInSimulationIsRefused() throws Exception {
         open("referendum-colored.tapn");
-        call("startSimulation");
+        PetriNetTab tab = ws.tab();
+        // simulation mode as the user enters it, without the engine startSimulation needs for a colored net (CI has none)
+        TestTabs.runOnEdt(tab::toggleAnimationMode);
         try {
+            assertTrue(TestTabs.onEdt(tab::isInAnimationMode));
             String refused = refusal("unfoldNet");
             assertTrue(refused.startsWith("Net: referendum-colored.tapn\n"), refused);
             assertTrue(refused.contains("simulation"), refused);
             assertEquals(1, ws.tabs.size());
             assertTrue(VerificationRunner.active().isEmpty(), "no run started");
         } finally {
-            call("stopSimulation");
+            TestTabs.runOnEdt(() -> {
+                if (tab.isInAnimationMode()) tab.toggleAnimationMode();
+            });
         }
     }
 
