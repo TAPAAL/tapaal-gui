@@ -41,6 +41,7 @@ import net.tapaal.mcp.verify.QueryOutcome;
 import net.tapaal.mcp.verify.TraceMapper;
 import net.tapaal.mcp.verify.TraceSource;
 import net.tapaal.mcp.verify.VerificationRunner;
+import net.tapaal.mcp.verify.VerifyingTools;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.animation.AnimationHistoryList;
 import pipe.gui.petrinet.animation.Animator;
@@ -91,11 +92,14 @@ public final class SimulatingTools {
                 "Enters simulation mode in the selected tab, as the user's Simulator button does, so the user watches the token "
                     + "game while you drive it; for a colored net TAPAAL starts its interactive engine and simulates the colored net "
                     + "itself. Optionally loads the trace of a query the agent verified (trace: the query; runId: which run, default "
-                    + "its latest), which then can be followed with goToStep. tokenChoice sets which tokens firings consume "
+                    + "its latest), which then can be followed with goToStep; for a workflow analysis (analyzeWorkflow), trace is the "
+                    + "trace's name (soundness, minimumDuration, strongSoundness, maximumDuration) and runId the run, as the "
+                    + "workflow dialog's Show trace does. tokenChoice sets which tokens firings consume "
                     + "(default oldest). In simulation mode already, it only sets tokenChoice and loads the trace if given. "
                     + "Answers with the state (see getSimulationState). Edits are refused while simulating. " + STOP_RULE,
                 "{\"type\": \"object\", \"properties\": {"
-                    + "\"trace\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name whose verification trace to load.\"}, "
+                    + "\"trace\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name whose verification trace to "
+                    + "load; for a workflow analysis run, the trace's name.\"}, "
                     + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) whose trace to load; default: the query's latest finished run.\"}, "
                     + "\"tokenChoice\": {\"type\": \"string\", \"enum\": [\"oldest\", \"youngest\", \"random\"], \"description\": "
                     + "\"Which tokens a firing consumes when it can choose; default oldest.\"}}, \"additionalProperties\": false}",
@@ -315,6 +319,18 @@ public final class SimulatingTools {
     private static QueryOutcome outcome(PetriNetTab tab, TraceSource traces, String ref, String runId) throws ToolException {
         NetDocument doc = NetDocument.fromTab(tab);
         String uid;
+        if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref.strip()) && traces.isWorkflowAnalysis(runId)) {
+            // a trace of a workflow analysis run, which verified no query of the net; in other runs the name is a query's
+            String name = ref.strip();
+            QueryOutcome o = traces.find(runId, name).orElseThrow(() -> new ToolException("Run " + runId + " has no " + name
+                + " trace; only the traces the analyzeWorkflow answer says are available can be loaded."));
+            if (!o.trace().isConcreteTrace()) {
+                throw new ToolException("The " + name + " trace of run " + runId + " is untimed: it gives the order of the firings "
+                    + "but not the delays, and TAPAAL's simulator shows such a trace only with a message dialog. Read it with "
+                    + "getTrace and replay it with fire and delay.");
+            }
+            return o;
+        }
         try {
             uid = new ElementResolver(doc, IdSource.forNetwork(tab.network())).resolve(ref, ElementResolver.Kind.QUERY).uid();
         } catch (ToolException e) {
@@ -388,7 +404,8 @@ public final class SimulatingTools {
     private static ToolException notFitting(QueryOutcome outcome, int step, String reason) {
         return new ToolException("The trace of " + outcome.queryUid() + " (run " + outcome.runId() + ") does not fit the net as it "
             + "is now: step " + step + " fails" + (reason == null || reason.isBlank() ? "" : " (" + reason + ")")
-            + ". Verify " + outcome.queryUid() + " again and load the new trace.");
+            + ". " + Character.toUpperCase(TraceMapper.again(outcome).charAt(0)) + TraceMapper.again(outcome).substring(1)
+            + " and load the new trace.");
     }
 
     // ---- fire / delay ----

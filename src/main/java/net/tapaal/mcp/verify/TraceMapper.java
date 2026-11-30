@@ -79,6 +79,15 @@ public final class TraceMapper {
         return new Mapper(outcome, userNet).map(start);
     }
 
+    /** "verify q30 again", or for a trace of a workflow analysis "run analyzeWorkflow again". */
+    public static String again(QueryOutcome outcome) {
+        return AgentWorkflow.TRACE_NAMES.contains(outcome.queryUid()) ? "run analyzeWorkflow again" : "verify " + outcome.queryUid() + " again";
+    }
+
+    private static String capital(String text) {
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
     private static final class Mapper {
         private final QueryOutcome outcome;
         private final TimedArcPetriNetNetwork copy;
@@ -293,7 +302,7 @@ public final class TraceMapper {
             throw new ToolException("The marking of the net is not the one run " + outcome.runId() + " started from: "
                 + String.join("; ", differences.subList(0, shown)) + (differences.size() > shown ? "; and " + (differences.size() - shown) + " more places" : "")
                 + ". The simulator starts from the net's current marking, so the trace of " + outcome.queryUid()
-                + " cannot be replayed on it; verify " + outcome.queryUid() + " again.");
+                + " cannot be replayed on it; " + again(outcome) + ".");
         }
 
         private List<TimedPlace> userPlaces() {
@@ -350,7 +359,7 @@ public final class TraceMapper {
                         : "firing " + label(((TAPNNetworkTimedTransitionStep) step).getTransition());
                     throw new ToolException("Step " + n + " of the trace of " + outcome.queryUid() + " (run " + outcome.runId() + "), "
                         + what + ", is not possible in the net as it is now" + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
-                        + "; the net was changed after run " + outcome.runId() + ". Verify " + outcome.queryUid() + " again.");
+                        + "; the net was changed after run " + outcome.runId() + ". " + capital(again(outcome)) + ".");
                 }
             }
         }
@@ -379,8 +388,8 @@ public final class TraceMapper {
                 if (arcs != trace) {
                     throw new ToolException("Transition " + label(t) + ", fired in step " + n + " of the trace of " + outcome.queryUid()
                         + " (run " + outcome.runId() + "), now takes " + arcs + (arcs == 1 ? " token" : " tokens") + " from " + label(p)
-                        + " but took " + trace + " in the trace; the net was changed after run " + outcome.runId() + ". Verify "
-                        + outcome.queryUid() + " again.");
+                        + " but took " + trace + " in the trace; the net was changed after run " + outcome.runId() + ". " + capital(again(outcome))
+                        + ".");
                 }
             }
         }
@@ -422,12 +431,12 @@ public final class TraceMapper {
             String merged = copyElement == null || copyElement.getUid() == null ? null : user.mergedInto(copyElement.getUid());
             String how = merged != null ? "it was merged into " + merged : "it was deleted";
             return new ToolException(element + ", " + where + " of the trace of " + outcome.queryUid() + ", is no longer in the net ("
-                + how + " after run " + outcome.runId() + "); verify " + outcome.queryUid() + " again.");
+                + how + " after run " + outcome.runId() + "); " + again(outcome) + ".");
         }
 
         private ToolException changed(String element, String how) {
             return new ToolException(element + ", " + where + " of the trace of " + outcome.queryUid() + ", was changed after run "
-                + outcome.runId() + " (" + how + "); verify " + outcome.queryUid() + " again.");
+                + outcome.runId() + " (" + how + "); " + again(outcome) + ".");
         }
 
         /** "t12 Send", "t12 Sender.Send" when the net has several components, or the shared transition "s3 Sync". */

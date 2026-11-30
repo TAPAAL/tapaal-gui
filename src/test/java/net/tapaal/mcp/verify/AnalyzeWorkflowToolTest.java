@@ -3,6 +3,7 @@ package net.tapaal.mcp.verify;
 import net.tapaal.mcp.edit.EditTransaction;
 import net.tapaal.mcp.edit.TestTabs;
 import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.simulate.SimulatingTools;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolCatalog;
@@ -112,12 +113,25 @@ class AnalyzeWorkflowToolTest {
         for (Tool t : VerifyingTools.all(workspace, runner)) tools.put(t.name(), t);
         Tool getTrace = GetTraceTool.tool(workspace, () -> runner);
         tools.put(getTrace.name(), getTrace);
+        for (Tool t : SimulatingTools.all(workspace, () -> runner)) tools.put(t.name(), t);
     }
 
     private String call(String tool, Object... keyValues) throws ToolException {
         Map<String, Object> args = new HashMap<>();
         for (int i = 0; i < keyValues.length; i += 2) args.put((String) keyValues[i], keyValues[i + 1]);
-        String text = tools.get(tool).handler().call(args).text();
+        Tool t = tools.get(tool);
+        String text;
+        if (t.mark() == ThreadMark.EDT) { // as the server calls it
+            try {
+                text = TestTabs.onEdt(() -> t.handler().call(args).text());
+            } catch (ToolException | RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        } else {
+            text = t.handler().call(args).text();
+        }
         assertFalse(text.contains("HeadlessException"), text);
         return text;
     }
@@ -261,10 +275,21 @@ class AnalyzeWorkflowToolTest {
         assertTrue(answer.contains("\nWorkflow net: yes, a monotonic workflow net. Input place: p2 W.in; output place: p5 W.out; "
             + "inhibitor arcs: no, urgent transitions: no, age invariants: no.\n"), answer);
         assertTrue(answer.contains("\nSoundness: not satisfied, the workflow net is not sound. A non-final marking with a token in "
-            + "the output place is reachable. Counterexample trace available (getTrace query soundness runId " + id + ").\n"), answer);
+            + "the output place is reachable. Counterexample trace available (read it with getTrace query soundness runId " + id + ", or load it into the simulator with startSimulation trace soundness runId " + id + ").\n"), answer);
         String trace = call("getTrace", "query", "soundness", "runId", id);
         assertTrue(trace.contains("fire t7 grow") && trace.contains("fire t8 finish"), trace);
         assertTrue(trace.contains("Final marking: p4 b: 1, p5 out: 1"), trace);
+
+        // once the net has changed, the trace no longer fits and is not loaded
+        TestTabs.runOnEdt(() -> {
+            var a = tab.network().activeTemplates().get(0).getPlaceByName("a");
+            a.addToken(new dk.aau.cs.model.tapn.TimedToken(a, java.math.BigDecimal.ZERO, dk.aau.cs.model.CPN.ColorType.COLORTYPE_DOT.getFirstColor()));
+        });
+        savedBefore = saved(tab);
+        String refused = refusal("startSimulation", "trace", "soundness", "runId", id);
+        assertTrue(refused.contains("The marking of the net is not the one run " + id + " started from"), refused);
+        assertTrue(refused.endsWith("; run analyzeWorkflow again."), refused);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode), "a refused start leaves the editor");
     }
 
     @Test
@@ -294,9 +319,9 @@ class AnalyzeWorkflowToolTest {
         String answer = toTheEnd(call("analyzeWorkflow", "waitSeconds", 55L));
         String id = runId(answer);
         assertTrue(answer.contains("\nSoundness: satisfied, the workflow net is sound.\n"), answer);
-        assertTrue(answer.contains("\nMinimum duration: 0 time units; trace available (getTrace query minimumDuration runId " + id + ").\n"), answer);
+        assertTrue(answer.contains("\nMinimum duration: 0 time units; trace available (read it with getTrace query minimumDuration runId " + id + ", or load it into the simulator with startSimulation trace minimumDuration runId " + id + ").\n"), answer);
         assertTrue(answer.contains("\nStrong soundness: not satisfied, the workflow net is not strongly sound. A time divergent marking "
-            + "is reachable. Counterexample trace available (getTrace query strongSoundness runId " + id + ").\n"), answer);
+            + "is reachable. Counterexample trace available (read it with getTrace query strongSoundness runId " + id + ", or load it into the simulator with startSimulation trace strongSoundness runId " + id + ").\n"), answer);
         assertTrue(answer.contains("\nMaximum duration: undefined (the workflow net is not strongly sound).\n"), answer);
         String trace = call("getTrace", "query", "strongSoundness", "runId", id);
         assertTrue(trace.startsWith("Net: waiting.tapn\nTrace for strongSoundness \"Workflow strong soundness: counterexample\" (run " + id
@@ -317,9 +342,9 @@ class AnalyzeWorkflowToolTest {
             + "inhibitor arcs: yes, urgent transitions: yes, age invariants: yes.\n"), answer);
         assertTrue(answer.contains("\nSoundness: satisfied, the workflow net is sound. Because the workflow contains age invariants "
             + "and/or urgent transitions, this result is only valid for the discrete semantics (integer delays).\n"), answer);
-        assertTrue(answer.contains("\nMinimum duration: 3 time units; trace available (getTrace query minimumDuration runId " + id + ").\n"), answer);
+        assertTrue(answer.contains("\nMinimum duration: 3 time units; trace available (read it with getTrace query minimumDuration runId " + id + ", or load it into the simulator with startSimulation trace minimumDuration runId " + id + ").\n"), answer);
         assertTrue(answer.contains("\nStrong soundness: satisfied, the workflow net is strongly sound.\n"), answer);
-        assertTrue(answer.contains("\nMaximum duration: 40 time units; trace available (getTrace query maximumDuration runId " + id + ").\n"), answer);
+        assertTrue(answer.contains("\nMaximum duration: 40 time units; trace available (read it with getTrace query maximumDuration runId " + id + ", or load it into the simulator with startSimulation trace maximumDuration runId " + id + ").\n"), answer);
         assertTrue(answer.endsWith("\nThe net and its queries are unchanged; no query was added.\n"), answer);
         assertFalse(VerificationRunner.isRunningOn(tab));
 
@@ -357,7 +382,7 @@ class AnalyzeWorkflowToolTest {
         assertTrue(answer.contains("\nWorkflow net: yes, a monotonic workflow net. Input place: p16 Workflow.start; output place: "
             + "p11 Workflow.Work_Done; inhibitor arcs: no, urgent transitions: no, age invariants: no.\n"), answer);
         assertTrue(answer.contains("\nSoundness: not satisfied, the workflow net is not sound. A deadlock marking is reachable. "
-            + "Counterexample trace available (getTrace query soundness runId " + id + ").\n"), answer);
+            + "Counterexample trace available (read it with getTrace query soundness runId " + id + ", or load it into the simulator with startSimulation trace soundness runId " + id + ").\n"), answer);
         assertTrue(answer.contains("\nMinimum duration: undefined (the workflow net is not sound).\n"), answer);
         assertTrue(answer.contains("\nStrong soundness: not satisfied, the workflow net is not strongly sound. The workflow is not sound.\n"), answer);
         assertTrue(answer.contains("\nMaximum duration: undefined (the workflow net is not strongly sound).\n"), answer);
@@ -366,6 +391,19 @@ class AnalyzeWorkflowToolTest {
         assertTrue(trace.startsWith("Net: workflow-simple.tapn\nTrace for soundness \"Workflow soundness: counterexample\" (run " + id
             + ", not sound): 1 step."), trace);
         assertTrue(trace.contains("delay"), trace);
+
+        // as the dialog's Show trace: the counterexample in the simulator, then followed to its end
+        String loaded = call("startSimulation", "trace", "soundness", "runId", id);
+        assertTrue(loaded.contains("Entered simulation mode."), loaded);
+        assertTrue(loaded.contains("Loaded the trace of soundness \"Workflow soundness: counterexample\" (run " + id + ", not sound): 1 step; "
+            + "goToStep follows it."), loaded);
+        assertEquals(1, (int) TestTabs.onEdt(() -> tab.getAnimator().getActionHistory().size()), "the trace's one step");
+        assertEquals(0, (int) TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex()));
+        String end = call("goToStep", "step", 1L);
+        assertTrue(end.contains("step 1 of 1, time 1."), end);
+        assertTrue(end.contains("Enabled now: none"), end); // the deadlock: start had to fire at once
+        call("stopSimulation");
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
     }
 
     @Test

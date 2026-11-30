@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Run r6: workflow analysis of workflow-simple.tapn with 3 extra tokens (verifydtapn): finished in 0.40 s.
  * Workflow net: yes, a monotonic workflow net. Input place: p0 Workflow.Start; output place: p7 Workflow.Done; ...
  * Soundness: satisfied, the workflow net is sound.
- * Minimum duration: 5 time units; trace available (getTrace query minimumDuration runId r6).
+ * Minimum duration: 5 time units; trace available (read it with getTrace query minimumDuration runId r6, or load it ...).
  * Strong soundness: ...
  * </pre>
  * A net that is not a workflow net is answered at once, with the dialog's reasons, and no run is started.
@@ -232,8 +232,9 @@ public final class VerifyingTools {
                     + "on in TAPAAL after waitSeconds (the user sees it with a Stop button), and you fetch its result with "
                     + "getVerificationResults and stop it with stopVerification. Only one run goes at a time, and the net "
                     + "cannot be edited while it runs. The traces the dialog shows (soundness or strong soundness "
-                    + "counterexample, minimum or maximum duration) are read with getTrace: give the trace's name "
-                    + "(soundness, minimumDuration, strongSoundness, maximumDuration) as query and the run as runId. No query "
+                    + "counterexample, minimum or maximum duration) are read with getTrace, giving the trace's name "
+                    + "(soundness, minimumDuration, strongSoundness, maximumDuration) as query and the run as runId, and loaded "
+                    + "into the simulator with startSimulation, giving the name as trace and the run as runId. No query "
                     + "is added or changed, and the net's own number of extra tokens is not changed. Not for colored nets or "
                     + "games, for which TAPAAL has no workflow analysis.",
                 "{\"type\": \"object\", \"properties\": {"
@@ -577,7 +578,7 @@ public final class VerifyingTools {
 
     /** One line per result found so far: soundness, the minimum duration, strong soundness and the maximum duration. */
     private static void workflowResults(StringBuilder out, AgentWorkflow w, String runId) {
-        String trace = " (getTrace query %s runId " + runId + ")";
+        String trace = " (read it with getTrace query %1$s runId " + runId + ", or load it into the simulator with startSimulation trace %1$s runId " + runId + ")";
         AgentWorkflow.Verdict sound = w.soundness();
         if (sound == null) return;
         out.append("\nSoundness: ").append(switch (sound) {

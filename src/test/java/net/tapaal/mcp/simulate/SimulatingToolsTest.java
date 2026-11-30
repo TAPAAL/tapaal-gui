@@ -15,6 +15,7 @@ import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.verify.QueryOutcome;
 import net.tapaal.mcp.verify.TraceSource;
 import org.junit.jupiter.api.AfterEach;
@@ -327,6 +328,43 @@ class SimulatingToolsTest {
     }
 
     /** A trace built on the user's net, loaded through a TraceSource as an agent run's outcome. */
+    @Test
+    void aWorkflowTraceIsLoadedByItsNameOnlyFromAWorkflowRun() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TAPNQuery query = TestTabs.onEdt(() -> tab.queries().iterator().next());
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), query));
+        TestTabs.runOnEdt(() -> query.setName("soundness"));
+        TimedTAPNNetworkTrace trace = new TimedTAPNNetworkTrace(-1);
+        trace.setTraceType(TraceType.NOT_EG);
+        trace.add(new TAPNNetworkTimeDelayStep(new BigDecimal(1)));
+        QueryOutcome ofQuery = TestTabs.onEdt(() -> new QueryOutcome("r1", q, "soundness", QueryOutcome.Status.FINISHED, "satisfied",
+            10, null, trace, tab.network(), tab.network().marking(), false, null));
+        QueryOutcome ofWorkflow = TestTabs.onEdt(() -> new QueryOutcome("r2", "soundness", "Workflow soundness: counterexample",
+            QueryOutcome.Status.FINISHED, "not sound", -1, null, trace, tab.network(), tab.network().marking(), false, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return queryUid.equals(q) ? Optional.of(ofQuery) : Optional.empty(); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) {
+                if (runId.equals("r1")) return latestFor(queryUid);
+                return runId.equals("r2") && queryUid.equals("soundness") ? Optional.of(ofWorkflow) : Optional.empty();
+            }
+            @Override public boolean isWorkflowAnalysis(String runId) { return runId.equals("r2"); }
+        };
+        Sim sim = new Sim(tab, source);
+
+        // r2 is a workflow analysis: it has no maximumDuration trace
+        String refused = sim.refused("startSimulation", args("trace", "maximumDuration", "runId", "r2"));
+        assertTrue(refused.endsWith("Run r2 has no maximumDuration trace; only the traces the analyzeWorkflow answer says are available "
+            + "can be loaded."), refused);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode), "a refused start leaves the editor");
+
+        // in the verification run r1, soundness is the query of that name
+        String fromQuery = sim.ok("startSimulation", args("trace", "soundness", "runId", "r1"));
+        assertTrue(fromQuery.contains("Loaded the trace of " + q + " \"soundness\" (run r1, satisfied): 1 step"), fromQuery);
+        String fromWorkflow = sim.ok("startSimulation", args("trace", "soundness", "runId", "r2"));
+        assertTrue(fromWorkflow.contains("Loaded the trace of soundness \"Workflow soundness: counterexample\" (run r2, not sound): 1 step"), fromWorkflow);
+        sim.ok("stopSimulation", Map.of());
+    }
+
     @Test
     void loadedTraceIsFollowedNotDiscarded() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
