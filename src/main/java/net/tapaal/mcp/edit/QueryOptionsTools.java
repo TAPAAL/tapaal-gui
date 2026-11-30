@@ -64,16 +64,21 @@ public final class QueryOptionsTools {
     static final String GET_DESCRIPTION = "Shows the verification options of one query of the selected net, as TAPAAL's "
         + "query dialog (advanced view) offers them for this net type, query and engine: only the options that apply, one per "
         + "line, as \"key: value (allowed values)\" or \"key: value (fixed: why)\". The keys are what setQueryOptions takes "
-        + "(e.g. engine, search, trace, capacity, symmetry, gcd, approximation, stubborn, explicit, smc.confidence). Use it "
-        + "before verifyQueries to choose engine, search strategy and trace (trace: some gives a trace, e.g. a counterexample).";
+        + "(e.g. engine, search, trace, capacity, symmetry, gcd, approximation, stubborn, explicit, smc.confidence). For a query "
+        + "of a stochastic net it then lists the SMC observations, as \"name\": expression. Use it before verifyQueries to "
+        + "choose engine, search strategy and trace (trace: some gives a trace, e.g. a counterexample).";
 
     static final String SET_DESCRIPTION = "Sets verification options of one query, all or none, as ONE undo step, with the "
         + "rules of TAPAAL's query dialog: an unknown key, a value that is not allowed or an option fixed by another choice "
         + "refuses the call, with the allowed values or the reason. Changing one option adjusts the options that depend on "
         + "it, as the dialog does (e.g. engine may change search). Keys and values as getQueryOptions shows them; on/off "
         + "options also take true/false. Answer: \"Net: name\", one line listing every option that changed (dependent "
-        + "changes with their reason), then the net's problems. Use it before verifyQueries, e.g. {\"trace\": \"some\"} "
-        + "for a trace or {\"engine\": \"verifydtapn\"}.";
+        + "changes with their reason), one line per observation change, then the net's problems. Use it before verifyQueries, e.g. {\"trace\": \"some\"} "
+        + "for a trace or {\"engine\": \"verifydtapn\"}. On a stochastic net, observations adds, changes and deletes the query's SMC "
+        + "observations (named expressions the engine records during a run) with the rules of TAPAAL's observation dialog: a "
+        + "name of words separated by single spaces, unique in the query, and an expression over " + SmcObservations.SYNTAX
+        + "; e.g. [{\"op\": \"add\", \"name\": \"Stock\", \"expression\": \"TAPN1.Store\"}]. Options and observations "
+        + "change together as one undo step.";
 
     static final String GET_SCHEMA = "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", "
         + "\"description\": \"The query: id (q3) or name.\"}}, \"required\": [\"query\"], \"additionalProperties\": false}";
@@ -81,8 +86,8 @@ public final class QueryOptionsTools {
     static final String SET_SCHEMA = "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", "
         + "\"description\": \"The query: id (q3) or name.\"}, \"options\": {\"type\": \"object\", \"additionalProperties\": true, "
         + "\"description\": \"Option key → new value, e.g. {\\\"engine\\\": \\\"verifydtapn\\\", \\\"search\\\": \\\"dfs\\\", "
-        + "\\\"gcd\\\": \\\"off\\\"}; keys as getQueryOptions shows them.\"}}, "
-        + "\"required\": [\"query\", \"options\"], \"additionalProperties\": false}";
+        + "\\\"gcd\\\": \\\"off\\\"}; keys as getQueryOptions shows them.\"}, " + SmcObservations.SCHEMA + "}, "
+        + "\"required\": [\"query\"], \"additionalProperties\": false}";
 
     private QueryOptionsTools() {}
 
@@ -101,7 +106,8 @@ public final class QueryOptionsTools {
             new Tool("setQueryOptions", GROUP, SET_DESCRIPTION, SET_SCHEMA, ThreadMark.EDT, args -> {
                 PetriNetTab tab = workspace.selectedTab();
                 Map<?, ?> options = args.get("options") instanceof Map<?, ?> map ? map : Map.of();
-                return EditTransaction.run(tab, tx -> set(tx, (String) args.get("query"), options));
+                List<?> observations = args.get("observations") instanceof List<?> list ? list : List.of();
+                return EditTransaction.run(tab, tx -> set(tx, (String) args.get("query"), options, observations));
             }));
     }
 
@@ -519,16 +525,23 @@ public final class QueryOptionsTools {
         if (!unused.isEmpty()) {
             out.append("Not used while raw is on (set raw: off to change them): ").append(String.join(", ", unused)).append('\n');
         }
+        if (c.lens.isStochastic()) out.append(SmcObservations.describe(query));
         return out.toString();
     }
 
     // ---------------------------------------------------------------- setQueryOptions
 
-    private static void set(EditTransaction tx, String ref, Map<?, ?> requested) throws ToolException {
+    private static void set(EditTransaction tx, String ref, Map<?, ?> requested, List<?> observationOps) throws ToolException {
         NetDocument doc = tx.document();
         TAPNQuery query = resolve(doc, tx.ids(), ref);
         String uid = tx.ids().ofQuery(query);
-        if (requested.isEmpty()) throw new ToolException("options is empty; give at least one option, e.g. {\"trace\": \"some\"}.");
+        if (requested.isEmpty() && observationOps.isEmpty()) {
+            throw new ToolException("options is empty; give at least one option, e.g. {\"trace\": \"some\"}, or observations.");
+        }
+        if (!observationOps.isEmpty() && !doc.lens().isStochastic()) {
+            throw new ToolException("observations are only for queries of stochastic nets (SMC); query " + uid + " \""
+                + query.getName() + "\" is on a " + new Ctx(query, doc.network(), doc.lens()).kind() + ".");
+        }
         Ctx c = new Ctx(query, doc.network(), doc.lens());
         SetQueriesCommand.Options before = SetQueriesCommand.Options.of(query);
         TAPNQuery s = scratch(query, before);
@@ -573,6 +586,10 @@ public final class QueryOptionsTools {
 
         SetQueriesCommand.Options after = SetQueriesCommand.Options.of(s);
         String label = "query " + uid + " \"" + query.getName() + "\"";
+        List<String> observationLines = new ArrayList<>();
+        if (!observationOps.isEmpty()) {
+            after = after.withObservations(SmcObservations.apply(observationOps, before.more().smc().observations(), doc, label, observationLines));
+        }
         if (after.equals(before)) {
             tx.changed("Query " + uid + " \"" + query.getName() + "\" already had these options.");
             return;
@@ -586,8 +603,11 @@ public final class QueryOptionsTools {
             will.add(q == query ? new SetQueriesCommand.State(q, state.name(), state.property(), state.active(), after) : state);
         }
         tx.execute(new SetQueriesCommand(tx.tab(), was, will));
-        tx.changed("Changed " + label + ": " + (changes.isEmpty() ? "no shown option changed, but its stored options are now as TAPAAL's query dialog saves them"
-            : String.join("; ", changes)) + ".");
+        if (!requested.isEmpty()) {
+            tx.changed("Changed " + label + ": " + (changes.isEmpty() ? "no shown option changed, but its stored options are now as TAPAAL's query dialog saves them"
+                : String.join("; ", changes)) + ".");
+        }
+        observationLines.forEach(tx::changed);
     }
 
     private static int rank(List<String> order, String key) {

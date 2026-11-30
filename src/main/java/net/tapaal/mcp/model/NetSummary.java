@@ -205,6 +205,9 @@ public final class NetSummary {
                 }
                 String engine = engineName(q);
                 if (engine != null) options.add(engine);
+                int observations = q.getSmcSettings() == null || q.getSmcSettings().getObservations() == null ? 0
+                    : q.getSmcSettings().getObservations().size();
+                if (doc.lens().isStochastic() && observations > 0) options.add(observations + (observations == 1 ? " observation" : " observations"));
                 List<String> fields = new ArrayList<>();
                 fields.add(q.getQuery());
                 if (!options.isEmpty()) fields.add("(" + String.join(", ", options) + ")");

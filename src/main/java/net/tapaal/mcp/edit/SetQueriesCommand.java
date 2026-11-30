@@ -4,6 +4,7 @@ import dk.aau.cs.TCTL.TCTLAbstractProperty;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.SMCSettings;
 import dk.aau.cs.verification.SMCTraceType;
+import dk.aau.cs.verification.observations.Observation;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.petrinet.PetriNetTab;
@@ -46,6 +47,19 @@ final class SetQueriesCommand implements Command {
             return new Options(q.getReductionOption(), q.getSearchOption(), q.getTraceOption(), q.useTimeDarts(),
                 q.isStubbornReductionEnabled(), q.useExplicitSearch(), q.useSymmetry(), q.useOverApproximation(),
                 q.isTarOptionEnabled(), More.of(q));
+        }
+
+        /** These options with {@code observations} as the SMC observations. */
+        Options withObservations(List<Observation> observations) {
+            Smc s = more.smc;
+            Smc smc = new Smc(s.type, s.parallel, s.traces, s.traceType, s.granularity, s.maxGranularity, s.timeBound, s.stepBound,
+                s.confidence, s.precision, s.falsePositives, s.falseNegatives, s.indifference, s.probability, s.compareToFloat,
+                s.numericPrecision, s.seed, List.copyOf(observations));
+            More m = more;
+            return new Options(reduction, search, trace, timeDarts, stubborn, explicitSearch, symmetry, overApproximation, tar,
+                new More(m.capacity, m.oldCapacity, m.gcd, m.pTrie, m.discreteInclusion, m.overApproximationEnabled,
+                    m.underApproximationEnabled, m.denominator, m.reduction, m.coloredReduction, m.siphonTrap, m.queryReduction,
+                    m.tarjan, m.partitioning, m.colorFixpoint, m.symmetricVars, m.traceInOriginalNet, m.raw, m.rawOptions, smc));
         }
 
         void applyTo(TAPNQuery q) {
@@ -101,17 +115,19 @@ final class SetQueriesCommand implements Command {
 
     /**
      * The statistical model checking options. Their settings object is copied, not shared, so that a later change of the
-     * query's settings does not change this snapshot; its observations are kept as they are.
+     * query's settings does not change this snapshot. The observations are the list of observation objects: setQueryOptions
+     * never changes an observation object, it puts a new one in its place, so the list says what the observations are.
      */
     record Smc(TAPNQuery.VerificationType type, boolean parallel, int traces, SMCTraceType traceType, int granularity,
                boolean maxGranularity, int timeBound, int stepBound, float confidence, float precision, float falsePositives,
                float falseNegatives, float indifference, float probability, boolean compareToFloat, long numericPrecision,
-               Optional<Long> seed) {
+               Optional<Long> seed, List<Observation> observations) {
         static Smc of(TAPNQuery q) {
             SMCSettings s = q.getSmcSettings() == null ? SMCSettings.Default() : q.getSmcSettings();
             return new Smc(q.getVerificationType(), q.isParallel(), q.getNumberOfTraces(), q.getSmcTraceType(), q.getGranularity(),
                 q.isMaxGranularity(), s.timeBound, s.stepBound, s.confidence, s.estimationIntervalWidth, s.falsePositives,
-                s.falseNegatives, s.indifferenceWidth, s.geqThan, s.compareToFloat, s.getNumericPrecision(), s.getSmcSeed());
+                s.falseNegatives, s.indifferenceWidth, s.geqThan, s.compareToFloat, s.getNumericPrecision(), s.getSmcSeed(),
+                s.getObservations() == null ? List.of() : List.copyOf(s.getObservations()));
         }
 
         void applyTo(TAPNQuery q) {
@@ -133,7 +149,7 @@ final class SetQueriesCommand implements Command {
             s.compareToFloat = compareToFloat;
             s.setNumericPrecision(numericPrecision);
             s.setSmcSeed(seed);
-            s.setObservations(q.getSmcSettings() == null ? new ArrayList<>() : q.getSmcSettings().getObservations());
+            s.setObservations(new ArrayList<>(observations));
             q.setSmcSettings(s);
         }
     }
