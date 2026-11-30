@@ -113,13 +113,12 @@ public final class VerifyingTools {
                     VerificationRunner.Run run = withHeader(workspace, () -> id == null
                         ? VerificationRunner.active().orElseThrow(() -> new ToolException(noRunGoing()))
                         : findRun(id));
-                    if (run.isFinished()) {
-                        return ToolResult.ok(waitAndRender(run, 0, "Run " + run.id() + " had already finished; nothing was stopped."));
+                    String finished = "Run " + run.id() + " had already finished; nothing was stopped.";
+                    // decided on the EDT, where an unfolding opens its tab: one that has opened it has finished
+                    if (!onEdt(() -> VerificationRunner.stopUnlessEnded(run))) {
+                        waitFor(run, STOP_WAIT_MILLIS); // its last steps (removing files) need not be stopped
+                        return ToolResult.ok(waitAndRender(run, 0, finished));
                     }
-                    onEdt(() -> {
-                        VerificationRunner.stop(run);
-                        return null;
-                    });
                     String done = waitFor(run, STOP_WAIT_MILLIS) ? "Stopped run " + run.id() + "."
                         : "Asked run " + run.id() + " to stop, but its engine has not ended yet.";
                     return ToolResult.ok(waitAndRender(run, 0, done));
@@ -144,10 +143,13 @@ public final class VerifyingTools {
                     + WAIT_SCHEMA + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
+                    boolean partitioning = flag(args, "partitioning");
+                    boolean colorFixpoint = flag(args, "colorFixpoint");
+                    boolean symmetricVars = flag(args, "symmetricVars");
                     VerificationRunner.Run run = onEdt(() -> {
                         PetriNetTab tab = workspace.selectedTab();
                         try {
-                            return runner.startUnfolding(tab, flag(args, "partitioning"), flag(args, "colorFixpoint"), flag(args, "symmetricVars"));
+                            return runner.startUnfolding(tab, partitioning, colorFixpoint, symmetricVars);
                         } catch (ToolException e) {
                             throw new ToolException(ReadingTools.header(NetDocument.fromTab(tab)) + e.getMessage());
                         }
@@ -158,9 +160,11 @@ public final class VerifyingTools {
     }
 
     /** A boolean option of unfoldNet; true (as in TAPAAL's unfold dialog) when left out. */
-    private static boolean flag(Map<String, Object> args, String name) {
+    private static boolean flag(Map<String, Object> args, String name) throws ToolException {
         Object value = args.get(name);
-        return value == null || (Boolean) value;
+        if (value == null) return true;
+        if (value instanceof Boolean b) return b;
+        throw new ToolException(name + " must be true or false.");
     }
 
     /** Runs {@code call}; a refusal it throws starts with the selected net's "Net:" line, like every answer. */

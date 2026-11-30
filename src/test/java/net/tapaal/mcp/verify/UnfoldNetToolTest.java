@@ -238,6 +238,15 @@ class UnfoldNetToolTest {
     }
 
     @Test
+    void anOptionThatIsNotABooleanIsRefused() throws Exception {
+        open("referendum-colored.tapn");
+        assertEquals("partitioning must be true or false.", refusal("unfoldNet", "partitioning", "yes"));
+        assertEquals("symmetricVars must be true or false.", refusal("unfoldNet", "symmetricVars", 1L));
+        assertEquals(1, ws.tabs.size());
+        assertTrue(VerificationRunner.active().isEmpty(), "no run started");
+    }
+
+    @Test
     void aMissingEngineIsAnErrorWithoutDialogAndOpensNoTab() throws Exception {
         java.lang.reflect.Field path = dk.aau.cs.verification.VerifyTAPN.VerifyPN.class.getDeclaredField("verifypnpath");
         path.setAccessible(true);
@@ -342,6 +351,35 @@ class UnfoldNetToolTest {
         assertFalse(ws.tab().lens.isColored());
         assertEquals(before, TestTabs.onEdt(() -> TestTabs.snapshot(original)));
         assertEquals(List.of(), unfoldFiles());
+    }
+
+    @Test
+    @Tag("engine")
+    void stopVerificationAnswersTruthfullyWhetherTheUnfoldingHadFinished() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab original = open("referendum-colored.tapn");
+        // stopped at once: either it was stopped and opened no tab, or it had opened its tab and nothing was stopped
+        for (int i = 0; i < 5; i++) {
+            String id = runId(call("unfoldNet", "waitSeconds", 0L));
+            String stopped = call("stopVerification", "runId", id);
+            if (stopped.contains("Run " + id + " had already finished; nothing was stopped.")) {
+                assertEquals(2, ws.tabs.size(), stopped);
+                assertTrue(stopped.startsWith("Net: referendum-colored-unfolded.tapn\n"), stopped);
+                assertTrue(stopped.contains(": finished in "), stopped);
+                call("closeTab");
+            } else {
+                assertTrue(stopped.contains("Stopped run " + id + "."), stopped);
+                assertTrue(stopped.contains(": stopped; no tab was opened."), stopped);
+                assertEquals(1, ws.tabs.size(), stopped);
+            }
+            assertEquals(List.of(original), ws.tabs);
+            assertEquals(List.of(), unfoldFiles(), "the engine's files are removed");
+        }
+        // after the run has ended
+        String id = runId(call("unfoldNet", "waitSeconds", 55L));
+        String late = call("stopVerification", "runId", id);
+        assertTrue(late.startsWith("Net: referendum-colored-unfolded.tapn\nRun " + id + " had already finished; nothing was stopped.\n"), late);
+        assertEquals(2, ws.tabs.size());
     }
 
     @Test

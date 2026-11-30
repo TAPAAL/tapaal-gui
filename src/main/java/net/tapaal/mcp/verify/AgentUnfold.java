@@ -59,7 +59,11 @@ final class AgentUnfold {
     private volatile boolean selected;
     /** What TAPAAL would show in dialogs about the unfolded net. */
     private final List<String> notes = new ArrayList<>();
+    /** How long the end of a run waits for a stopped engine to exit before removing its files. */
+    private static final long ENGINE_EXIT_MILLIS = 3_000;
+
     private Thread thread; // guarded by this
+    private ProcessRunner engineProcess; // guarded by this
     private boolean stopRequested; // guarded by this
 
     AgentUnfold(Workspace workspace, boolean partitioning, boolean colorFixpoint, boolean symmetricVars) {
@@ -133,6 +137,18 @@ final class AgentUnfold {
                 fail("TAPAAL failed while unfolding (" + t + ").");
             }
         } finally {
+            ProcessRunner engine;
+            synchronized (this) {
+                engine = engineProcess;
+            }
+            // a stopped engine may still be ending; its files go only once it has
+            if (engine != null && !engine.killAndWait(ENGINE_EXIT_MILLIS)) {
+                System.err.println("The engine of agent unfolding run " + run.id() + " did not exit; its files are removed when TAPAAL exits.");
+                for (File f : files) {
+                    if (f != null) f.deleteOnExit();
+                }
+                files.clear();
+            }
             for (File f : files) {
                 if (f != null && f.exists() && !f.delete()) f.deleteOnExit();
             }
@@ -158,7 +174,7 @@ final class AgentUnfold {
             return;
         }
         TimedArcPetriNetNetwork network = copy.network();
-        TAPNLens lens = copy.getLens() != null ? copy.getLens() : run.tabLens();
+        TAPNLens lens = run.tabLens(); // the original tab's lens, as TAPAAL's Unfold net uses
         HashMap<TimedArcPetriNet, DataLayer> guiModels = new HashMap<>();
         for (Template t : copy.templates()) guiModels.put(t.model(), t.guiModel());
 
@@ -192,7 +208,10 @@ final class AgentUnfold {
 
         ProcessRunner runner = new ProcessRunner(engine.getPath(),
             TabTransformer.createUnfoldArgumentString(modelIn.getAbsolutePath(), queryIn.getAbsolutePath(), options));
-        if (stopRequested()) return;
+        synchronized (this) {
+            if (stopRequested) return;
+            engineProcess = runner;
+        }
         runner.run(); // an interrupt (stop) kills the engine
         if (stopRequested()) return;
         if (runner.error() || runner.standardOutput() == null) {
@@ -238,7 +257,7 @@ final class AgentUnfold {
             } catch (Throwable t) {
                 System.err.println("Opening the unfolded net of agent run " + run.id() + " failed:");
                 t.printStackTrace();
-                fail("TAPAAL could not open the unfolded net (" + t.getMessage() + ").");
+                if (status != Status.FINISHED) fail("TAPAAL could not open the unfolded net (" + t.getMessage() + ").");
             } finally {
                 done.countDown();
             }
@@ -268,20 +287,38 @@ final class AgentUnfold {
             // no tab is open: the new one is selected
         }
         workspace.open(tab, false); // as TAPAAL's Unfold net, which selects the new tab ...
-        boolean keepSelection = before != null && before != run.tab() && workspace.allTabs().contains(before);
-        if (keepSelection) workspace.select(before); // ... unless the user or agent has moved on to another tab
+        // The tab is open: from here on the run has finished with it, and what fails only adds a note.
+        unfolded = new WeakReference<>(tab);
+        unfoldedName = tab.getTabTitle();
+        selected = true;
+        status = Status.FINISHED;
         synchronized (this) {
             if (!queries.isEmpty()) notes.add(queries);
+        }
+        try {
+            if (before != null && before != run.tab() && workspace.allTabs().contains(before)) {
+                workspace.select(before); // ... unless the user or agent has moved on to another tab
+                selected = false;
+            }
+        } catch (Throwable t) {
+            System.err.println("Keeping the selected tab after agent unfolding run " + run.id() + " failed:");
+            t.printStackTrace();
+            note("TAPAAL could not select the tab that was selected before (" + t.getMessage() + ").");
+        }
+        try {
             // where TAPAAL would ask the user whether to lay the net out automatically (the engines usually give positions)
             if (tab.network().paintNet() && !tab.currentTemplate().getHasPositionalInfo()
                 && tab.currentTemplate().guiModel().getPlaces().length + tab.currentTemplate().guiModel().getTransitions().length > 0) {
-                notes.add("The unfolded net has no layout; improveLayout can lay out its components.");
+                note("The unfolded net has no layout; improveLayout can lay out its components.");
             }
+        } catch (Throwable t) {
+            System.err.println("Checking the layout of the unfolded net of agent run " + run.id() + " failed:");
+            t.printStackTrace();
         }
-        unfolded = new WeakReference<>(tab);
-        unfoldedName = tab.getTabTitle();
-        selected = !keepSelection;
-        status = Status.FINISHED;
+    }
+
+    private synchronized void note(String text) {
+        notes.add(text);
     }
 
     private static File temp(List<File> files, String prefix, String suffix) throws IOException {

@@ -362,6 +362,17 @@ public final class VerificationRunner implements TraceSource {
         return run;
     }
 
+    /**
+     * Stops {@code run} unless it has ended: it has finished, or it is an unfolding that has opened its tab, failed or
+     * been stopped already. True when it was stopped. Call on the EDT, where an unfolding opens its tab, so the answer
+     * cannot change in between.
+     */
+    static boolean stopUnlessEnded(Run run) {
+        if (run.isFinished() || run.unfold != null && run.unfold.status() != AgentUnfold.Status.RUNNING) return false;
+        stop(run);
+        return true;
+    }
+
     /** Stops {@code run}: cancels the query being verified, kills its engine, and skips the queries still queued. Call on the EDT. */
     public static void stop(Run run) {
         AgentVerificationWorker worker;

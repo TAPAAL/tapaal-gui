@@ -4,8 +4,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.sun.jna.Platform;
 import dk.aau.cs.debug.Logger;
@@ -68,6 +72,46 @@ public class ProcessRunner {
 				if (p.isAlive()) p.destroyForcibly();
 			});
 		}
+	}
+
+	/**
+	 * Stops the engine process and its children if they still run, as {@link #kill()}, and waits up to {@code millis}
+	 * for them to end, killing them forcibly and waiting as long again when they do not. The calling thread's interrupt
+	 * status does not cut the wait short and is kept. Returns whether they have all ended.
+	 */
+	public boolean killAndWait(long millis) {
+		Process p = process;
+		if (p == null) return true;
+		List<ProcessHandle> all = new ArrayList<>(p.descendants().toList());
+		all.add(p.toHandle());
+		if (all.stream().noneMatch(ProcessHandle::isAlive)) return true;
+		boolean interrupted = Thread.interrupted();
+		try {
+			all.forEach(ProcessHandle::destroy);
+			if (!waitForExit(all, millis)) {
+				all.forEach(ProcessHandle::destroyForcibly);
+				waitForExit(all, millis);
+			}
+			return all.stream().noneMatch(ProcessHandle::isAlive);
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt();
+		}
+	}
+
+	private static boolean waitForExit(List<ProcessHandle> handles, long millis) {
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+		for (ProcessHandle h : handles) {
+			long left = deadline - System.nanoTime();
+			try {
+				if (left > 0) h.onExit().get(left, TimeUnit.NANOSECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return false;
+			} catch (ExecutionException | TimeoutException e) {
+				return false;
+			}
+		}
+		return handles.stream().noneMatch(ProcessHandle::isAlive);
 	}
 
 	public void run() {
