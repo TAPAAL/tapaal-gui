@@ -652,6 +652,33 @@ class SimulatingToolsTest {
         sim.ok("stopSimulation", Map.of());
     }
 
+    @Test
+    void anAgeIsTakenOnceEvenWhenGivenTwiceForAWeightedArc() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        setAges(tab, "{\"P5\": [0, 1, 2], \"P6\": [0]}");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        String p5 = placeUid(tab, "P5");
+        String twice = sim.refused("fire", args("transition", "T4", "tokens", Map.of("P5", List.of(2L, 2L))));
+        assertTrue(twice.contains("tokens: " + p5 + " P5 has only 1 token of age 2 now. Tokens of " + p5 + " P5 now: ages 0, 1, 2;"), twice);
+        assertEquals(0, sim.steps());
+        String fired = sim.ok("fire", args("transition", "T4", "tokens", Map.of("P5", List.of(2L, 1L))));
+        assertTrue(fired.contains("(consumes " + p5 + " P5 ×2 (ages 1, 2), "), fired);
+        assertEquals(List.of("0"), ages(tab, "P5"));
+        sim.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void tokensAndBindingMustBeObjects() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Sim sim = new Sim(tab, null);
+        sim.ok("startSimulation", Map.of());
+        assertTrue(sim.refused("fire", args("transition", "T0", "tokens", List.of(2L))).contains("tokens must be an object: the ages of the tokens"));
+        assertTrue(sim.refused("fire", args("transition", "T0", "binding", "red")).contains("binding must be an object: the color of each variable"));
+        assertEquals(0, sim.steps());
+        sim.ok("stopSimulation", Map.of());
+    }
+
     private static String placeUid(PetriNetTab tab, String place) throws Exception {
         return TestTabs.onEdt(() -> {
             TimedPlace p = tab.network().activeTemplates().get(0).getPlaceByName(place);

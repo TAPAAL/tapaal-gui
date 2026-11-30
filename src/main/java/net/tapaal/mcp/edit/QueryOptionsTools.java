@@ -106,8 +106,15 @@ public final class QueryOptionsTools {
             new Tool("setQueryOptions", GROUP, SET_DESCRIPTION, SET_SCHEMA, ThreadMark.EDT, args -> {
                 PetriNetTab tab = workspace.selectedTab();
                 Map<?, ?> options = args.get("options") instanceof Map<?, ?> map ? map : Map.of();
-                List<?> observations = args.get("observations") instanceof List<?> list ? list : List.of();
-                return EditTransaction.run(tab, tx -> set(tx, (String) args.get("query"), options, observations));
+                Object given = args.get("observations");
+                List<?> observations = given instanceof List<?> list ? list : List.of();
+                return EditTransaction.run(tab, tx -> {
+                    if (given != null && !(given instanceof List<?>)) {
+                        throw new ToolException("observations must be an array of operations, like [{\"op\": \"add\", "
+                            + "\"name\": \"Stock\", \"expression\": \"TAPN1.Store\"}].");
+                    }
+                    set(tx, (String) args.get("query"), options, observations);
+                });
             }));
     }
 
@@ -509,7 +516,7 @@ public final class QueryOptionsTools {
             query.getHashTableSize(), query.getExtrapolationOption(), query.inclusionPlaces(), false, false, 0,
             false, false, false, query.isColored(), false, false, "");
         s.setCategory(query.getCategory());
-        options.applyTo(s);
+        options.applyTo(s, false); // the observations are not options, and the live ones must not change
         return s;
     }
 
@@ -584,7 +591,9 @@ public final class QueryOptionsTools {
             }
         }
 
-        SetQueriesCommand.Options after = SetQueriesCommand.Options.of(s);
+        // the scratch query has no observations of its own: the query's are kept unless observationOps change them
+        SetQueriesCommand.Options after = SetQueriesCommand.Options.of(s).withObservations(before.more().smc().observations());
+        boolean optionsChanged = !after.equals(before);
         String label = "query " + uid + " \"" + query.getName() + "\"";
         List<String> observationLines = new ArrayList<>();
         if (!observationOps.isEmpty()) {
@@ -603,7 +612,7 @@ public final class QueryOptionsTools {
             will.add(q == query ? new SetQueriesCommand.State(q, state.name(), state.property(), state.active(), after) : state);
         }
         tx.execute(new SetQueriesCommand(tx.tab(), was, will));
-        if (!requested.isEmpty()) {
+        if (optionsChanged || !changes.isEmpty()) {
             tx.changed("Changed " + label + ": " + (changes.isEmpty() ? "no shown option changed, but its stored options are now as TAPAAL's query dialog saves them"
                 : String.join("; ", changes)) + ".");
         }

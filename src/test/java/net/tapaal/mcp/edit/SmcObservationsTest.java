@@ -5,6 +5,7 @@ import dk.aau.cs.io.TapnXmlLoader;
 import dk.aau.cs.verification.observations.Observation;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolResult;
 import org.junit.jupiter.api.Test;
 import pipe.gui.petrinet.PetriNetTab;
@@ -16,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static net.tapaal.mcp.edit.EditQueriesTest.assertRefused;
 import static net.tapaal.mcp.edit.EditQueriesTest.call;
@@ -187,6 +189,97 @@ class SmcObservationsTest {
             LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(saved.getBytes(StandardCharsets.UTF_8)));
             TAPNQuery reloaded = loaded.queries().stream().filter(q -> q.getName().equals("Votes")).findFirst().orElseThrow();
             assertEquals(observations(query(tab, "Votes")), observations(reloaded));
+        });
+    }
+
+    @Test
+    void undoingAnOptionChangeKeepsObservationsTheUserChangedInTapaal() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            UndoManager undo = tab.getUndoManager();
+            TAPNQuery q = query(tab, QUERY);
+            assertFalse(call(tab, "setQueryOptions", "{\"query\": \"" + QUERY + "\", \"options\": {\"smc.timeBound\": 50}}").isError());
+            // the user adds one in TAPAAL's observation dialog, which writes into the query's list
+            q.getSmcSettings().getObservations().add(new Observation("By hand", SmcObservations.parse("TAPN1.Waste", NetDocument.fromTab(tab))));
+            undo.undo();
+            assertEquals(100, q.getSmcSettings().timeBound);
+            assertEquals(List.of("By hand: TAPN1.Waste true"), observations(q));
+            undo.redo();
+            assertEquals(50, q.getSmcSettings().timeBound);
+            assertEquals(List.of("By hand: TAPN1.Waste true"), observations(q));
+        });
+    }
+
+    @Test
+    void undoAndRedoPutBackTheSameObservationObjectsWithTheirValues() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            UndoManager undo = tab.getUndoManager();
+            TAPNQuery q = query(tab, QUERY);
+            observe(tab, QUERY, "[{\"op\": \"add\", \"name\": \"Stock\", \"expression\": \"TAPN1.Store + TAPN1.Waste\"}]");
+            Observation stock = q.getSmcSettings().getObservations().get(0);
+            String changed = observe(tab, QUERY, "[{\"op\": \"update\", \"name\": \"Stock\", \"newName\": \"Level\", \"enabled\": \"off\"}]");
+            assertTrue(changed.contains("name \"Stock\" → \"Level\"; monitored on → off"), changed);
+            assertSame(stock, q.getSmcSettings().getObservations().get(0), "an update keeps the object");
+            List<String> updated = observations(q);
+            assertEquals(List.of("Level: TAPN1.Store + TAPN1.Waste false"), updated);
+
+            // TAPAAL changes observation objects in place (the observation dialogs): the agent's snapshots are values
+            stock.setName("Renamed in TAPAAL");
+            stock.setEnabled(true);
+            undo.undo();
+            assertSame(stock, q.getSmcSettings().getObservations().get(0));
+            assertEquals(List.of("Stock: TAPN1.Store + TAPN1.Waste true"), observations(q));
+            undo.redo();
+            assertSame(stock, q.getSmcSettings().getObservations().get(0));
+            assertEquals(updated, observations(q));
+            undo.undo();
+            undo.undo();
+            assertEquals(List.of(), observations(q));
+            undo.redo();
+            assertSame(stock, q.getSmcSettings().getObservations().get(0), "redoing the add puts back the same object");
+            assertEquals(List.of("Stock: TAPN1.Store + TAPN1.Waste true"), observations(q));
+        });
+    }
+
+    @Test
+    void onlyAChangeOfOptionsIsReportedAsOne() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            String only = observe(tab, QUERY, "[{\"op\": \"add\", \"name\": \"Stock\", \"expression\": \"TAPN1.Store\"}]");
+            assertFalse(only.contains("Changed query") || only.contains("no shown option changed"), only);
+            assertTrue(refused(tab, QUERY, "[{\"op\": \"update\", \"name\": \"Stock\", \"enabled\": \"maybe\"}]")
+                .contains("`enabled` must be true or false (or on/off); `maybe` is not."));
+            // an observations that is not an array is refused, not ignored, also with options
+            ToolResult notArray = ToolCatalog.build(TestTabs.workspace(tab)).get("setQueryOptions").handler().call(
+                Map.of("query", QUERY, "options", Map.of("smc.timeBound", 50L), "observations", "Stock"));
+            assertTrue(notArray.isError() && notArray.text().contains("Nothing was changed: observations must be an array"), notArray.text());
+            assertEquals(100, query(tab, QUERY).getSmcSettings().timeBound);
+        });
+    }
+
+    @Test
+    void tupleAndIntegerRangeColorsAreTheParsersColors() throws Exception {
+        PetriNetTab coin = TestTabs.load("fair-coin-from-unfair.tapn");
+        TestTabs.runOnEdt(() -> {
+            String ok = observe(coin, "Hit heads", "[{\"op\": \"add\", \"name\": \"First heads\", \"expression\": \"Coin.tossed.(c1, heads)\"}]");
+            assertTrue(ok.contains("Coin.tossed.(c1, heads)"), ok);
+            String bad = refused(coin, "Hit heads", "[{\"op\": \"add\", \"name\": \"Bad\", \"expression\": \"Coin.tossed.(c1, edge)\"}]");
+            assertTrue(bad.contains("gives color (c1, edge) for place tossed, which is not a color of its type config (tuples (coins, toss) of c1, c2; heads, tails)"), bad);
+            assertTrue(refused(coin, "Hit heads", "[{\"op\": \"add\", \"name\": \"Bad\", \"expression\": \"Coin.tossed.c1\"}]")
+                .contains("is not a color of its type config"));
+            String saved = NetDocument.fromTab(coin).toXml();
+            LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(saved.getBytes(StandardCharsets.UTF_8)));
+            TAPNQuery reloaded = loaded.queries().stream().filter(q -> q.getName().equals("Hit heads")).findFirst().orElseThrow();
+            assertEquals(observations(query(coin, "Hit heads")), observations(reloaded));
+        });
+        PetriNetTab fireflies = TestTabs.load("fireflies.tapn");
+        TestTabs.runOnEdt(() -> {
+            String query = fireflies.queries().iterator().next().getName();
+            String ok = observe(fireflies, query, "[{\"op\": \"add\", \"name\": \"Third\", \"expression\": \"TAPN1.waiting.3\"}]");
+            assertTrue(ok.contains("TAPN1.waiting.3"), ok);
+            assertTrue(refused(fireflies, query, "[{\"op\": \"add\", \"name\": \"Bad\", \"expression\": \"TAPN1.waiting.9\"}]")
+                .contains("which is not a color of its type fireflies (1, 2, 3, 4, 5, 6)"));
         });
     }
 }
