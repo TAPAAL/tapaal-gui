@@ -547,7 +547,7 @@ public final class QueryOptionsTools {
         }
         if (!observationOps.isEmpty() && !doc.lens().isStochastic()) {
             throw new ToolException("observations are only for queries of stochastic nets (SMC); query " + uid + " \""
-                + query.getName() + "\" is on a " + new Ctx(query, doc.network(), doc.lens()).kind() + ".");
+                + query.getName() + "\" is on a net that is not stochastic (" + net.tapaal.mcp.model.NetSummary.netType(doc.lens()) + ").");
         }
         Ctx c = new Ctx(query, doc.network(), doc.lens());
         SetQueriesCommand.Options before = SetQueriesCommand.Options.of(query);

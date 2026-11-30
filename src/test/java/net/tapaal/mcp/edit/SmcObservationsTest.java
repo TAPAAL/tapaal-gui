@@ -148,7 +148,7 @@ class SmcObservationsTest {
         TestTabs.runOnEdt(() -> {
             String text = assertRefused(timed, "setQueryOptions", "{\"query\": \"Target Reachable\", \"observations\": "
                 + "[{\"op\": \"add\", \"name\": \"A\", \"expression\": \"IntroExample.P1\"}]}");
-            assertTrue(text.contains("observations are only for queries of stochastic nets (SMC)") && text.contains("is on a timed net"), text);
+            assertTrue(text.contains("observations are only for queries of stochastic nets (SMC)") && text.contains("is on a net that is not stochastic (timed-arc Petri net)"), text);
             assertFalse(call(timed, "getQueryOptions", "{\"query\": \"Target Reachable\"}").text().contains("Observations"));
         });
     }

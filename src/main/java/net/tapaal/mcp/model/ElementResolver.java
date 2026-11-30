@@ -128,12 +128,10 @@ public final class ElementResolver {
             throw new ToolException("Arcs have no names; use the arc's id (like a7) as shown by getComponent.");
         }
         if (kind == Kind.QUERY) {
-            List<String> names = new ArrayList<>();
             for (TAPNQuery q : doc.queries()) {
                 if (r.equals(q.getName())) return new Resolved(q, null, ids.ofQuery(q));
-                names.add(q.getName());
             }
-            throw new ToolException("There is no query `" + r + "`. The queries are " + quoted(names) + ".");
+            throw new ToolException("There is no query `" + r + "`. " + queryList());
         }
 
         int dot = r.indexOf('.');
@@ -189,12 +187,16 @@ public final class ElementResolver {
         }
         if (doc.network().wasUidSeen(r)) return "`" + r + "` was deleted; it is no longer in the net.";
         if (kind == Kind.QUERY) {
-            List<String> queries = new ArrayList<>();
-            for (TAPNQuery q : doc.queries()) queries.add(ids.ofQuery(q) + " \"" + q.getName() + "\"");
-            return "There is no query with id `" + r + "`. "
-                + (queries.isEmpty() ? "The net has no queries." : "The queries are " + String.join(", ", queries) + ".");
+            return "There is no query with id `" + r + "`. " + queryList();
         }
         return "There is no " + kind.singular + " with id `" + r + "`.";
+    }
+
+    /** "The queries are q3 \"A\", q4 \"B\"." (capped like other lists), or "The net has no queries." */
+    private String queryList() {
+        List<String> queries = new ArrayList<>();
+        for (TAPNQuery q : doc.queries()) queries.add(ids.ofQuery(q) + " \"" + q.getName() + "\"");
+        return queries.isEmpty() ? "The net has no queries." : "The queries are " + listed(queries) + ".";
     }
 
     /** Every element of the kind, components in order, shared places/transitions with component null. */
