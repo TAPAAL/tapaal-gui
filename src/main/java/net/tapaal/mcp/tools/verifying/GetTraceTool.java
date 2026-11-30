@@ -64,8 +64,8 @@ public final class GetTraceTool {
         int pageSize = args.get("pageSize") == null ? TraceText.DEFAULT_PAGE_SIZE : ((Number) args.get("pageSize")).intValue();
         boolean full = Boolean.TRUE.equals(args.get("full"));
 
-        if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref)) {
-            // a trace of a workflow analysis run, which verified no query of the net
+        if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref) && traces.isWorkflowAnalysis(runId)) {
+            // a trace of a workflow analysis run, which verified no query of the net; in other runs the name is a query's
             Optional<QueryOutcome> named = traces.find(runId, ref);
             if (named.isPresent()) return TraceText.render(named.get(), IdSource.forNetwork(named.get().traceNetwork()), page, pageSize, full);
             throw new ToolException("Run " + runId + " has no " + ref + " trace. Only a workflow analysis (analyzeWorkflow) has "

@@ -60,23 +60,24 @@ final class AgentWorkflow {
     /** Whether the net has age invariants or urgent transitions: a soundness result holds for the discrete semantics only. */
     final boolean discreteOnly;
 
-    private volatile Status status = Status.RUNNING;
-    private volatile String error;
-    private volatile long millis = -1;
+    // Package-private, so that the answer can be tested for each state the run can end in.
+    volatile Status status = Status.RUNNING;
+    volatile String error;
+    volatile long millis = -1;
     /** What the run is doing now, for the answer while it runs. */
-    private volatile String phase = "checking soundness";
+    volatile String phase = "checking soundness";
 
-    private volatile Verdict soundness;
-    private volatile String soundnessExplanation;
-    private volatile List<String> unusedTransitions = List.of();
+    volatile Verdict soundness;
+    volatile String soundnessExplanation;
+    volatile List<String> unusedTransitions = List.of();
     private volatile long soundnessMillis = -1;
     /** The minimum duration, or -1 when undefined or not computed. */
-    private volatile int minimum = -1;
-    private volatile Verdict strong;
-    private volatile String strongExplanation;
+    volatile int minimum = -1;
+    volatile Verdict strong;
+    volatile String strongExplanation;
     private volatile long strongMillis = -1;
     /** The maximum duration, or -1 when undefined or not computed. */
-    private volatile int maximum = -1;
+    volatile int maximum = -1;
     private final List<QueryOutcome> traces = new ArrayList<>(); // guarded by this
 
     private AgentVerificationWorker worker; // guarded by this
@@ -168,7 +169,10 @@ final class AgentWorkflow {
                 worker = null;
             }
             if (status != Status.FINISHED && e != null) e.kill();
-            if (reducedNetFile != null && !reducedNetFile.delete()) reducedNetFile.deleteOnExit();
+            if (reducedNetFile != null) {
+                // a stopped engine may still be ending and write the file again after it is deleted
+                if (!reducedNetFile.delete() || status != Status.FINISHED) reducedNetFile.deleteOnExit();
+            }
             if (status == Status.RUNNING) status = stopRequested() ? Status.STOPPED : Status.ERROR;
             if (status == Status.ERROR && error == null) error = "TAPAAL could not analyse the workflow.";
             millis = System.currentTimeMillis() - start;

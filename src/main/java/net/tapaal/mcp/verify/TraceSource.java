@@ -11,4 +11,9 @@ public interface TraceSource {
 
     /** The outcome of this query in this run; refused when the run verified the net of another tab. */
     Optional<QueryOutcome> find(String runId, String queryUid) throws ToolException;
+
+    /** Whether {@code runId} is a workflow analysis (analyzeWorkflow), whose traces are named instead of being queries'. */
+    default boolean isWorkflowAnalysis(String runId) {
+        return false;
+    }
 }

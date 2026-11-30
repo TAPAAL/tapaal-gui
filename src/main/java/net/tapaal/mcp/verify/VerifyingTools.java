@@ -539,85 +539,104 @@ public final class VerifyingTools {
 
     /** The answer for a workflow analysis run, with the meaning of the workflow dialog's result texts. Call on the EDT. */
     private static String renderWorkflow(VerificationRunner.Run run, String firstLine) throws ToolException {
-        AgentWorkflow w = run.workflow;
         PetriNetTab tab = run.tab();
         StringBuilder out = new StringBuilder(tab != null ? ReadingTools.header(NetDocument.fromTab(tab)) : "Net: " + run.netName() + " (closed)\n");
         if (firstLine != null) out.append(firstLine).append('\n');
-        out.append("Run ").append(run.id()).append(": workflow analysis of ").append(run.netName()).append(" with ")
+        return out.append(workflowRun(run.workflow, run.id(), run.netName())).toString();
+    }
+
+    /**
+     * The workflow analysis {@code w} of run {@code runId} from its "Run" line on. A run that stopped or failed still
+     * gives the results it had found, as the dialog keeps the results it shows.
+     */
+    static String workflowRun(AgentWorkflow w, String runId, String netName) {
+        StringBuilder out = new StringBuilder("Run ").append(runId).append(": workflow analysis of ").append(netName).append(" with ")
             .append(tokens(w.extraTokens)).append(" (verifydtapn): ");
         switch (w.status()) {
             case RUNNING -> out.append("still running (").append(w.phase()).append(").\nWorkflow net: yes, ").append(w.workflowText)
-                .append("\nCall getVerificationResults ").append(run.id()).append(" to wait for it, or stopVerification ")
-                .append(run.id()).append(" to stop it.");
-            case STOPPED -> out.append("stopped.");
-            case ERROR -> out.append("error: ").append(w.error());
+                .append("\nCall getVerificationResults ").append(runId).append(" to wait for it, or stopVerification ")
+                .append(runId).append(" to stop it.");
+            case STOPPED, ERROR -> {
+                out.append(w.status() == AgentWorkflow.Status.STOPPED ? "stopped." : "error: " + w.error());
+                if (w.soundness() != null) {
+                    out.append("\nWorkflow net: yes, ").append(w.workflowText);
+                    workflowResults(out, w, runId);
+                    out.append("\nThe ").append(w.status() == AgentWorkflow.Status.STOPPED ? "run stopped" : "error came")
+                        .append(" before the rest was analysed.");
+                }
+            }
             case FINISHED -> {
                 out.append(String.format(java.util.Locale.ROOT, "finished in %.2f s.", w.millis() / 1000.0));
                 out.append("\nWorkflow net: yes, ").append(w.workflowText);
-                String trace = " (getTrace query %s runId " + run.id() + ")";
-                AgentWorkflow.Verdict sound = w.soundness();
-                out.append("\nSoundness: ").append(switch (sound) {
-                    case SATISFIED -> "satisfied, the workflow net is sound.";
-                    case NOT_SATISFIED -> "not satisfied, the workflow net is not sound.";
-                    case INCONCLUSIVE -> "inconclusive.";
-                });
-                if (w.soundnessExplanation() != null) out.append(' ').append(w.soundnessExplanation());
-                if (sound == AgentWorkflow.Verdict.INCONCLUSIVE) {
-                    out.append(" checkBoundedness tells how many extra tokens the net needs.");
-                }
-                if (w.hasTrace(AgentWorkflow.SOUNDNESS)) {
-                    out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.SOUNDNESS)).append('.');
-                }
-                if (sound == AgentWorkflow.Verdict.SATISFIED && w.discreteOnly) {
-                    out.append(" Because the workflow contains age invariants and/or urgent transitions, this result is only "
-                        + "valid for the discrete semantics (integer delays).");
-                }
-                if (!w.unusedTransitions().isEmpty()) {
-                    out.append(" The workflow contains the following redundant transitions that are never enabled: ")
-                        .append(String.join(", ", w.unusedTransitions())).append('.');
-                }
-                if (w.minimumDuration) {
-                    out.append("\nMinimum duration: ");
-                    if (sound == AgentWorkflow.Verdict.SATISFIED) {
-                        out.append(w.minimum()).append(" time units");
-                        if (w.hasTrace(AgentWorkflow.MINIMUM_DURATION)) {
-                            out.append("; trace available").append(trace.formatted(AgentWorkflow.MINIMUM_DURATION));
-                        }
-                        out.append('.');
-                    } else {
-                        out.append("undefined (").append(sound == AgentWorkflow.Verdict.INCONCLUSIVE ? "soundness is inconclusive"
-                            : "the workflow net is not sound").append(").");
-                    }
-                }
-                if (w.strongSoundness) {
-                    AgentWorkflow.Verdict strong = w.strong();
-                    out.append("\nStrong soundness: ").append(switch (strong) {
-                        case SATISFIED -> "satisfied, the workflow net is strongly sound.";
-                        case NOT_SATISFIED -> "not satisfied, the workflow net is not strongly sound.";
-                        case INCONCLUSIVE -> "inconclusive.";
-                    });
-                    if (w.strongExplanation() != null) out.append(' ').append(w.strongExplanation());
-                    if (w.hasTrace(AgentWorkflow.STRONG_SOUNDNESS)) {
-                        out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.STRONG_SOUNDNESS)).append('.');
-                    }
-                    if (w.maximumDuration) {
-                        out.append("\nMaximum duration: ");
-                        if (strong == AgentWorkflow.Verdict.SATISFIED) {
-                            out.append(w.maximum()).append(" time units");
-                            if (w.hasTrace(AgentWorkflow.MAXIMUM_DURATION)) {
-                                out.append("; trace available").append(trace.formatted(AgentWorkflow.MAXIMUM_DURATION));
-                            }
-                            out.append('.');
-                        } else {
-                            out.append("undefined (").append(strong == AgentWorkflow.Verdict.INCONCLUSIVE
-                                ? "strong soundness is inconclusive" : "the workflow net is not strongly sound").append(").");
-                        }
-                    }
-                }
+                workflowResults(out, w, runId);
                 out.append("\nThe net and its queries are unchanged; no query was added.");
             }
         }
         return out.append('\n').toString();
+    }
+
+    /** One line per result found so far: soundness, the minimum duration, strong soundness and the maximum duration. */
+    private static void workflowResults(StringBuilder out, AgentWorkflow w, String runId) {
+        String trace = " (getTrace query %s runId " + runId + ")";
+        AgentWorkflow.Verdict sound = w.soundness();
+        if (sound == null) return;
+        out.append("\nSoundness: ").append(switch (sound) {
+            case SATISFIED -> "satisfied, the workflow net is sound.";
+            case NOT_SATISFIED -> "not satisfied, the workflow net is not sound.";
+            case INCONCLUSIVE -> "inconclusive.";
+        });
+        if (w.soundnessExplanation() != null) out.append(' ').append(w.soundnessExplanation());
+        if (sound == AgentWorkflow.Verdict.INCONCLUSIVE) {
+            out.append(" checkBoundedness tells how many extra tokens the net needs.");
+        }
+        if (w.hasTrace(AgentWorkflow.SOUNDNESS)) {
+            out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.SOUNDNESS)).append('.');
+        }
+        if (sound == AgentWorkflow.Verdict.SATISFIED && w.discreteOnly) {
+            out.append(" Because the workflow contains age invariants and/or urgent transitions, this result is only "
+                + "valid for the discrete semantics (integer delays).");
+        }
+        if (!w.unusedTransitions().isEmpty()) {
+            out.append(" The workflow contains the following redundant transitions that are never enabled: ")
+                .append(String.join(", ", w.unusedTransitions())).append('.');
+        }
+        if (w.minimumDuration) {
+            out.append("\nMinimum duration: ");
+            if (sound == AgentWorkflow.Verdict.SATISFIED) {
+                out.append(w.minimum()).append(" time units");
+                if (w.hasTrace(AgentWorkflow.MINIMUM_DURATION)) {
+                    out.append("; trace available").append(trace.formatted(AgentWorkflow.MINIMUM_DURATION));
+                }
+                out.append('.');
+            } else {
+                out.append("undefined (").append(sound == AgentWorkflow.Verdict.INCONCLUSIVE ? "soundness is inconclusive"
+                    : "the workflow net is not sound").append(").");
+            }
+        }
+        AgentWorkflow.Verdict strong = w.strong();
+        if (!w.strongSoundness || strong == null) return;
+        out.append("\nStrong soundness: ").append(switch (strong) {
+            case SATISFIED -> "satisfied, the workflow net is strongly sound.";
+            case NOT_SATISFIED -> "not satisfied, the workflow net is not strongly sound.";
+            case INCONCLUSIVE -> "inconclusive.";
+        });
+        if (w.strongExplanation() != null) out.append(' ').append(w.strongExplanation());
+        if (w.hasTrace(AgentWorkflow.STRONG_SOUNDNESS)) {
+            out.append(" Counterexample trace available").append(trace.formatted(AgentWorkflow.STRONG_SOUNDNESS)).append('.');
+        }
+        if (w.maximumDuration) {
+            out.append("\nMaximum duration: ");
+            if (strong == AgentWorkflow.Verdict.SATISFIED) {
+                out.append(w.maximum()).append(" time units");
+                if (w.hasTrace(AgentWorkflow.MAXIMUM_DURATION)) {
+                    out.append("; trace available").append(trace.formatted(AgentWorkflow.MAXIMUM_DURATION));
+                }
+                out.append('.');
+            } else {
+                out.append("undefined (").append(strong == AgentWorkflow.Verdict.INCONCLUSIVE
+                    ? "strong soundness is inconclusive" : "the workflow net is not strongly sound").append(").");
+            }
+        }
     }
 
     private static String tokens(int n) {

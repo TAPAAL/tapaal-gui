@@ -30,6 +30,8 @@ class GetTraceToolTest {
     static final class FakeTraces implements TraceSource {
         final Map<String, QueryOutcome> byRun = new HashMap<>();
         final Map<String, QueryOutcome> latest = new HashMap<>();
+        /** The runs that are workflow analyses. */
+        final java.util.Set<String> workflowRuns = new java.util.HashSet<>();
 
         void add(QueryOutcome o) {
             byRun.put(o.runId() + "/" + o.queryUid(), o);
@@ -39,6 +41,11 @@ class GetTraceToolTest {
         @Override
         public Optional<QueryOutcome> latestFor(String queryUid) {
             return Optional.ofNullable(latest.get(queryUid));
+        }
+
+        @Override
+        public boolean isWorkflowAnalysis(String runId) {
+            return workflowRuns.contains(runId);
         }
 
         @Override
@@ -143,6 +150,23 @@ class GetTraceToolTest {
         query.setTraceOption(TAPNQuery.TraceOption.NONE);
         assertEquals(queryUid + " is not satisfied (run r4) and has no trace: its trace option is none. Set the trace option to some "
             + "with setQueryOptions and verify again.", error("query", queryUid));
+    }
+
+    @Test
+    void aQueryNamedLikeAWorkflowTraceIsTheQueryInAVerificationRun() throws Exception {
+        doc.queries().get(0).setName("soundness");
+        traces.add(outcome("r3", QueryOutcome.Status.FINISHED, "satisfied", true, null));
+        String text = call("query", "soundness", "runId", "r3").text();
+        assertTrue(text.startsWith("Net: intro-example\nTrace for " + queryUid + " \"Target Reachable\" (run r3, satisfied): 8 steps.\n"), text);
+
+        // in a workflow analysis run the name is the analysis's trace
+        traces.workflowRuns.add("r4");
+        traces.add(new QueryOutcome("r4", "soundness", "Workflow soundness: counterexample", QueryOutcome.Status.FINISHED, "not sound",
+            -1, null, TraceTextTest.introTrace(doc.components().get(0)), doc.network(), doc.network().marking(), false, null));
+        String workflow = call("query", "soundness", "runId", "r4").text();
+        assertTrue(workflow.startsWith("Net: intro-example\nTrace for soundness \"Workflow soundness: counterexample\" (run r4, not sound): 8 steps.\n"), workflow);
+        assertEquals("Run r4 has no maximumDuration trace. Only a workflow analysis (analyzeWorkflow) has traces by name, and only "
+            + "those its answer says are available.", error("query", "maximumDuration", "runId", "r4"));
     }
 
     @Test

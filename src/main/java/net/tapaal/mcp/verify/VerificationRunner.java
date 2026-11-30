@@ -275,6 +275,11 @@ public final class VerificationRunner implements TraceSource {
     }
 
     @Override
+    public boolean isWorkflowAnalysis(String runId) {
+        return run(runId).map(Run::isWorkflowAnalysis).orElse(false);
+    }
+
+    @Override
     public Optional<QueryOutcome> find(String runId, String queryUid) throws ToolException {
         Optional<Run> run = run(runId);
         if (run.isPresent() && run.get().tab() != workspace.selectedTab()) {

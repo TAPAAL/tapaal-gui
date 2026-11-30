@@ -209,6 +209,33 @@ class AnalyzeWorkflowToolTest {
             + "query minimumDuration runId r5 (the run analyzeWorkflow named).", refused);
     }
 
+    @Test
+    void aStoppedOrFailedAnalysisKeepsTheResultsItFound() {
+        String workflow = "a monotonic workflow net. Input place: p0 start; output place: p1 done; inhibitor arcs: no, urgent "
+            + "transitions: no, age invariants: no.";
+        AgentWorkflow w = new AgentWorkflow(3, true, true, true, workflow, false, false);
+        w.status = AgentWorkflow.Status.STOPPED;
+        assertEquals("Run r9: workflow analysis of x.tapn with 3 extra tokens (verifydtapn): stopped.\n",
+            VerifyingTools.workflowRun(w, "r9", "x.tapn"), "nothing found before the stop");
+
+        w.soundness = AgentWorkflow.Verdict.SATISFIED;
+        w.minimum = 5;
+        assertEquals("Run r9: workflow analysis of x.tapn with 3 extra tokens (verifydtapn): stopped.\n"
+            + "Workflow net: yes, " + workflow + "\n"
+            + "Soundness: satisfied, the workflow net is sound.\n"
+            + "Minimum duration: 5 time units.\n"
+            + "The run stopped before the rest was analysed.\n", VerifyingTools.workflowRun(w, "r9", "x.tapn"));
+
+        w.status = AgentWorkflow.Status.ERROR;
+        w.error = "The engine verifydtapn reported an error: boom";
+        assertEquals("Run r9: workflow analysis of x.tapn with 3 extra tokens (verifydtapn): error: The engine verifydtapn reported "
+            + "an error: boom\n"
+            + "Workflow net: yes, " + workflow + "\n"
+            + "Soundness: satisfied, the workflow net is sound.\n"
+            + "Minimum duration: 5 time units.\n"
+            + "The error came before the rest was analysed.\n", VerifyingTools.workflowRun(w, "r9", "x.tapn"));
+    }
+
     // ---- with the engines ----
 
     /**
