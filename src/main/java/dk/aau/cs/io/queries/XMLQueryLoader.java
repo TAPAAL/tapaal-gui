@@ -93,7 +93,7 @@ public class XMLQueryLoader extends QueryLoader{
         });
             
         try{
-            doc = db.parse(file);
+            doc = parse(db);
         } catch (SAXException | IllegalArgumentException | IOException e){
             Logger.log(e);
             createDialogBox(e.getMessage(), "Parse Exception");
@@ -127,17 +127,9 @@ public class XMLQueryLoader extends QueryLoader{
             if (canBeHyperLTL) counter += 1;
 
             if (counter > 1 && choice == -1 && queryCategories == null && !isSmc) {
-                choice = JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
-                    "There were some queries that can be classified as CTL, LTL or HyperLTL. \nHow do you want to import them?",
-                    "Choose query category",
-                    JOptionPane.YES_NO_CANCEL_OPTION,
-                    JOptionPane.QUESTION_MESSAGE,
-                    null,
-                    new Object[]{"Import all as CTL", "Import all as LTL", "Import all as HyperLTL", "Cancel"},
-                    0);
+                choice = chooseCategory();
             } else if (!canBeCTL && !canBeLTL && !canBeHyperLTL) {
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
-                    "One or more queries do not have the correct format.");
+                showWrongFormat();
             }
             if (choice == 3) return null;
 
@@ -216,6 +208,44 @@ public class XMLQueryLoader extends QueryLoader{
         }
 
         return queries;
+    }
+
+    /** The XML document of the queries; subclasses may read it from elsewhere than {@link #file}. */
+    protected Document parse(DocumentBuilder db) throws SAXException, IOException {
+        return db.parse(file);
+    }
+
+    /**
+     * Asks how to import queries that can be CTL, LTL or HyperLTL: 0 all as CTL, 1 all as LTL, 2 all as HyperLTL,
+     * 3 cancel the import.
+     */
+    protected int chooseCategory() {
+        return JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
+            "There were some queries that can be classified as CTL, LTL or HyperLTL. \nHow do you want to import them?",
+            "Choose query category",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            new Object[]{"Import all as CTL", "Import all as LTL", "Import all as HyperLTL", "Cancel"},
+            0);
+    }
+
+    protected void showWrongFormat() {
+        JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
+            "One or more queries do not have the correct format.");
+    }
+
+    /** The queries of the file, parsed or not; after {@link #parseQueries}, importQueries removes the imported ones. */
+    public List<QueryWrapper> getFaultyQueries() {
+        return faultyQueries;
+    }
+
+    /** Why a query in {@link #getFaultyQueries} was not imported, as the error dialog says it, or null. */
+    public String skipReason(QueryWrapper q) {
+        if (q.hasException()) return q.getException().getMessage();
+        if (queryUsingNonexistentPlaceFound) return "place not found in model";
+        if (queryUsingNonexistentTransitionFound) return "transition not found in model";
+        return null;
     }
 
     public static boolean canBeCTL(Node prop) {
@@ -363,7 +393,7 @@ public class XMLQueryLoader extends QueryLoader{
         }
     }
 
-    private void createDialogBox(String text, String header){
+    protected void createDialogBox(String text, String header){
         JOptionPane.showMessageDialog(TAPAALGUI.getApp(), text,
             header, JOptionPane.ERROR_MESSAGE);
     }
