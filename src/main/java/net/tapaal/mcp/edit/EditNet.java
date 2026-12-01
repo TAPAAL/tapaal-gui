@@ -195,8 +195,9 @@ public final class EditNet {
         + "shows with it added or left out), curvedEnd (arc: whether its last segment is curved, \"curved end\" in getComponent; "
         + "bends without curvedEnd makes it straight). getComponent with format \"layout\" lists where every element of a component "
         + "is drawn (x, y, angles, bends, label offsets) in these coordinates. Bend points are canvas coordinates like x and y; an element at (x, y) has its "
-        + "centre at (x + 15, y + 15). Like the points the user adds, bend points go on the grid when the user has it on (the "
-        + "answer shows where they went), exactly where given when it is off. A transport arc is drawn as two arcs: give half "
+        + "centre at (x + 15, y + 15). Like the points the user adds, bend points, and the x and y of "
+        + "places, transitions and notes (added or moved), go on the grid when the user has it on (the answer shows where they "
+        + "went, with \"(on the grid)\" when that moved them), exactly where given when it is off. A transport arc is drawn as two arcs: give half "
         + "\"in\" (place to transition) or \"out\" (transition to place) with bends, curvedEnd and nameOffsetX/Y. For a shared place or transition, name it in one component "
         + "(Component.Name or its id there): positions, names and bends are drawn per component. "
         + "Without x and y, new places and transitions are placed next to what they connect to (or to "
@@ -770,13 +771,27 @@ public final class EditNet {
 
     // ---------------------------------------------------------------- positions
 
-    /** The position given by x and y, or null to place the element automatically. */
+    /** The position given by x and y, on the grid when it is on, or null to place the element automatically. */
     private static Point position(Map<?, ?> op, PlaceTransitionObject current) throws ToolException {
         Integer x = bounded(op, "x", MAX_COORDINATE);
         Integer y = bounded(op, "y", MAX_COORDINATE);
         if (x == null && y == null) return null;
         if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
-        return new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY());
+        return onGrid(new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY()));
+    }
+
+    /**
+     * Where TAPAAL puts an element the user adds or drags to {@code p}: on the grid when it is on (as bend points, see
+     * LayoutFields), exactly at {@code p} when it is off.
+     */
+    private static Point onGrid(Point p) {
+        return new Point(Grid.align(p.x, 100), Grid.align(p.y, 100));
+    }
+
+    /** ", on the grid" when the grid moved the position given by x and y. */
+    private static String gridNote(Map<?, ?> op, Point at) {
+        boolean moved = op.get("x") instanceof Number x && x.intValue() != at.x || op.get("y") instanceof Number y && y.intValue() != at.y;
+        return moved ? " (on the grid)" : "";
     }
 
     private void autoPlace(Map<?, ?> op, PlaceTransitionObject object, TimedArcPetriNet component) throws ToolException {
@@ -999,7 +1014,8 @@ public final class EditNet {
             + (colors.isEmpty() ? "" : ", " + String.join(", ", colors).replace("type dot -> ", "type ").replace("marking empty -> ", "marking ")
                 .replace("color invariants none -> ", "color invariants "));
         Supplier<String> position = at(object);
-        report(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + details + ".",
+        String grid = gridNote(op, at);
+        report(() -> "Added place " + uid(object.underlyingPlace()) + " " + object.underlyingPlace().name() + where(c) + position.get() + grid + details + ".",
             "Added place " + uid(place) + " " + place.name() + where(c) + details + " (deleted again later in this call).");
     }
 
@@ -1029,7 +1045,8 @@ public final class EditNet {
         defineAs(op, transition, c, transition.name());
         Supplier<String> position = at(object);
         String details = (uncontrollable ? ", uncontrollable" : "") + (fields.isEmpty() ? "" : ", " + String.join(", ", fields));
-        report(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + details + ".",
+        String grid = gridNote(op, at);
+        report(() -> "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + position.get() + grid + details + ".",
             "Added " + (urgent ? "urgent " : "") + "transition " + uid(transition) + " " + transition.name() + where(c) + details + " (deleted again later in this call).");
     }
 
@@ -1168,7 +1185,7 @@ public final class EditNet {
         Integer y = bounded(op, "y", MAX_COORDINATE);
         if (x == null && y == null) return null;
         if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
-        return new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY());
+        return onGrid(new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY()));
     }
 
     private void updateNote(Map<?, ?> op, AnnotationNote note, List<String> changes) throws ToolException {
@@ -1188,7 +1205,7 @@ public final class EditNet {
         if (next.equals(old)) return;
         execute(new NoteEditCommand(note, next));
         if (!next.text().equals(old.text())) changes.add("text -> \"" + NetSummary.noteText(next.text()) + "\"");
-        if (next.x() != old.x() || next.y() != old.y()) changes.add("moved to (" + note.getOriginalX() + ", " + note.getOriginalY() + ")");
+        if (next.x() != old.x() || next.y() != old.y()) changes.add("moved to (" + note.getOriginalX() + ", " + note.getOriginalY() + ")" + gridNote(op, at));
         if (next.width() != old.width() || next.height() != old.height()) {
             changes.add("size " + old.width() + "x" + old.height() + " -> " + note.getNoteWidth() + "x" + note.getNoteHeight());
         }
@@ -1294,7 +1311,7 @@ public final class EditNet {
         Point to = position(op, object);
         if (to.x != object.getOriginalX() || to.y != object.getOriginalY()) {
             execute(new GridKeepingMove(object, to, tab.drawingSurface()));
-            changes.add("moved to (" + to.x + ", " + to.y + ")");
+            changes.add("moved to (" + object.getOriginalX() + ", " + object.getOriginalY() + ")" + gridNote(op, to));
         }
     }
 
