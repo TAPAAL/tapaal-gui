@@ -40,6 +40,7 @@ import com.sun.net.httpserver.HttpServer;
 import net.tapaal.TAPAAL;
 import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.json.JsonSchema;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
@@ -513,14 +514,14 @@ public final class McpServer {
             }
             // The user may edit while this tool runs, so their changes are kept before it. Afterwards a tool that
             // changes the net itself (simulating, editing) takes the snapshot, so its own changes are not reported as
-            // the user's; any other tool (verifying) keeps the user's changes made while it ran.
+            // the user's; any other tool (verifying) keeps the user's changes made while it ran. A tool whose EDT part
+            // goes through OnEdt.call (importQueries, importTrace) runs both hooks again in that same EDT task, so no
+            // user edit can come between them and its change.
             onEdt(this::beforeCall);
-            ToolResult result = invoke(tool, args);
-            if (changesTheNet(tool)) {
-                onEdt(() -> afterCall(tool));
-            } else {
-                onEdt(this::beforeCall);
-            }
+            Runnable after = changesTheNet(tool) ? () -> afterCall(tool) : this::beforeCall;
+            OnEdt.Hooks hooks = new OnEdt.Hooks(this::beforeCall, after);
+            ToolResult result = OnEdt.withHooks(hooks, () -> invoke(tool, args));
+            if (!hooks.used()) onEdt(after);
             return result;
         } finally {
             callLock.unlock();

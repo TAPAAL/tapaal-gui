@@ -321,15 +321,20 @@ class TraceFilesTest {
         javax.swing.Timer timer = TestTabs.onEdt(() -> {
             var field = pipe.gui.petrinet.animation.SimulationControl.class.getDeclaredField("timer");
             field.setAccessible(true);
-            javax.swing.Timer tm = (javax.swing.Timer) field.get(pipe.gui.petrinet.animation.SimulationControl.getInstance());
-            tm.setInitialDelay(Integer.MAX_VALUE); // running, but never firing in this test
-            tm.start();
-            return tm;
+            return (javax.swing.Timer) field.get(pipe.gui.petrinet.animation.SimulationControl.getInstance());
+        });
+        int initialDelay = TestTabs.onEdt(timer::getInitialDelay);
+        TestTabs.runOnEdt(() -> {
+            timer.setInitialDelay(Integer.MAX_VALUE); // running, but never firing in this test
+            timer.start();
         });
         try {
             assertTrue(t.refused("importTrace", args("text", text)).contains("automatic random simulation is running"));
         } finally {
-            TestTabs.runOnEdt(timer::stop);
+            TestTabs.runOnEdt(() -> {
+                timer.stop();
+                timer.setInitialDelay(initialDelay);
+            });
         }
         t.ok("stopSimulation", Map.of());
     }

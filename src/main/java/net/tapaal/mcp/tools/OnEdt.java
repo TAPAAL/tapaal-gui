@@ -1,12 +1,15 @@
 package net.tapaal.mcp.tools;
 
 import javax.swing.SwingUtilities;
-import java.lang.reflect.InvocationTargetException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Runs a part of a tool on the EDT and waits for it, for tools that do slow work (reading a file) off the EDT first.
- * Such a tool does not get the server's modal-dialog check of EDT tools, so {@link #call} makes it.
+ * Such a tool does not get the server's modal-dialog check of EDT tools, so {@link #call} makes it. The server's
+ * change-tracking hooks ({@link #withHooks}) run in the same EDT task as the tool's part, so no user edit can come
+ * between them and the tool's change.
  */
 public final class OnEdt {
     @FunctionalInterface
@@ -14,39 +17,123 @@ public final class OnEdt {
         T call() throws ToolException;
     }
 
+    /** The server's hooks around a tool's EDT part: before it (keeping the user's changes) and after it (the snapshot). */
+    public static final class Hooks {
+        final Runnable before;
+        final Runnable after;
+        private volatile boolean used;
+
+        public Hooks(Runnable before, Runnable after) {
+            this.before = before;
+            this.after = after;
+        }
+
+        /** Whether an EDT part ran them; otherwise the server runs them itself. */
+        public boolean used() {
+            return used;
+        }
+    }
+
+    private static final ThreadLocal<Hooks> HOOKS = new ThreadLocal<>();
+
+    private static final int PENDING = 0;
+    private static final int RUNNING = 1;
+    private static final int ABANDONED = 2;
+
     private OnEdt() {}
+
+    /** Runs {@code task} on this thread with {@code hooks} for the first {@link #call} it makes. */
+    public static <T, E extends Exception> T withHooks(Hooks hooks, ThrowingSupplier<T, E> task) throws E {
+        Hooks before = HOOKS.get();
+        HOOKS.set(hooks);
+        try {
+            return task.get();
+        } finally {
+            HOOKS.set(before);
+        }
+    }
+
+    @FunctionalInterface
+    public interface ThrowingSupplier<T, E extends Exception> {
+        T get() throws E;
+    }
 
     /** Runs {@code call} on the EDT; refused, as an EDT tool, while TAPAAL shows a modal dialog. */
     public static <T> T call(Call<T> call) throws ToolException {
-        return run(() -> {
-            String dialog = net.tapaal.mcp.server.McpServer.visibleModalDialogTitle();
-            if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
-            return call.call();
-        });
-    }
-
-    private static <T> T run(Call<T> call) throws ToolException {
-        if (SwingUtilities.isEventDispatchThread()) return call.call();
-        AtomicReference<T> result = new AtomicReference<>();
-        AtomicReference<ToolException> failure = new AtomicReference<>();
-        try {
-            SwingUtilities.invokeAndWait(() -> {
+        Hooks hooks = HOOKS.get();
+        if (hooks != null && !hooks.used) {
+            HOOKS.remove(); // once per tool call
+            return run(() -> {
+                hooks.used = true;
+                hooks.before.run();
                 try {
-                    result.set(call.call());
-                } catch (ToolException e) {
-                    failure.set(e);
+                    return checked(call);
+                } finally {
+                    hooks.after.run();
                 }
             });
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ToolException("The call was interrupted.");
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException r) throw r;
-            if (cause instanceof Error err) throw err;
-            throw new IllegalStateException(cause);
         }
+        return run(() -> checked(call));
+    }
+
+    private static <T> T checked(Call<T> call) throws ToolException {
+        String dialog = net.tapaal.mcp.server.McpServer.visibleModalDialogTitle();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        return call.call();
+    }
+
+    /**
+     * Runs {@code call} on the EDT and waits. A caller interrupted while the task is still queued abandons it (it then
+     * never runs) and answers "interrupted"; once the EDT has claimed the task, the caller waits for its result, so a
+     * change that was made is never reported as interrupted.
+     */
+    private static <T> T run(Call<T> call) throws ToolException {
+        if (SwingUtilities.isEventDispatchThread()) return call.call();
+        AtomicInteger state = new AtomicInteger(PENDING);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<ToolException> failure = new AtomicReference<>();
+        AtomicReference<Throwable> unexpected = new AtomicReference<>();
+        SwingUtilities.invokeLater(() -> {
+            if (!state.compareAndSet(PENDING, RUNNING)) return;
+            try {
+                result.set(call.call());
+            } catch (ToolException e) {
+                failure.set(e);
+            } catch (Throwable t) {
+                unexpected.set(t);
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await();
+        } catch (InterruptedException e) {
+            if (state.compareAndSet(PENDING, ABANDONED)) {
+                Thread.currentThread().interrupt();
+                throw new ToolException("The call was interrupted.");
+            }
+            awaitUninterruptibly(done); // it runs already: its result is the answer
+            Thread.currentThread().interrupt();
+        }
+        Throwable t = unexpected.get();
+        if (t instanceof RuntimeException r) throw r;
+        if (t instanceof Error err) throw err;
+        if (t != null) throw new IllegalStateException(t);
         if (failure.get() != null) throw failure.get();
         return result.get();
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 }

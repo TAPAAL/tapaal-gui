@@ -1,0 +1,79 @@
+package net.tapaal.mcp.tools;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import javax.swing.SwingUtilities;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** OnEdt: an abandoned call never runs, and the server's hooks run in the same EDT task as the call. */
+@Timeout(value = 30, unit = TimeUnit.SECONDS)
+class OnEdtTest {
+    @Test
+    void aCallInterruptedWhileQueuedNeverRuns() throws Exception {
+        CountDownLatch edtBlocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        SwingUtilities.invokeLater(() -> {
+            edtBlocked.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        edtBlocked.await();
+
+        AtomicBoolean ran = new AtomicBoolean();
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try {
+                OnEdt.call(() -> {
+                    ran.set(true);
+                    return "changed";
+                });
+            } catch (Throwable t) {
+                thrown.set(t);
+            }
+        });
+        caller.start();
+        Thread.sleep(200); // the call is queued behind the blocked EDT
+        caller.interrupt();
+        caller.join(5_000);
+        release.countDown();
+        SwingUtilities.invokeAndWait(() -> { }); // let the EDT run what is queued
+        SwingUtilities.invokeAndWait(() -> { });
+
+        assertInstanceOf(ToolException.class, thrown.get());
+        assertEquals("The call was interrupted.", thrown.get().getMessage());
+        assertFalse(ran.get(), "an abandoned call does nothing when the EDT gets to it");
+    }
+
+    @Test
+    void theHooksRunInTheSameEdtTaskAsTheCall() throws Exception {
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        OnEdt.Hooks hooks = new OnEdt.Hooks(() -> events.add("before"), () -> events.add("after"));
+        // something queued for the EDT meanwhile must not come between the hooks and the call
+        String answer = OnEdt.withHooks(hooks, () -> OnEdt.call(() -> {
+            SwingUtilities.invokeLater(() -> events.add("other EDT task"));
+            events.add("call");
+            return "done";
+        }));
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals("done", answer);
+        assertTrue(hooks.used());
+        assertEquals(List.of("before", "call", "after", "other EDT task"), events);
+
+        // a tool that never reaches its EDT part leaves the hooks to the server
+        OnEdt.Hooks unused = new OnEdt.Hooks(() -> events.add("x"), () -> events.add("y"));
+        OnEdt.withHooks(unused, () -> "nothing on the EDT");
+        assertFalse(unused.used());
+    }
+}

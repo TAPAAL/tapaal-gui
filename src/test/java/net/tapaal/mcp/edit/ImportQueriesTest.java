@@ -144,6 +144,25 @@ class ImportQueriesTest {
     }
 
     @Test
+    void aBareNameOfASharedTransitionTheFirstComponentUsesIsImported() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            String first = tab.network().activeTemplates().get(0).name();
+            String transition = tab.network().activeTemplates().get(0).transitions().get(0).name();
+            ToolResult shared = call(tab, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"" + first + "." + transition
+                + "\", \"sharedName\": \"Go\"}]}");
+            assertFalse(shared.isError(), shared.text());
+            assertNotNull(tab.network().getSharedTransitionByName("Go"));
+            String fireable = "<exists-path><finally><is-fireable><transition>Go</transition></is-fireable></finally></exists-path>";
+            ToolResult r = call(tab, "importQueries", "{\"xml\": " + json(propertySet(property("CanGo", fireable))) + "}");
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().contains("Imported 1 query from the XML text."), r.text());
+            TAPNQuery added = EditQueriesTest.query(tab, "CanGo");
+            assertTrue(added.getProperty().toString().contains("Go"), added.getProperty().toString());
+        });
+    }
+
+    @Test
     void externalEntitiesAreNotFetched(@TempDir Path dir) throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         Path secret = dir.resolve("secret.txt");
