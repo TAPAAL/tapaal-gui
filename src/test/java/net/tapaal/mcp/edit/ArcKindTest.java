@@ -235,14 +235,18 @@ class ArcKindTest {
     void asNamesAndAddedFollowAnArcWhoseKindChanged() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
-            String answer = ok(tab, "[{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Target\", \"to\": \"T0\", \"as\": \"back\"}, "
+            String answer = ok(tab, "[{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Target\", \"to\": \"T0\", \"interval\": \"[2,5]\", "
+                + "\"weight\": 3, \"as\": \"back\"}, "
                 + "{\"op\": \"update\", \"target\": \"back\", \"kind\": \"inhibitor\"}, "
                 + "{\"op\": \"update\", \"target\": \"back\", \"weight\": 2}]");
             TimedInputArc arc = input(template(tab, "IntroExample").model(), "Target", "T0");
             assertInstanceOf(TimedInhibitorArc.class, arc);
             assertEquals(2, arc.getWeight().value());
             String a = uid(tab, arc);
-            assertTrue(answer.contains("\nAdded inhibitor arc " + a + " (Target -> T0).\n"), answer);
+            // the add's line describes the arc as it is now: an inhibitor arc, without the interval, with its last weight
+            assertTrue(answer.contains("\nAdded inhibitor arc " + a + " (Target -> T0) weight 2.\n"), answer);
+            assertFalse(answer.contains("Added inhibitor arc " + a + " (Target -> T0) [2,5]"), answer);
+            assertTrue(answer.contains("kind input -> inhibitor (an inhibitor arc has no interval, so [2,5] is gone)"), answer);
             assertTrue(answer.contains("\nAdded: back \u2192 " + a + "\n"), answer);
         });
     }

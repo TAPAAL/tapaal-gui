@@ -1192,7 +1192,20 @@ public final class EditNet {
         String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
             + (expression != null ? " expression " + LensFields.expressionText(model) : "")
             + (colorIntervals != null ? " " + colorIntervals.replaceFirst("^color intervals none -> ", "color intervals ") : "");
-        report(() -> "Added " + describe(current(model)) + details + ".", "Added " + describe(model) + details + " (deleted again later in this call).");
+        boolean given = interval != null, weighted = weight != null, expressed = expression != null;
+        report(() -> {
+            Object now = current(model);
+            // after a kind change in this call, what the arc has now (an inhibitor arc has no interval)
+            return "Added " + describe(now) + (now == model ? details : arcDetails(now, given, weighted, expressed)) + ".";
+        }, "Added " + describe(model) + details + " (deleted again later in this call).");
+    }
+
+    /** The interval, weight and expression an arc has now, each only if the add gave it. */
+    private static String arcDetails(Object arc, boolean interval, boolean weight, boolean expression) {
+        TimeInterval i = arc instanceof TransportArc t ? t.interval() : arc instanceof TimedInputArc in && !(arc instanceof TimedInhibitorArc) ? in.interval() : null;
+        Weight w = arc instanceof TransportArc t ? t.getWeight() : arc instanceof TimedInputArc in ? in.getWeight() : ((TimedOutputArc) arc).getWeight();
+        return (interval && i != null ? " " + i : "") + (weight ? " weight " + w.nameForSaving(true) : "")
+            + (expression ? " expression " + LensFields.expressionText(arc) : "");
     }
 
     /** The component an arc between these elements goes in; errors when they are in different components. */
