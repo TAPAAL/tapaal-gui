@@ -143,6 +143,8 @@ public final class QueryOptionsTools {
         final TAPNLens lens;
         final IdSource ids;
         private Integer tokens;
+        /** The places of inactive components left out of inclusionPlaces in this call, as "p78 Medium.Buffer". */
+        final List<String> droppedInclusionPlaces = new ArrayList<>();
 
         Ctx(TAPNQuery query, NetDocument doc) {
             this.property = query.getProperty();
@@ -615,6 +617,7 @@ public final class QueryOptionsTools {
         }
         if (after.equals(before)) {
             tx.changed("Query " + uid + " \"" + query.getName() + "\" already had these options.");
+            droppedNote(tx, c);
             return;
         }
         List<String> changes = changes(scratch(query, before), s, c, requested.keySet());
@@ -631,6 +634,13 @@ public final class QueryOptionsTools {
                 : String.join("; ", changes)) + ".");
         }
         observationLines.forEach(tx::changed);
+        droppedNote(tx, c);
+    }
+
+    private static void droppedNote(EditTransaction tx, Ctx c) {
+        if (c.droppedInclusionPlaces.isEmpty()) return;
+        tx.changed("Note: left out of inclusionPlaces, as TAPAAL's query dialog does, the places of inactive components: "
+            + String.join(", ", c.droppedInclusionPlaces) + ".");
     }
 
     private static int rank(List<String> order, String key) {
@@ -747,8 +757,8 @@ public final class QueryOptionsTools {
     }
 
     private static final String INCLUSION_RANGE = "all (every place, TAPAAL's \"Use all places for inclusion checking\"), none, or "
-        + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components; leave out "
-        + "places of components made inactive since, as TAPAAL's dialog drops them";
+        + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components (places of "
+        + "inactive components are left out, as TAPAAL's dialog does, with a note)";
 
     /**
      * "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. TAPAAL
@@ -799,10 +809,11 @@ public final class QueryOptionsTools {
             } catch (ToolException e) {
                 throw new ToolException("inclusionPlaces: " + e.getMessage());
             }
+            // the dialog lists only these and drops a chosen place of a component made inactive since
             if (!place.isShared() && place instanceof LocalTimedPlace local && !local.model().isActive()) {
-                throw new ToolException("inclusionPlaces: place " + c.ids.of(place) + " " + place + " is in component " + local.model().name()
-                    + ", which is not active; TAPAAL's inclusion places are the shared places and the places of active components (its dialog "
-                    + "drops such places), so leave it out.");
+                String dropped = c.ids.of(place) + " " + place;
+                if (!c.droppedInclusionPlaces.contains(dropped)) c.droppedInclusionPlaces.add(dropped);
+                continue;
             }
             chosen.add(place);
         }

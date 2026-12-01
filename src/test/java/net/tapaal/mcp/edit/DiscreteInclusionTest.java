@@ -129,10 +129,10 @@ class DiscreteInclusionTest {
             String unknown = refused(tab, "{\"inclusionPlaces\": [\"Nowhere\"]}");
             assertTrue(unknown.contains("inclusionPlaces: There is no place `Nowhere`"), unknown);
             TimedPlace buffer = place(tab, "MediumNonLossy", "Buffer");
-            String inactive = refused(tab, "{\"inclusionPlaces\": [\"MediumNonLossy.Buffer\"]}");
-            assertTrue(inactive.contains("inclusionPlaces: place " + uid(tab, buffer) + " MediumNonLossy.Buffer is in component MediumNonLossy, "
-                + "which is not active; TAPAAL's inclusion places are the shared places and the places of active components (its dialog "
-                + "drops such places), so leave it out."), inactive);
+            String inactive = set(tab, "{\"inclusionPlaces\": [\"MediumNonLossy.Buffer\", \"Sender.Sender_B\"]}");
+            assertTrue(inactive.contains("Note: left out of inclusionPlaces, as TAPAAL's query dialog does, the places of inactive components: "
+                + uid(tab, buffer) + " MediumNonLossy.Buffer."), inactive);
+            assertEquals(List.of(place(tab, "Sender", "Sender_B")), query(tab, QUERY).inclusionPlaces().inclusionPlaces());
             String text = refused(tab, "{\"inclusionPlaces\": \"Sender.Sender_A\"}");
             assertTrue(text.contains("`inclusionPlaces` takes \"all\", \"none\" or an array of places"), text);
             String number = refused(tab, "{\"inclusionPlaces\": [3]}");
@@ -265,6 +265,23 @@ class DiscreteInclusionTest {
                 assertEquals(List.of("Sender.Sender_D", "Sender.Sender_B"),
                     each.inclusionPlaces().inclusionPlaces().stream().map(TimedPlace::toString).toList(), each.getName());
             }
+        });
+    }
+
+    @Test
+    void placesOfAComponentMadeInactiveAreDroppedWhenTheListIsSentBack() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            set(tab, "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"Receiver.Receiver_B\", \"Sender.Sender_B\"]}");
+            TimedPlace receiverB = place(tab, "Receiver", "Receiver_B");
+            ToolResult off = call(tab, "editNet", "{\"operations\": [{\"op\": \"update\", \"target\": \"Receiver\", \"active\": false}]}");
+            assertFalse(off.isError(), off.text());
+            assertTrue(line(options(tab), "inclusionPlaces").contains(uid(tab, receiverB) + " Receiver.Receiver_B"), options(tab)); // still listed
+            String answer = set(tab, "{\"inclusionPlaces\": [\"Receiver.Receiver_B\", \"Sender.Sender_B\", \"Sender.Sender_D\"]}");
+            assertTrue(answer.contains("Note: left out of inclusionPlaces, as TAPAAL's query dialog does, the places of inactive components: "
+                + uid(tab, receiverB) + " Receiver.Receiver_B."), answer);
+            assertEquals(List.of(place(tab, "Sender", "Sender_B"), place(tab, "Sender", "Sender_D")),
+                query(tab, QUERY).inclusionPlaces().inclusionPlaces());
         });
     }
 }

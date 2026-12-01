@@ -31,7 +31,7 @@ import java.util.List;
 public final class ExportTool {
     static final String TOO_BIG = "The net is too big and cannot be saved or exported.";
     /** The longest text exportNet answers with; a longer export is refused with its size. */
-    static final int MAX_CHARACTERS = 1_000_000;
+    static final int MAX_CHARACTERS = 200_000;
     static final String PNML_WARNING = "In the saved PNML all timing information will be lost and the components in the net will be merged into one big net.";
 
     private ExportTool() {}
@@ -40,7 +40,7 @@ public final class ExportTool {
         return new Tool("exportNet", ReadingTools.GROUP,
             "Answers with the selected net exported in one of TAPAAL's text formats of File > Export, made by TAPAAL's own "
                 + "exporters: format=tikz the LaTeX TikZ picture of one component (as drawn: positions, tokens, labels; the "
-                + "constants, color types and variables in a box), format=pnml the PNML file (the active components "
+                + "constants, color types and variables in a box), format=pnml the PNML file (as in TAPAAL, only while the component shown on the canvas is not empty; the active components "
                 + "merged into one net; timing information is lost for timed nets), format=queriesXml the queries in the "
                 + "XML format of the verification engines (File > Export > XML Queries). The text is NOT saved anywhere: "
                 + "show it to the user or use it yourself, and the user can save it (or export it from TAPAAL's File > Export "
@@ -111,6 +111,12 @@ public final class ExportTool {
                 }
                 case "pnml" -> {
                     if (!doc.network().paintNet()) throw new ToolException(TOO_BIG);
+                    TimedArcPetriNet s = shown != null ? shown : doc.components().get(0);
+                    DataLayer shownDrawing = drawing(doc, s);
+                    if (shownDrawing == null || !shownDrawing.getPetriNetObjects().iterator().hasNext()) {
+                        throw new ToolException("The shown component " + ids.of(s) + " " + s.name() + " is empty; TAPAAL's PNML export is "
+                            + "disabled then. Ask the user to show a component that is not empty.");
+                    }
                     if (doc.network().activeTemplates().stream().allMatch(c -> c.places().isEmpty() && c.transitions().isEmpty())) {
                         throw new ToolException("The active components have no places or transitions, so the PNML net would be empty.");
                     }

@@ -194,7 +194,7 @@ class ExportToolTest {
             String tikz = refused(empty, "{\"format\": \"tikz\"}");
             assertTrue(tikz.contains("is empty; TAPAAL's TikZ export is disabled for an empty component."), tikz);
             String pnml = refused(empty, "{\"format\": \"pnml\"}");
-            assertTrue(pnml.contains("The active components have no places or transitions, so the PNML net would be empty."), pnml);
+            assertTrue(pnml.contains("The shown component c1 TAPN1 is empty; TAPAAL's PNML export is disabled then."), pnml);
             String queries = refused(empty, "{\"format\": \"queriesXml\"}");
             assertTrue(queries.contains("The net has no queries; TAPAAL's XML Queries export is disabled then."), queries);
         });
@@ -211,6 +211,31 @@ class ExportToolTest {
             }
             String option = refused(big, "{\"format\": \"pnml\", \"tikzOutput\": \"document\"}");
             assertTrue(option.contains("tikzOutput and component are only for format tikz."), option);
+        });
+    }
+
+    @Test
+    void pnmlNeedsAShownComponentThatIsNotEmptyAndActiveComponentsWithContent() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult added = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet").handler()
+                .call(castArgs("{\"operations\": [{\"op\": \"addComponent\", \"name\": \"Blank\"}]}"));
+            assertFalse(added.isError(), added.text());
+            Template intro = tab.currentTemplate();
+            Template blank = null;
+            for (Template t : tab.allTemplates()) if (t.model().name().equals("Blank")) blank = t;
+            tab.selectTemplate(blank);
+            String shownEmpty = refused(tab, "{\"format\": \"pnml\"}");
+            assertTrue(shownEmpty.contains("The shown component c") && shownEmpty.contains(" Blank is empty; TAPAAL's PNML export is disabled then."), shownEmpty);
+
+            tab.selectTemplate(intro);
+            ok(tab, "{\"format\": \"pnml\"}");
+            ToolResult inactive = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet").handler()
+                .call(castArgs("{\"operations\": [{\"op\": \"update\", \"target\": \"IntroExample\", \"active\": false}]}"));
+            assertFalse(inactive.isError(), inactive.text());
+            assertFalse(tab.network().getTAPNByName("IntroExample").isActive(), inactive.text());
+            String noContent = refused(tab, "{\"format\": \"pnml\"}");
+            assertTrue(noContent.contains("The active components have no places or transitions, so the PNML net would be empty."), noContent);
         });
     }
 
