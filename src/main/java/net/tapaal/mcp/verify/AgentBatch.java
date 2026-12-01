@@ -337,7 +337,7 @@ public final class AgentBatch {
 
         @Override
         protected Void doInBackground() throws Exception {
-            started = true;
+            if (!started.compareAndSet(false, true)) return null; // done() came first: cancelled before it began
             thread = Thread.currentThread();
             try {
                 // its engines are left out of TAPAAL's shared memory monitor; pollMemory watches them
@@ -380,15 +380,15 @@ public final class AgentBatch {
             return engine;
         }
 
-        /** Whether doInBackground began; a worker cancelled before it never runs it. */
-        private volatile boolean started;
+        /** Claimed by doInBackground when it begins, or by done() for a worker cancelled before it ever ran. */
+        private final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
 
         @Override
         protected void done() {
             try {
                 if (isCancelled()) super.done(); // kills the engine; the dialog's error messages are not shown
             } finally {
-                if (!started) ended.countDown(); // nothing runs that the run must wait for
+                if (started.compareAndSet(false, true)) ended.countDown(); // doInBackground never runs now
                 AgentBatch.this.done.countDown();
             }
         }

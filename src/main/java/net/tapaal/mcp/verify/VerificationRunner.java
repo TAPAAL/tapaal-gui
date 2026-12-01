@@ -634,8 +634,10 @@ public final class VerificationRunner implements TraceSource {
                 executeRun(run);
                 return null;
             });
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
-            throw new IllegalStateException(e); // executeRun throws none
+            throw new IllegalStateException(e); // executeRun throws no checked exception
         }
     }
 

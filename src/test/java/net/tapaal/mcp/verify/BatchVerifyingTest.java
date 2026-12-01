@@ -193,7 +193,8 @@ class BatchVerifyingTest {
         Path first = Files.writeString(a.resolve("same.tapn"), "not a net");
         Path second = Files.writeString(b.resolve("same.tapn"), "not a net");
         String text = call("batchVerify", "{\"paths\": [" + json(first.toString()) + ", " + json(second.toString()) + "], \"waitSeconds\": 30}").text();
-        assertTrue(text.contains("Note: no results for a/same.tapn") && text.contains("Note: no results for b/same.tapn"), text);
+        assertTrue(text.contains("Note: no results for " + Path.of("a", "same.tapn")) && text.contains("Note: no results for "
+            + Path.of("b", "same.tapn")), text);
     }
 
     @Test
@@ -201,9 +202,9 @@ class BatchVerifyingTest {
         File x = new File("/m/one/models/net.tapn"), y = new File("/m/two/models/net.tapn"), z = new File("/m/two/other/net.tapn");
         File w = new File("/m/two/other/lone.tapn");
         AgentBatch b = new AgentBatch(List.of(x, y, z, w), List.of(new AgentBatch.Option(0, "Default", true, null)), null, null);
-        assertEquals("one/models/net.tapn", BatchVerifying.label(b, x));
-        assertEquals("two/models/net.tapn", BatchVerifying.label(b, y));
-        assertEquals("other/net.tapn", BatchVerifying.label(b, z));
+        assertEquals(Path.of("one", "models", "net.tapn").toString(), BatchVerifying.label(b, x));
+        assertEquals(Path.of("two", "models", "net.tapn").toString(), BatchVerifying.label(b, y));
+        assertEquals(Path.of("other", "net.tapn").toString(), BatchVerifying.label(b, z));
         assertEquals("lone.tapn", BatchVerifying.label(b, w));
     }
 

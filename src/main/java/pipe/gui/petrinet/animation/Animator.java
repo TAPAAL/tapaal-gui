@@ -136,7 +136,10 @@ public class Animator {
 
             var exportedModel = exporter.exportModel(composedModel, composer.getGuiModel());
             deleteInteractiveModelFile(); // of an engine started before
-            if (exportedModel != null) interactiveModelFile = exportedModel.modelFile();
+            if (exportedModel != null) {
+                interactiveModelFile = exportedModel.modelFile();
+                new File(interactiveModelFile).deleteOnExit(); // also when the tab is closed or TAPAAL quits while simulating
+            }
 
             interactiveEngine = new InteractiveHandle(tab.network(), composer, composedModel.value2());
             isUsingInteractiveEngine = interactiveEngine.startInteractiveMode(exportedModel.modelFile(), tab.getLens().isTimed());
