@@ -307,7 +307,7 @@ public final class QueryOptionsTools {
         if (!lens.isTimed()) {
             b.fixed("engine", "the only engine for untimed nets");
         } else if (lens.isStochastic()) {
-            b.fixed("engine", "the only engine for stochastic nets");
+            b.fixed("engine", "the only engine for stochastic nets; TAPAAL does not use verifytapn for them");
         } else {
             List<String> engines = new ArrayList<>();
             List<String> uppaal = new ArrayList<>();
@@ -316,11 +316,12 @@ public final class QueryOptionsTools {
                 if (uppaal(e)) uppaal.add(engineName(e));
             }
             if (engines.isEmpty()) {
-                b.fixed("engine", "no engine supports this query on this net");
+                b.fixed("engine", "no engine supports this query on this net: " + whyNotTimedEngines(s, c, engines));
             } else {
+                String notOffered = whyNotTimedEngines(s, c, engines);
                 b.choice("engine", engines, "only the engines that support this query, net and trace"
                     + (uppaal.isEmpty() ? "" : "; " + String.join(", ", uppaal) + (uppaal.size() == 1 ? " is an UPPAAL engine" : " are UPPAAL engines")
-                    + " (not run by verifyQueries)"));
+                    + " (not run by verifyQueries)") + (notOffered.isEmpty() ? "" : "; not offered: " + notOffered));
             }
         }
         boolean rawEngine = engine == ReductionOption.VerifyTAPN || engine == ReductionOption.VerifyDTAPN || engine == ReductionOption.VerifyPN;
@@ -693,6 +694,17 @@ public final class QueryOptionsTools {
             return;
         }
         String text = raw == null ? "" : raw instanceof Double d && d == Math.rint(d) && !d.isInfinite() ? String.valueOf(d.longValue()) : String.valueOf(raw).strip();
+        if (key.equals("engine") && spec.values() != null && spec.fixed() == null) {
+            ReductionOption wanted = null;
+            for (ReductionOption option : ReductionOption.values()) {
+                if (engineName(option).equalsIgnoreCase(text)) wanted = option;
+            }
+            String why = wanted == null || spec.values().contains(engineName(wanted)) ? null : whyNot(wanted, s, c);
+            if (why != null) {
+                throw new ToolException("`engine` cannot be " + engineName(wanted) + ": " + engineName(wanted) + " " + why
+                    + ". The engines for this query, net and trace are " + String.join(", ", spec.values()) + ".");
+            }
+        }
         if (spec.values() != null) {
             String value = choose(key, text, raw, spec);
             if (spec.fixed() != null) {
@@ -942,6 +954,20 @@ public final class QueryOptionsTools {
         throw new ToolException("`" + key + "` must be a number between 0 and 1 (exclusive); `" + text + "` is not.");
     }
 
+    // ---------------------------------------------------------------- why an engine is not offered
+
+    private static Set<EngineFeature> required(TAPNQuery s, Ctx c) {
+        return NewQuery.required(c.property, c.net, c.lens, c.egOrAf, c.deadlock, s.getTraceOption() == TraceOption.FASTEST);
+    }
+
+    private static String whyNot(ReductionOption engine, TAPNQuery s, Ctx c) {
+        return NewQuery.whyNot(engine, required(s, c), c.net, c.lens);
+    }
+
+    private static String whyNotTimedEngines(TAPNQuery s, Ctx c, List<?> offered) {
+        return NewQuery.whyNotTimedEngines(required(s, c), c.net, c.lens, offered);
+    }
+
     // ---------------------------------------------------------------- the dialog's dependent adjustments
 
     /**
@@ -971,7 +997,8 @@ public final class QueryOptionsTools {
         boolean fastest = s.getTraceOption() == TraceOption.FASTEST;
         List<ReductionOption> engines = c.engines(fastest);
         if (engines.isEmpty()) {
-            throw new ToolException("no verification engine supports this query on this net with these options, so TAPAAL's query dialog would not save it.");
+            throw new ToolException("no verification engine supports this query on this net with these options (" + whyNotTimedEngines(s, c, engines)
+                + "), so TAPAAL's query dialog would not save it.");
         }
         if (!engines.contains(s.getReductionOption())) s.setReductionOption(engines.get(0));
         ReductionOption engine = s.getReductionOption();

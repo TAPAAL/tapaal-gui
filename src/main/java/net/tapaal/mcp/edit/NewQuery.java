@@ -11,7 +11,9 @@ import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
 import dk.aau.cs.TCTL.visitors.HyperLTLTraceNameVisitor;
 import dk.aau.cs.TCTL.visitors.PlaceNodeCollectorVisitor;
 import dk.aau.cs.io.queries.TAPNQueryLoader;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.SMCSettings;
 import dk.aau.cs.verification.SMCTraceType;
@@ -21,11 +23,14 @@ import net.tapaal.gui.petrinet.verification.EngineSupportOptions;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.verification.Verifier;
+import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.reading.ReadingTools;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -94,7 +99,9 @@ final class NewQuery {
 
         ReductionOption engine = engine(property, net, lens, egOrAf, deadlock);
         if (engine == null) {
-            throw new ToolException("no verification engine supports this query on this net, so TAPAAL's query dialog would not save it either.");
+            throw new ToolException("no verification engine supports this query on this net ("
+                + whyNotTimedEngines(required(property, net, lens, egOrAf, deadlock, false), net, lens, List.of())
+                + "), so TAPAAL's query dialog would not save it either.");
         }
         boolean discrete = engine == ReductionOption.VerifyDTAPN;
         boolean stochastic = lens.isStochastic();
@@ -261,9 +268,11 @@ final class NewQuery {
             && !(property instanceof TCTLEGNode || property instanceof TCTLAFNode);
         if (trace == TAPNQuery.TraceOption.FASTEST && !fastestAllowed) trace = lens.isGame() ? TAPNQuery.TraceOption.NONE : TAPNQuery.TraceOption.SOME;
         boolean fastest = trace == TAPNQuery.TraceOption.FASTEST;
-        List<ReductionOption> engines = supportingEngines(required(property, net, lens, egOrAf, deadlock, fastest), lens);
+        Set<EngineFeature> needed = required(property, net, lens, egOrAf, deadlock, fastest);
+        List<ReductionOption> engines = supportingEngines(needed, lens);
         if (engines.isEmpty()) {
-            throw new ToolException("no verification engine supports this query on this net, so TAPAAL's query dialog would not save it either.");
+            throw new ToolException("no verification engine supports this query on this net (" + whyNotTimedEngines(needed, net, lens, List.of())
+                + "), so TAPAAL's query dialog would not save it either.");
         }
         ReductionOption engine = engines.contains(current.reduction()) ? current.reduction() : engines.get(0);
         boolean discrete = engine == ReductionOption.VerifyDTAPN;
@@ -314,4 +323,87 @@ final class NewQuery {
     static boolean supports(ReductionOption engine, EngineFeature feature) {
         return EngineSupportOptions.fromReductionOption(engine).supports(feature);
     }
+
+    /** "verifydtapn: does not support …; verifytapn: …" for the engines verifyQueries runs on timed nets that are not in {@code offered}. */
+    static String whyNotTimedEngines(Set<EngineFeature> required, TimedArcPetriNetNetwork net, TAPNLens lens, List<?> offered) {
+        List<String> reasons = new ArrayList<>();
+        for (ReductionOption engine : List.of(ReductionOption.VerifyDTAPN, ReductionOption.VerifyTAPN)) {
+            if (offered.contains(engine) || offered.contains(engine.name().toLowerCase(Locale.ROOT))) continue;
+            String why = whyNot(engine, required, net, lens);
+            if (why != null) reasons.add(engine.name().toLowerCase(Locale.ROOT) + " " + why);
+        }
+        return String.join("; ", reasons);
+    }
+
+    /**
+     * Why TAPAAL's query dialog does not offer {@code engine} for this query, net and trace (NewQuery.supportingEngines):
+     * "does not support arc weights (a12 (P5 -> T4) weight 2) or urgent transitions (t9 T4)", or null if it would.
+     */
+    static String whyNot(ReductionOption engine, Set<EngineFeature> required, TimedArcPetriNetNetwork net, TAPNLens lens) {
+        if (lens.isStochastic() && engine == ReductionOption.VerifyTAPN) return "is not used for stochastic nets";
+        IdSource ids = IdSource.forNetwork(net);
+        List<String> missing = new ArrayList<>();
+        for (EngineFeature feature : required) {
+            if (!supports(engine, feature)) missing.add(feature(feature, net, ids));
+        }
+        if (missing.isEmpty()) return null;
+        String last = missing.remove(missing.size() - 1);
+        return "does not support " + (missing.isEmpty() ? last : String.join(", ", missing) + " or " + last);
+    }
+
+    private static boolean strict(dk.aau.cs.model.tapn.TimeInterval interval) {
+        return !interval.isLowerBoundNonStrict() || (!interval.isUpperBoundNonStrict() && !(interval.upperBound() instanceof dk.aau.cs.model.tapn.Bound.InfBound));
+    }
+
+        /** An engine feature in plain words, with up to two of the net's elements that need it. */
+    private static String feature(EngineFeature feature, TimedArcPetriNetNetwork net, IdSource ids) {
+        List<String> examples = new ArrayList<>();
+        for (TimedArcPetriNet component : net.activeTemplates()) {
+            switch (feature) {
+                case WEIGHTS -> {
+                    for (var a : component.inputArcs()) if (a.getWeight().value() != 1) examples.add(ReadingTools.describe(a, ids) + " weight " + a.getWeight().nameForSaving(true));
+                    for (var a : component.outputArcs()) if (a.getWeight().value() != 1) examples.add(ReadingTools.describe(a, ids) + " weight " + a.getWeight().nameForSaving(true));
+                    for (var a : component.inhibitorArcs()) if (a.getWeight().value() != 1) examples.add(ReadingTools.describe(a, ids) + " weight " + a.getWeight().nameForSaving(true));
+                    for (var a : component.transportArcs()) if (a.getWeight().value() != 1) examples.add(ReadingTools.describe(a, ids) + " weight " + a.getWeight().nameForSaving(true));
+                }
+                case INHIBITOR_ARCS -> component.inhibitorArcs().forEach(a -> examples.add(ReadingTools.describe(a, ids)));
+                case URGENT_TRANSITIONS -> component.transitions().forEach(t -> { if (t.isUrgent()) examples.add(ReadingTools.describe(t, ids)); });
+                case STRICT_NETS -> { // as TimedArcPetriNet.isNonStrict
+                    for (var a : component.inputArcs()) if (strict(a.interval())) examples.add(ReadingTools.describe(a, ids) + " " + a.interval());
+                    for (var a : component.transportArcs()) if (strict(a.interval())) examples.add(ReadingTools.describe(a, ids) + " " + a.interval());
+                    for (TimedPlace p : component.places()) {
+                        if (!p.invariant().isUpperNonstrict() && !(p.invariant().upperBound() instanceof dk.aau.cs.model.tapn.Bound.InfBound)) {
+                            examples.add(ReadingTools.describe(p, ids) + " invariant " + p.invariant());
+                        }
+                    }
+                }
+                default -> { }
+            }
+        }
+        String words = switch (feature) {
+            case FASTEST_TRACE -> "trace: fastest";
+            case DEADLOCK_NET_DEGREE_2_EXP -> "deadlock in EF or AG queries";
+            case DEADLOCK_EG_OR_AF -> "deadlock in EG or AF queries";
+            case DEADLOCK_WITH_INHIB -> "deadlock on nets with inhibitor arcs";
+            case WEIGHTS -> "arc weights";
+            case INHIBITOR_ARCS -> "inhibitor arcs";
+            case COLORED_INHIBITOR_ARCS -> "colored inhibitor arcs";
+            case URGENT_TRANSITIONS -> "urgent transitions";
+            case EG_OR_AF -> "EG or AF queries";
+            case STRICT_NETS -> "strict intervals or invariants";
+            case TIMED_NETS -> "timed nets";
+            case DEADLOCK_NET_DEGREE_GREATER_THAN_2 -> "deadlock on nets of degree greater than 2 (a transition with more than 2 input or output arcs)";
+            case GAMES -> "games";
+            case EG_OR_AF_WITH_NET_DEGREE_GREATER_THAN_2 -> "EG or AF queries on nets of degree greater than 2 (a transition with more than 2 input or output arcs)";
+            case NESTED_QUANTIFICATIONS -> "nested quantifiers";
+            case COLORED -> "colored nets";
+            case SMC -> "stochastic nets";
+            case COLORED_PLACE_QUERIES -> "queries on the tokens of one color";
+            case NONZERO_INITIAL_TOKEN_AGES -> "tokens with a non-zero initial age";
+            default -> feature.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        };
+        if (examples.isEmpty()) return words;
+        return words + " (" + String.join(", ", examples.subList(0, Math.min(2, examples.size()))) + (examples.size() > 2 ? ", …" : "") + ")";
+    }
+
 }

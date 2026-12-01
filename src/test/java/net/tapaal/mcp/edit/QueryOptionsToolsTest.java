@@ -81,7 +81,7 @@ class QueryOptionsToolsTest {
             var missing = assertThrows(net.tapaal.mcp.tools.ToolException.class, () -> call(timed, "getQueryOptions", "{\"query\": \"Nope\"}"));
             assertTrue(missing.getMessage().startsWith("Net: intro-example") && missing.getMessage().contains("no query `Nope`"), missing.getMessage());
             assertTrue(answer.contains("engine: verifydtapn (verifydtapn | combi"), answer);
-            assertTrue(answer.contains("; combi is an UPPAAL engine (not run by verifyQueries))"), answer);
+            assertTrue(answer.contains("; combi is an UPPAAL engine (not run by verifyQueries)"), answer);
             assertTrue(answer.contains("symmetry: on (fixed: not settable with verifydtapn)"), answer);
             assertTrue(answer.contains("trace: some (none | some | fastest)"), answer);
             List<String> keys = keys(answer);
@@ -181,7 +181,7 @@ class QueryOptionsToolsTest {
             String value = refused(tab, "Target Reachable", "{\"search\": \"astar\"}");
             assertTrue(value.contains("`search` cannot be `astar`; it takes heuristic, bfs, dfs, random"), value);
             String engine = refused(tab, "Target Reachable", "{\"engine\": \"verifypn\"}");
-            assertTrue(engine.contains("it takes verifydtapn, combi"), engine);
+            assertTrue(engine.contains("`engine` cannot be verifypn: verifypn does not support") && engine.contains("timed nets. The engines for this query, net and trace are verifydtapn, combi."), engine);
             String fixed = refused(tab, "Target Reachable", "{\"symmetry\": \"off\"}");
             assertTrue(fixed.contains("`symmetry` is on and cannot be changed now: not settable with verifydtapn"), fixed);
             String number = refused(tab, "Target Reachable", "{\"capacity\": -1}");
@@ -194,7 +194,7 @@ class QueryOptionsToolsTest {
             assertTrue(smc.contains("`smc.confidence` does not apply"), smc);
             // the dialog forces combi away when the trace is fastest
             String combination = refused(tab, "Target Reachable", "{\"engine\": \"combi\", \"trace\": \"fastest\"}");
-            assertTrue(combination.contains("`engine` cannot be `combi`"), combination);
+            assertTrue(combination.contains("`engine` cannot be combi: combi does not support trace: fastest."), combination);
         });
 
         PetriNetTab stochastic = TestTabs.load("stochastic-consumer-producer.tapn");
@@ -216,7 +216,7 @@ class QueryOptionsToolsTest {
             // fastest trace: combi does not support it, so the dialog selects the first engine that does; search is the engine's own
             String fastest = set(tab, "Target Reachable", "{\"trace\": \"fastest\"}");
             assertTrue(fastest.contains("trace some → fastest"), fastest);
-            assertTrue(fastest.contains("engine combi → verifydtapn (only the engines that support this query, net and trace)"), fastest);
+            assertTrue(fastest.contains("engine combi → verifydtapn (only the engines that support this query, net and trace"), fastest);
             assertTrue(fastest.contains("search bfs → default (trace: fastest uses its own search)"), fastest);
             TAPNQuery q = query(tab, "Target Reachable");
             assertEquals(ReductionOption.VerifyDTAPN, q.getReductionOption());
