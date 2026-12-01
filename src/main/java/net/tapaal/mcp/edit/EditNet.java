@@ -4,6 +4,7 @@ import dk.aau.cs.TCTL.visitors.BooleanResult;
 import dk.aau.cs.TCTL.visitors.ContainsSharedPlaceVisitor;
 import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
 import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
+import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.CPN.Expressions.AddExpression;
@@ -40,6 +41,10 @@ import net.tapaal.gui.petrinet.undo.AddTemplateCommand;
 import net.tapaal.gui.petrinet.undo.ChangedInvariantCommand;
 import net.tapaal.gui.petrinet.undo.Colored.ColoredPlaceMarkingEditCommand;
 import net.tapaal.gui.petrinet.undo.Command;
+import net.tapaal.gui.petrinet.undo.Colored.SetArcExpressionCommand;
+import net.tapaal.gui.petrinet.undo.Colored.SetColoredArcIntervalsCommand;
+import net.tapaal.gui.petrinet.undo.Colored.SetTransportArcExpressionsCommand;
+import net.tapaal.gui.petrinet.undo.UpdateNameLabelOffsetCommand;
 import net.tapaal.gui.petrinet.undo.DeleteQueriesCommand;
 import net.tapaal.gui.petrinet.undo.DeleteSharedPlaceCommand;
 import net.tapaal.gui.petrinet.undo.DeleteSharedTransitionCommand;
@@ -139,7 +144,7 @@ public final class EditNet {
         FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
             "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
-            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half"));
+            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
@@ -161,7 +166,12 @@ public final class EditNet {
         + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
-        + "weight (arc), active (component), x, y, and the layout fields below}; addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
+        + "weight (arc), active (component), x, y, kind (arc), and the layout fields below}; kind on an arc changes its kind, keeping "
+        + "its ends, weight, interval, expression, bends and label where the new kind has them, and its id: input <-> inhibitor (an "
+        + "inhibitor arc has no interval), input -> transport with to = the place the tokens move to (an output arc from the "
+        + "transition to that place becomes the transport arc's second half; timed nets only), transport -> input splits it into "
+        + "an input arc and an output arc (new id, in the answer); output arcs go the other way, so they cannot change kind; "
+        + "the other fields of the same update apply to the new arc (to the input arc after a split); addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
         + "adds an annotation note (a text box on the canvas; without x and y it goes below the component's drawing; width and height are its "
         + "text area, and the drawn box reaches " + NetSummary.NOTE_FRAME + " further, to (x + width + " + NetSummary.NOTE_FRAME + ", y + height + "
         + NetSummary.NOTE_FRAME + "), shown as \"box to\" in summaries, so place other things past that); update "
@@ -247,8 +257,10 @@ public final class EditNet {
         + "\"description\": \"Token ages as whole numbers, one per token, e.g. [0, 1, 3] (timed nets without colors); each must keep to the place's invariant.\"}]}, "
         + "\"invariant\": {\"type\": \"string\", \"description\": \"Place invariant like \\\"<= 5\\\", \\\"< 3\\\" or \\\"< inf\\\".\"}, "
         + "\"urgent\": {\"type\": \"boolean\"}, "
-        + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"]}, "
-        + "\"from\": {\"type\": \"string\"}, \"to\": {\"type\": \"string\"}, "
+        + "\"kind\": {\"type\": \"string\", \"enum\": [\"input\", \"output\", \"inhibitor\", \"transport\"], "
+        + "\"description\": \"Kind of a new arc; in update, the new kind of an arc.\"}, "
+        + "\"from\": {\"type\": \"string\"}, \"to\": {\"type\": \"string\", \"description\": \"Target of a new arc (a transport "
+        + "arc's output place); in update with kind transport, the place the tokens move to.\"}, "
         + "\"via\": {\"type\": \"string\", \"description\": \"The transition of a transport arc.\"}, "
         + "\"interval\": {\"type\": \"string\", \"description\": \"Arc interval like \\\"[2,5]\\\" or \\\"(0,inf)\\\".\"}, "
         + "\"colorInvariants\": {\"type\": \"array\", \"description\": \"Place invariants per color (timed colored nets); replaces the list.\", "
@@ -1058,6 +1070,7 @@ public final class EditNet {
         boolean transport = kind.equals("transport");
         if (transport && viaRef == null) throw new ToolException("a transport arc needs `via`, the transition it goes through (from=place, via=transition, to=place).");
         if (!transport && viaRef != null) throw new ToolException("`via` is only for transport arcs.");
+        if (transport) requireTimed("transport arcs");
         if ((op.get("interval") != null || op.get("colorIntervals") != null) && (kind.equals("output") || kind.equals("inhibitor"))) {
             throw new ToolException("an " + kind + " arc has no interval; intervals are on input and transport arcs.");
         }
@@ -1225,17 +1238,15 @@ public final class EditNet {
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
         else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
-        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY");
-        else if (element instanceof TransportArc) valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY", "half");
-        else valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY");
+        else valid = arcFields(element, string(op, "kind"));
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {
             if (!field.equals("target") && op.get(field) != null) given.add(field);
         }
         for (String field : given) {
             if (!valid.contains(field)) {
-                String kind = describe(element).replaceFirst(" [ptsacn][0-9]+.*", "");
-                throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", lensFields.applicable(element instanceof TimedTransition || element instanceof SharedTransition ? "addTransition" : "update", valid))
+                String kind = op.get("kind") != null && valid.contains("kind") ? string(op, "kind") + " arc" : describe(element).replaceFirst(" [ptsacn][0-9]+.*", "");
+                throw new ToolException((kind.matches("[aeiou].*") ? "an " : "a ") + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", lensFields.applicable(element instanceof TimedTransition || element instanceof SharedTransition ? "addTransition" : "update", valid))
                     + (element instanceof SharedPlace && node.component() == null && (field.equals("x") || field.equals("y"))
                     ? " (for a position, name the place in one component, like Component.Name)" : "")
                     + ((element instanceof SharedPlace && node.component() == null || element instanceof SharedTransition)
@@ -1396,7 +1407,9 @@ public final class EditNet {
         changes.addAll(toggled);
     }
 
-    private void updateArc(Map<?, ?> op, Object arc, List<String> changes) throws ToolException {
+    private void updateArc(Map<?, ?> op, Object element, List<String> changes) throws ToolException {
+        String kind = string(op, "kind");
+        Object arc = kind != null && !kind.equals(arcKind(element)) ? changeKind(op, element, kind, changes) : element;
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
         Weight weight = op.get("weight") == null ? null : weight(op);
         TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
@@ -1414,6 +1427,201 @@ public final class EditNet {
             if (newWeight) changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
         }
         layoutFields.arc(op, arc, arcObjects(arc, ((TAPNElement) arc).model()), changes);
+    }
+
+    // ---------------------------------------------------------------- arc kinds
+
+    private static String arcKind(Object arc) {
+        if (arc instanceof TransportArc) return "transport";
+        if (arc instanceof TimedInhibitorArc) return "inhibitor";
+        if (arc instanceof TimedInputArc) return "input";
+        return "output";
+    }
+
+    /** The fields update takes for an arc that is (or, with kind, becomes) an arc of that kind. */
+    private static List<String> arcFields(Object arc, String kind) {
+        String k = kind != null ? kind : arcKind(arc);
+        List<String> fields = new ArrayList<>(List.of("kind"));
+        if (k.equals("transport") && !(arc instanceof TransportArc)) fields.add("to");
+        if (k.equals("input") || k.equals("transport")) fields.addAll(List.of("interval", "colorIntervals"));
+        fields.addAll(List.of("weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY"));
+        if (k.equals("transport")) fields.add("half");
+        return fields;
+    }
+
+    /**
+     * Changes the kind of {@code arc} by deleting it and adding the new arc(s) with TAPAAL's commands, keeping its ends, weight,
+     * interval, expressions, bends and label where the new kind has them: input and inhibitor turn into each other, an input
+     * arc becomes a transport arc with `to` (taking in an output arc from its transition to that place, if there is one),
+     * and a transport arc becomes an input arc and an output arc. The arc keeps its uid; returns the new (first) arc.
+     */
+    private Object changeKind(Map<?, ?> op, Object arc, String kind, List<String> changes) throws ToolException {
+        String old = arcKind(arc);
+        String what = describe(arc);
+        if (!List.of("input", "output", "inhibitor", "transport").contains(kind)) {
+            throw new ToolException("`kind` must be input, inhibitor, transport or output, not `" + kind + "`.");
+        }
+        if (old.equals("output") || kind.equals("output")) {
+            throw new ToolException(what + " cannot become " + (kind.equals("output") ? "an output" : "an " + kind) + " arc: an output arc goes from a "
+                + "transition to a place, input, inhibitor and transport arcs from a place to a transition"
+                + (old.equals("transport") ? " (kind input splits a transport arc into an input arc and an output arc)" : "")
+                + "; to turn an arc around, delete it and add a new one.");
+        }
+        if (kind.equals("transport") && old.equals("inhibitor")) {
+            throw new ToolException(what + " cannot become a transport arc directly; make it an input arc first.");
+        }
+        if (kind.equals("inhibitor") && old.equals("transport")) {
+            throw new ToolException(what + " cannot become an inhibitor arc directly; kind input first splits it into an input arc and an output arc.");
+        }
+        if (kind.equals("transport")) requireTimed("transport arcs");
+        TimedArcPetriNet c = ((TAPNElement) arc).model();
+        Template template = template(c);
+        String uid = uid(arc);
+        boolean grid = Grid.isEnabled();
+        // the new arcs keep the old points exactly, as when TAPAAL loads them
+        Grid.disableGrid();
+        try {
+            if (old.equals("transport")) return splitTransport((TransportArc) arc, template, uid, changes);
+            TimedInputArcComponent object = (TimedInputArcComponent) arcObject(arc, c);
+            if (kind.equals("transport")) return toTransport(op, (TimedInputArc) arc, object, template, uid, changes);
+
+            TimedInputArc in = (TimedInputArc) arc;
+            TimedPlaceComponent p = (TimedPlaceComponent) object.getSource();
+            TimedTransitionComponent t = (TimedTransitionComponent) object.getTarget();
+            boolean intervalDropped = !in.interval().equals(TimeInterval.ZERO_INF);
+            boolean colorIntervalsDropped = in.getColorTimeIntervals() != null && !in.getColorTimeIntervals().isEmpty();
+            deleteObject(object, template);
+            Result<? extends TimedInputArcComponent, ModelViolation> result = kind.equals("inhibitor")
+                ? tab.guiModelManager.addInhibitorArc(template.guiModel(), p, t, object.getArcPath())
+                : tab.guiModelManager.addTimedInputArc(template.guiModel(), p, t, object.getArcPath());
+            if (result.hasErrors) throw new ToolException(violation(result, p.underlyingPlace().name(), t.underlyingTransition().name()));
+            TimedInputArcComponent made = result.result;
+            TimedInputArc model = made instanceof TimedInhibitorArcComponent i ? i.underlyingTimedInhibitorArc() : made.underlyingTimedInputArc();
+            model.setUid(uid);
+            tx.record(made.setGuardAndWeight(made.getGuard(), object.getWeight()));
+            if (tab.lens.isColored() && in.getArcExpression() != null) execute(new SetArcExpressionCommand(made, made.getExpression(), in.getArcExpression()));
+            copyLabel(object, made);
+            changes.add("kind " + old + " -> " + kind + (intervalDropped ? " (an inhibitor arc has no interval, so " + in.interval() + " is gone)" : "")
+                + (colorIntervalsDropped ? " (its color intervals are gone)" : ""));
+            return model;
+        } finally {
+            if (grid) Grid.enableGrid();
+        }
+    }
+
+    /** An input arc becomes a transport arc to the place `to`; an output arc from its transition to that place becomes its second half. */
+    private Object toTransport(Map<?, ?> op, TimedInputArc in, TimedInputArcComponent object, Template template, String uid, List<String> changes)
+        throws ToolException {
+        String toRef = string(op, "to");
+        TimedTransition transition = in.destination();
+        if (toRef == null) {
+            throw new ToolException("a transport arc moves the tokens it takes to a place: give `to`, the place it puts them in (an output arc from "
+                + transition.name() + " to that place, if any, becomes its second half).");
+        }
+        TimedArcPetriNet c = template.model();
+        Node to = node(toRef, ElementResolver.Kind.PLACE);
+        TimedPlace destination = (TimedPlace) to.element();
+        if (!c.places().contains(destination)) {
+            throw new ToolException(describe(destination) + " is not in component " + c.name() + ", where " + describe(in) + " is.");
+        }
+        TimedOutputArc partner = null;
+        for (TimedOutputArc o : c.outputArcs()) {
+            if (o.source() == transition && o.destination() == destination) partner = o;
+        }
+        ArcExpression inExpression = in.getArcExpression();
+        ArcExpression outExpression = null;
+        if (partner != null && !tab.lens.isColored() && !partner.getWeight().nameForSaving(true).equals(in.getWeight().nameForSaving(true))) {
+            throw new ToolException("a transport arc puts as many tokens as it takes, but " + describe(in) + " has weight " + in.getWeight().nameForSaving(true)
+                + " and " + describe(partner) + " has weight " + partner.getWeight().nameForSaving(true) + "; give them the same weight first.");
+        }
+        if (tab.lens.isColored()) {
+            if (!(inExpression instanceof NumberOfExpression a)) {
+                throw new ToolException("a transport arc takes a number of tokens of one color expression, like 1'x, but " + describe(in)
+                    + " has the expression " + inExpression + "; change it first.");
+            }
+            if (partner != null) {
+                outExpression = partner.getExpression();
+                if (!(outExpression instanceof NumberOfExpression b) || !a.getNumber().equals(b.getNumber())) {
+                    throw new ToolException("a transport arc puts as many tokens as it takes, like 1'x -> 1'x, but " + describe(in) + " has the expression "
+                        + inExpression + " and " + describe(partner) + " has " + outExpression + "; change them first.");
+                }
+            } else if (destination.getColorType().equals(in.source().getColorType())) {
+                outExpression = inExpression;
+            } else if (op.get("expression") == null) {
+                throw new ToolException(in.source().name() + " and " + destination.name() + " have different color types, so give `expression`, "
+                    + "like \"1'x -> 1'y\", for the new transport arc.");
+            }
+        }
+        TimedPlaceComponent p = (TimedPlaceComponent) object.getSource();
+        TimedTransitionComponent t = (TimedTransitionComponent) object.getTarget();
+        TimedPlaceComponent d = placeObject(destination, c);
+        TimedOutputArcComponent partnerObject = partner != null ? arcObject(partner, c) : null;
+        String partnerText = partner != null ? describe(partner) : null;
+        List<ColoredTimeInterval> colorIntervals = object.getCtiList() == null ? List.of() : new ArrayList<>(object.getCtiList());
+        deleteObject(object, template);
+        if (partnerObject != null) deleteObject(partnerObject, template);
+        Result<TimedTransportArcComponent, ModelViolation> result = tab.guiModelManager.addTimedTransportArc(template.guiModel(), p, t, d,
+            object.getArcPath(), partnerObject != null ? partnerObject.getArcPath() : null);
+        if (result.hasErrors) {
+            throw new ToolException(violation(result, p.underlyingPlace().name(), t.underlyingTransition().name() + " (or from " + t.underlyingTransition().name()
+                + " to " + destination.name() + ")"));
+        }
+        TimedTransportArcComponent made = result.result;
+        TransportArc model = made.underlyingTransportArc();
+        model.setUid(uid);
+        tx.record(made.setGuardAndWeight(in.interval(), in.getWeight()));
+        if (!colorIntervals.isEmpty()) execute(new SetColoredArcIntervalsCommand(made, made.getCtiList(), colorIntervals));
+        if (tab.lens.isColored() && outExpression != null) {
+            execute(new SetTransportArcExpressionsCommand(made, model.getInputExpression(), inExpression, model.getOutputExpression(), outExpression));
+        }
+        for (Arc half : arcObjects(model, c)) {
+            if (half.getSource() instanceof Place) copyLabel(object, half);
+            else if (partnerObject != null) copyLabel(partnerObject, half);
+        }
+        changes.add("kind input -> transport, to " + destination.name() + (partnerText != null ? ", taking in " + partnerText + " as its second half" : ""));
+        return model;
+    }
+
+    /** A transport arc becomes an input arc (keeping its uid) and an output arc. */
+    private Object splitTransport(TransportArc arc, Template template, String uid, List<String> changes) throws ToolException {
+        TimedArcPetriNet c = template.model();
+        TimedTransportArcComponent inHalf = null;
+        TimedTransportArcComponent outHalf = null;
+        for (Arc half : arcObjects(arc, c)) {
+            if (half.getSource() instanceof Place) inHalf = (TimedTransportArcComponent) half;
+            else outHalf = (TimedTransportArcComponent) half;
+        }
+        TimedPlaceComponent p = (TimedPlaceComponent) inHalf.getSource();
+        TimedTransitionComponent t = (TimedTransitionComponent) inHalf.getTarget();
+        TimedPlaceComponent d = (TimedPlaceComponent) outHalf.getTarget();
+        List<ColoredTimeInterval> colorIntervals = inHalf.getCtiList() == null ? List.of() : new ArrayList<>(inHalf.getCtiList());
+        deleteObject(inHalf, template);
+        deleteObject(outHalf, template);
+        Result<TimedInputArcComponent, ModelViolation> input = tab.guiModelManager.addTimedInputArc(template.guiModel(), p, t, inHalf.getArcPath());
+        if (input.hasErrors) throw new ToolException(violation(input, p.underlyingPlace().name(), t.underlyingTransition().name()));
+        Result<TimedOutputArcComponent, ModelViolation> output = tab.guiModelManager.addTimedOutputArc(template.guiModel(), t, d, outHalf.getArcPath());
+        if (output.hasErrors) throw new ToolException(violation(output, t.underlyingTransition().name(), d.underlyingPlace().name()));
+        TimedInputArcComponent in = input.result;
+        TimedOutputArcComponent out = output.result;
+        in.underlyingTimedInputArc().setUid(uid);
+        tx.record(in.setGuardAndWeight(arc.interval(), arc.getWeight()));
+        tx.record(out.setGuardAndWeight(null, arc.getWeight()));
+        if (!colorIntervals.isEmpty()) execute(new SetColoredArcIntervalsCommand(in, in.getCtiList(), colorIntervals));
+        if (tab.lens.isColored()) {
+            execute(new SetArcExpressionCommand(in, in.getExpression(), arc.getInputExpression()));
+            execute(new SetArcExpressionCommand(out, out.getExpression(), arc.getOutputExpression()));
+        }
+        copyLabel(inHalf, in);
+        copyLabel(outHalf, out);
+        changes.add("kind transport -> input, split into " + describe(in.underlyingTimedInputArc()) + " and " + describe(out.underlyingArc()));
+        return in.underlyingTimedInputArc();
+    }
+
+    /** Gives {@code to} the label position of {@code from}, which it replaces. */
+    private void copyLabel(Arc from, Arc to) {
+        if (from.getNameOffsetX() != to.getNameOffsetX() || from.getNameOffsetY() != to.getNameOffsetY()) {
+            execute(new UpdateNameLabelOffsetCommand(from.getNameOffsetX(), from.getNameOffsetY(), to.getNameOffsetX(), to.getNameOffsetY(), to));
+        }
     }
 
     // ---------------------------------------------------------------- delete
