@@ -161,7 +161,7 @@ public class Animator {
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
         this.traceMap = traceMap;
-        setTrace(trace);
+        setTrace(trace, 0);
         tab.getAnimationController().updateTraceBox(traceMap);
     }
 
@@ -174,7 +174,16 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace) {
+        forgetTraceMap();
         setTrace(trace, 0);
+    }
+
+    /** Forgets the traces loaded together (and empties their box), so that a later trace or history is not exported under their names. */
+    private void forgetTraceMap() {
+        if (traceMap != null) {
+            traceMap = null;
+            tab.getAnimationController().resetTraceBox(true);
+        }
     }
 
     private void setTrace(TAPNNetworkTrace trace, int targetIndex) {
@@ -1365,10 +1374,7 @@ public class Animator {
             updateFireableTransitions();
         }
 
-        if(traceMap != null) {
-            tab.getAnimationController().resetTraceBox(true);
-        }
-
+        forgetTraceMap();
     }
 
     public void resetTraceBox() {

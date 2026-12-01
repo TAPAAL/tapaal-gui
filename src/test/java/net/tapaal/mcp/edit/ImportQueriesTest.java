@@ -59,7 +59,7 @@ class ImportQueriesTest {
             assertTrue(text.startsWith("Net: " + tab.getTabTitle() + "\nImported 2 queries from the XML text; skipped 1.\n"), text);
             assertTrue(text.contains("Added query " + reachId + " \"ReachTarget\": EF 1 <= IntroExample.Target."), text);
             assertTrue(text.contains("Added query " + Ids.of(tab.network(), dead) + " \"Dead\": EF deadlock."), text);
-            assertTrue(text.contains("Skipped \"Unknown\": place not found in model."), text);
+            assertTrue(text.contains("Skipped \"Unknown\": place IntroExample.NoSuchPlace not found in model."), text);
             // the options TAPAAL's import gives an imported query
             assertEquals(9999, reach.getCapacity());
             assertEquals(TAPNQuery.SearchOption.DFS, reach.getSearchOption());
@@ -107,13 +107,40 @@ class ImportQueriesTest {
             String malformed = assertRefused(tab, "importQueries", "{\"xml\": \"<property-set><property>\"}");
             assertTrue(malformed.contains("TAPAAL imported no query from the XML text") && malformed.contains("Note: Parse Exception: "), malformed);
             String none = assertRefused(tab, "importQueries", "{\"xml\": " + json(propertySet(property("Unknown", ef("Nowhere", 1)))) + "}");
-            assertTrue(none.contains("Skipped \"Unknown\": place not found in model."), none);
+            assertTrue(none.contains("Skipped \"Unknown\": place IntroExample.Nowhere not found in model."), none);
         });
         Path big = dir.resolve("big.xml");
         Files.write(big, new byte[(int) ReadFile.MAX_BYTES + 1]);
         TestTabs.runOnEdt(() -> assertTrue(assertRefused(tab, "importQueries", "{\"path\": " + json(big.toString()) + "}")
             .contains("more than the " + ReadFile.MAX_BYTES)));
         assertEquals(modified, Files.getLastModifiedTime(file).toMillis(), "the file is only read");
+    }
+
+    @Test
+    void eachSkippedQueryGetsItsOwnReason() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        String xml = propertySet(property("NoPlace", ef("Nowhere", 1)),
+            property("NoTransition", "<exists-path><finally><is-fireable><transition>NoSuchT</transition></is-fireable></finally></exists-path>"),
+            property("Fine", ef("Target", 1)));
+        TestTabs.runOnEdt(() -> {
+            ToolResult r = call(tab, "importQueries", "{\"xml\": " + json(xml) + "}");
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().contains("Skipped \"NoPlace\": place IntroExample.Nowhere not found in model."), r.text());
+            assertTrue(r.text().contains("Skipped \"NoTransition\": transition IntroExample.NoSuchT not found in model."), r.text());
+        });
+    }
+
+    @Test
+    void aBareNameOfASharedPlaceTheFirstComponentDoesNotUseNamesTheSharedPlace() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult shared = call(tab, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"Receiver.Receiver_A\", "
+                + "\"sharedName\": \"RA\"}]}");
+            assertFalse(shared.isError(), shared.text());
+            ToolResult r = call(tab, "importQueries", "{\"xml\": " + json(propertySet(property("Shared", ef("RA", 1)))) + "}");
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().contains("\"Shared\": EF 1 <= RA."), r.text());
+        });
     }
 
     @Test

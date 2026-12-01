@@ -1,6 +1,7 @@
 package net.tapaal.mcp.tools;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -28,12 +29,13 @@ public final class ReadFile {
         if (!Files.exists(file)) throw new ToolException("There is no file " + file + ".");
         if (!Files.isRegularFile(file)) throw new ToolException(file + " is not a regular file; give the path of the " + what + ".");
         if (!Files.isReadable(file)) throw new ToolException("TAPAAL cannot read " + file + " (no permission).");
-        try {
-            long size = Files.size(file);
-            if (size > MAX_BYTES) {
-                throw new ToolException(file + " is " + size + " bytes, more than the " + MAX_BYTES + " this tool reads.");
+        try (InputStream in = Files.newInputStream(file)) {
+            // at most one byte over the limit, even when the file grows while it is read
+            byte[] bytes = in.readNBytes((int) MAX_BYTES + 1);
+            if (bytes.length > MAX_BYTES) {
+                throw new ToolException(file + " is more than the " + MAX_BYTES + " bytes this tool reads.");
             }
-            return Files.readAllBytes(file);
+            return bytes;
         } catch (IOException e) {
             throw new ToolException("TAPAAL could not read " + file + " (" + e.getMessage() + ").");
         }

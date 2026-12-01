@@ -249,6 +249,99 @@ class TraceFilesTest {
     }
 
     @Test
+    void namesOfAnEarlierTraceListAreNotExportedForALaterHistory() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        simulateIntroExample(t);
+        String single = traceText(t.ok("exportTrace", Map.of()));
+        String body = single.substring(single.indexOf("<trace>") + "<trace>".length(), single.lastIndexOf("</trace>"));
+        String list = "<trace-list><trace name=\"T1\">" + body + "</trace><trace name=\"T2\">" + body + "</trace></trace-list>";
+        t.ok("stopSimulation", Map.of());
+        t.ok("startSimulation", Map.of());
+        String imported = t.ok("importTrace", args("text", list));
+        assertTrue(imported.contains("(the first of its 2 traces: T1, T2)"), imported);
+        assertTrue(t.ok("exportTrace", Map.of()).contains("<trace-list>"));
+
+        // a new simulation: its own history, not the trace list loaded before
+        t.ok("stopSimulation", Map.of());
+        t.ok("startSimulation", Map.of());
+        t.ok("fire", args("transition", "T0", "delay", 2L));
+        String later = t.ok("exportTrace", Map.of());
+        assertTrue(later.contains("The simulator's trace (2 steps)"), later);
+        assertFalse(later.contains("<trace-list>"), later);
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aTraceWithTraceInItsNamesTravelsBothWays() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            Tool editNet = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet");
+            ToolResult r = editNet.handler().call(Map.of("operations", List.of(Map.of("op", "update", "target", "T0", "name", "TraceStart"))));
+            assertFalse(r.isError(), r.text());
+        });
+        Tools t = new Tools(tab, null);
+        t.ok("startSimulation", Map.of());
+        t.ok("fire", args("transition", "TraceStart", "delay", 2L));
+        List<String> simulated = t.history();
+        String text = traceText(t.ok("exportTrace", Map.of()));
+        assertTrue(text.contains("TraceStart"), text);
+        t.ok("stopSimulation", Map.of());
+        t.ok("startSimulation", Map.of());
+        t.ok("importTrace", args("text", text));
+        assertEquals(simulated, t.history());
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aColoredVerificationTraceWithoutMarkingsIsRefusedForExport() throws Exception {
+        PetriNetTab tab = TestTabs.load("referendum-colored.tapn");
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        QueryOutcome outcome = TestTabs.onEdt(() -> {
+            TimedTransition t = tab.network().activeTemplates().get(0).transitions().get(0);
+            var trace = new dk.aau.cs.model.tapn.simulation.ColoredTAPNNetworkTrace();
+            trace.add(new dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep(t, Map.of(), null));
+            return new QueryOutcome("r1", q, "q", QueryOutcome.Status.FINISHED, "satisfied", 10, null, trace, tab.network(),
+                tab.network().marking(), false, null);
+        });
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return queryUid.equals(q) ? Optional.of(outcome) : Optional.empty(); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return latestFor(queryUid); }
+        };
+        String refused = new Tools(tab, source).refused("exportTrace", args("query", q));
+        assertTrue(refused.contains("gives the bindings of its firings but not the markings after them"), refused);
+    }
+
+    @Test
+    void noTraceIsLoadedWhileTapaalsRandomSimulationRuns() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        simulateIntroExample(t);
+        String text = traceText(t.ok("exportTrace", Map.of()));
+        javax.swing.Timer timer = TestTabs.onEdt(() -> {
+            var field = pipe.gui.petrinet.animation.SimulationControl.class.getDeclaredField("timer");
+            field.setAccessible(true);
+            javax.swing.Timer tm = (javax.swing.Timer) field.get(pipe.gui.petrinet.animation.SimulationControl.getInstance());
+            tm.setInitialDelay(Integer.MAX_VALUE); // running, but never firing in this test
+            tm.start();
+            return tm;
+        });
+        try {
+            assertTrue(t.refused("importTrace", args("text", text)).contains("automatic random simulation is running"));
+        } finally {
+            TestTabs.runOnEdt(timer::stop);
+        }
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void fileReadingToolsRunOffTheEdt() {
+        var registry = ToolCatalog.build(TestTabs.workspace(null));
+        assertEquals(net.tapaal.mcp.tools.ThreadMark.ENGINE, registry.get("importTrace").mark());
+        assertEquals(net.tapaal.mcp.tools.ThreadMark.ENGINE, registry.get("importQueries").mark());
+    }
+
+    @Test
     void theCatalogOffersTheTraceFileTools() {
         var registry = ToolCatalog.build(TestTabs.workspace(null));
         assertEquals(SimulatingTools.GROUP, registry.get("exportTrace").group());

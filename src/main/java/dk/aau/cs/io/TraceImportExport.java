@@ -96,13 +96,21 @@ public class TraceImportExport {
     }
 
     private static ByteArrayOutputStream prepareTraceStream(PetriNetTab tab) throws IOException, ParserConfigurationException, DOMException, TransformerException {
+        Animator animator = tab.getAnimator();
+        // a colored trace starts from the initial marking; in the simulator the net's marking is the current one
+        NetworkMarking initial = animator.getInitialMarking() != null ? animator.getInitialMarking() : tab.network().marking();
+        return prepareTraceStream(tab, new pipe.gui.MessengerImpl(), simulatorTraces(animator), animator.getTrace(), initial);
+    }
+
+    /** The simulator's traces as Export trace writes them: the traces loaded together, by name, else the history as "T1". */
+    public static Map<String, Iterable<TAPNNetworkTraceStep>> simulatorTraces(Animator animator) {
         Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
-        if (tab.getAnimator().getTraceMap() != null) {
-            traces.putAll(tab.getAnimator().getTraceMap());
+        if (animator.getTraceMap() != null) {
+            traces.putAll(animator.getTraceMap());
         } else {
-            traces.put("T1", tab.getAnimator().getActionHistory());
+            traces.put("T1", animator.getActionHistory());
         }
-        return prepareTraceStream(tab, new pipe.gui.MessengerImpl(), traces, tab.getAnimator().getTrace(), tab.network().marking());
+        return traces;
     }
 
     /**

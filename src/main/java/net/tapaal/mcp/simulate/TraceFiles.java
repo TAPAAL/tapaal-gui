@@ -5,6 +5,7 @@ import dk.aau.cs.io.NamePurifier;
 import dk.aau.cs.io.TraceImportExport;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
 import dk.aau.cs.model.tapn.simulation.TimedArcPetriNetTrace;
@@ -13,6 +14,7 @@ import dk.aau.cs.verification.TAPNComposer;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTAPNTraceParser;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.server.McpServer;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ReadFile;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
@@ -75,7 +77,9 @@ public final class TraceFiles {
                     + "file's text as text (e.g. from exportTrace), or path (an absolute path of a .trc file; it is only read, at "
                     + "most " + ReadFile.MAX_BYTES + " bytes). Needs simulation mode (startSimulation). A trace that does not "
                     + "parse or does not fit the net (a transition or place it does not have, a step that cannot happen) is "
-                    + "refused with the reason, and nothing changes. The trace replaces the simulation's history, which TAPAAL's "
+                    + "refused with the reason, and nothing changes (the steps of a colored trace are checked by TAPAAL's engine "
+                    + "only while they are loaded; one that does not fit then ends the simulation). Refused while TAPAAL's own "
+                    + "random simulation runs. The trace replaces the simulation's history, which TAPAAL's "
                     + "Import trace asks the user about: ask the user before replacing a run they made. Then goToStep follows "
                     + "the trace. Answers with the trace's length and the state.",
                 "{\"type\": \"object\", \"properties\": {"
@@ -83,14 +87,30 @@ public final class TraceFiles {
                     + "<transition> and <delay> steps.\"}, "
                     + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a trace file to read instead.\"}}, "
                     + "\"additionalProperties\": false}",
-                ThreadMark.EDT, args -> {
-                    PetriNetTab tab = workspace.selectedTab();
-                    String header = header(tab);
+                ThreadMark.ENGINE, args -> {
+                    String text = (String) args.get("text");
+                    String path = (String) args.get("path");
+                    // The file is read off the EDT (a slow disk must not freeze TAPAAL); a refusal is answered with the net's name.
+                    String read = null;
+                    ToolException early = null;
                     try {
-                        return ToolResult.ok(header + importTrace(tab, (String) args.get("text"), (String) args.get("path")));
+                        if ((text == null) == (path == null)) throw new ToolException("Give either text (the trace file's text) or path (an absolute file path).");
+                        if (path != null) read = new String(ReadFile.read(path, "trace file"), StandardCharsets.UTF_8);
                     } catch (ToolException e) {
-                        throw new ToolException(header + e.getMessage());
+                        early = e;
                     }
+                    String content = path != null ? read : text;
+                    ToolException refusal = early;
+                    return OnEdt.call(() -> {
+                        PetriNetTab tab = workspace.selectedTab();
+                        String header = header(tab);
+                        try {
+                            if (refusal != null) throw refusal;
+                            return ToolResult.ok(header + importTrace(tab, content, path));
+                        } catch (ToolException e) {
+                            throw new ToolException(header + e.getMessage());
+                        }
+                    });
                 })
         );
     }
@@ -114,12 +134,8 @@ public final class TraceFiles {
                 throw new ToolException("The net is not in simulation mode, so there is no simulator trace; call startSimulation "
                     + "first, or give query to export a verification trace.");
             }
-            // As TAPAAL's Export trace: the loaded traces by name, else the history.
-            if (animator.getTraceMap() != null) {
-                traces.putAll(animator.getTraceMap());
-            } else {
-                traces.put("T1", animator.getActionHistory());
-            }
+            // As TAPAAL's Export trace: the loaded traces by name while one of them is shown, else the history.
+            traces.putAll(TraceImportExport.simulatorTraces(animator));
             loaded = animator.getTrace();
             initial = animator.getInitialMarking();
             steps = animator.getActionHistory().size();
@@ -130,6 +146,13 @@ public final class TraceFiles {
             // In simulation mode the net's marking is the simulated one; the trace starts from the initial marking.
             initial = tab.isInAnimationMode() ? animator.getInitialMarking() : tab.network().marking();
             loaded = SimulatingTools.userTrace(tab, outcome, initial);
+            for (TAPNNetworkTraceStep step : loaded) {
+                if (step instanceof TAPNNetworkColoredTransitionStep colored && colored.getMarking() == null) {
+                    throw new ToolException("The trace of " + outcome.queryUid() + " gives the bindings of its firings but not the "
+                        + "markings after them, which TAPAAL's trace format holds; load it into the simulator with startSimulation "
+                        + "trace " + outcome.queryUid() + " (which computes them), then call exportTrace without query.");
+                }
+            }
             traces.put("T1", loaded);
             steps = 0;
             for (TAPNNetworkTraceStep ignored : loaded) steps++;
@@ -161,16 +184,18 @@ public final class TraceFiles {
 
     // ---- importTrace ----
 
+    /**
+     * @param text the trace file's text (read from {@code path} already when a path is given)
+     * @param path the file it was read from, or null
+     */
     static String importTrace(PetriNetTab tab, String text, String path) throws ToolException {
-        if ((text == null) == (path == null)) throw new ToolException("Give either text (the trace file's text) or path (an absolute file path).");
         if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.NOT_SIMULATING);
         String dialog = McpServer.visibleModalDialogTitle();
         if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        SimulatingTools.checkNoRandomSimulation();
         Animator animator = tab.getAnimator();
         if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
-        if (path != null) {
-            text = new String(ReadFile.read(path, "trace file"), StandardCharsets.UTF_8);
-        } else if (text.length() > ReadFile.MAX_BYTES) {
+        if (path == null && text.length() > ReadFile.MAX_BYTES) {
             throw new ToolException("text is " + text.length() + " characters, more than the " + ReadFile.MAX_BYTES + " this tool reads.");
         }
         String source = path != null ? path.strip() : "the text";
@@ -196,6 +221,8 @@ public final class TraceFiles {
             }
         }
 
+        // The engine may have stopped while the trace was read; TAPAAL would then show an error dialog.
+        if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
         int replaced = animator.getActionHistory().size();
         animator.reset(true);
         if (all.size() > 1) {

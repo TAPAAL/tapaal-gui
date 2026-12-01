@@ -45,6 +45,7 @@ import net.tapaal.mcp.verify.VerifyingTools;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.animation.AnimationHistoryList;
 import pipe.gui.petrinet.animation.Animator;
+import pipe.gui.petrinet.animation.SimulationControl;
 
 import javax.swing.SwingUtilities;
 import java.lang.reflect.InvocationTargetException;
@@ -258,6 +259,7 @@ public final class SimulatingTools {
         TAPNNetworkTrace trace = null;
         String traceLine = null;
         if (args.get("trace") != null) {
+            checkNoRandomSimulation();
             QueryOutcome outcome = outcome(tab, traces, (String) args.get("trace"), (String) args.get("runId"));
             NetworkMarking initial = entering ? tab.network().marking() : animator.getInitialMarking();
             trace = userTrace(tab, outcome, initial);
@@ -299,6 +301,17 @@ public final class SimulatingTools {
             out.append(traceLine);
         }
         return out.append(new SimulationText(tab).state()).toString();
+    }
+
+    /**
+     * Refuses loading a trace while TAPAAL's own random simulation (the simulator's "Enable automatic random simulation")
+     * runs: its next step would ask the user, in a dialog, whether to remove the trace.
+     */
+    static void checkNoRandomSimulation() throws ToolException {
+        if (SimulationControl.getInstance().isRunning()) {
+            throw new ToolException("TAPAAL's automatic random simulation is running; loading a trace would make TAPAAL ask the "
+                + "user to remove it again. Ask the user to stop the random simulation first.");
+        }
     }
 
     private static String capitalized(String choice) {

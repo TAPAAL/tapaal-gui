@@ -164,7 +164,8 @@ public class VerifyTAPNTraceParser {
             StringBuilder allContent = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.contains("Trace")) continue;
+                // the engine's "Trace" lines around the XML; an XML line may name a place or transition like TraceStart
+                if (line.contains("Trace") && !line.contains("<")) continue;
                 Matcher matcher = missingQueryIndexPattern.matcher(line);
                 if (matcher.find()) continue;
 
