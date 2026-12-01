@@ -7,7 +7,10 @@ import dk.aau.cs.TCTL.TCTLAbstractProperty;
 import dk.aau.cs.TCTL.TCTLEFNode;
 import dk.aau.cs.TCTL.TCTLEGNode;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
+import dk.aau.cs.model.tapn.LocalTimedPlace;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.SMCSettings;
 import dk.aau.cs.verification.SMCTraceType;
@@ -19,6 +22,7 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.SearchOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
 import net.tapaal.mcp.model.ElementResolver;
+import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
@@ -78,7 +82,9 @@ public final class QueryOptionsTools {
         + "observations (named expressions the engine records during a run) with the rules of TAPAAL's observation dialog: a "
         + "name of words separated by single spaces, unique in the query, and an expression over " + SmcObservations.SYNTAX
         + "; e.g. [{\"op\": \"add\", \"name\": \"Stock\", \"expression\": \"TAPN1.Store\"}]. Options and observations "
-        + "change together as one undo step.";
+        + "change together as one undo step. With engine verifytapn, discreteInclusion: on uses discrete inclusion, for the "
+        + "places inclusionPlaces gives: \"all\", \"none\" or an array of places (ids, names or Component.Name), e.g. "
+        + "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"p3\", \"Sender.P0\"]}.";
 
     static final String GET_SCHEMA = "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", "
         + "\"description\": \"The query: id (q3) or name.\"}}, \"required\": [\"query\"], \"additionalProperties\": false}";
@@ -131,19 +137,23 @@ public final class QueryOptionsTools {
         final boolean deadlock;
         final boolean reachability;
         final TAPNQuery.QueryCategory category;
+        final NetDocument doc;
         final TimedArcPetriNetNetwork net;
         final TAPNLens lens;
+        final IdSource ids;
         private Integer tokens;
 
-        Ctx(TAPNQuery query, TimedArcPetriNetNetwork net, TAPNLens lens) {
+        Ctx(TAPNQuery query, NetDocument doc) {
             this.property = query.getProperty();
             this.text = property.toString();
             this.egOrAf = text.contains("EG") || text.contains("AF");
             this.deadlock = new HasDeadlockVisitor().hasDeadLock(property);
             this.reachability = !property.hasNestedPathQuantifiers() && (property instanceof TCTLAGNode || property instanceof TCTLEFNode);
             this.category = query.getCategory();
-            this.net = net;
-            this.lens = lens;
+            this.doc = doc;
+            this.net = doc.network();
+            this.lens = doc.lens();
+            this.ids = IdSource.forNetwork(net);
         }
 
         boolean ltl() { return category == TAPNQuery.QueryCategory.LTL; }
@@ -227,7 +237,7 @@ public final class QueryOptionsTools {
     }
 
     /** The value of {@code key} as getQueryOptions shows it. */
-    private static String value(String key, TAPNQuery s) {
+    private static String value(String key, TAPNQuery s, Ctx c) {
         SMCSettings smc = s.getSmcSettings() == null ? SMCSettings.Default() : s.getSmcSettings();
         return switch (key) {
             case "engine" -> engineName(s.getReductionOption());
@@ -244,6 +254,7 @@ public final class QueryOptionsTools {
             case "symmetry" -> onOff(s.useSymmetry());
             case "skeleton" -> onOff(s.useOverApproximation());
             case "discreteInclusion" -> onOff(s.discreteInclusion());
+            case "inclusionPlaces" -> inclusionPlaces(SetQueriesCommand.Inclusion.of(s), c);
             case "timeDarts" -> onOff(s.useTimeDarts());
             case "stubborn" -> onOff(s.isStubbornReductionEnabled());
             case "gcd" -> onOff(s.useGCD());
@@ -287,7 +298,7 @@ public final class QueryOptionsTools {
     /** The options the dialog shows for the query with options {@code s}, in the dialog's order. */
     private static List<Spec> specs(TAPNQuery s, Ctx c) {
         List<Spec> out = new ArrayList<>();
-        Specs b = new Specs(out, s);
+        Specs b = new Specs(out, s, c);
         ReductionOption engine = s.getReductionOption();
         TAPNLens lens = c.lens;
         if (!lens.isTimed()) {
@@ -390,7 +401,9 @@ public final class QueryOptionsTools {
             b.choice("skeleton", ON_OFF, null);
         }
         if (engine == ReductionOption.VerifyTAPN) {
-            b.choice("discreteInclusion", ON_OFF, "inclusion places are chosen in TAPAAL's query dialog");
+            b.choice("discreteInclusion", ON_OFF, null);
+            if (s.discreteInclusion()) b.range("inclusionPlaces", INCLUSION_RANGE);
+            else b.fixed("inclusionPlaces", "discreteInclusion is off; TAPAAL's query dialog chooses inclusion places only with it on");
         }
         if (discrete) {
             String timeDarts = c.net.isNonStrict() && c.egOrAf ? "not for EG or AF queries on nets without strict intervals"
@@ -493,15 +506,15 @@ public final class QueryOptionsTools {
     }
 
     /** Adds specs with the current value of their key. */
-    private record Specs(List<Spec> out, TAPNQuery s) {
-        void fixed(String key, String reason) { out.add(new Spec(key, value(key, s), null, null, reason, null)); }
-        void choice(String key, List<String> values, String note) { out.add(new Spec(key, value(key, s), values, null, null, note)); }
-        void range(String key, String range) { out.add(new Spec(key, value(key, s), null, range, null, null)); }
+    private record Specs(List<Spec> out, TAPNQuery s, Ctx c) {
+        void fixed(String key, String reason) { out.add(new Spec(key, value(key, s, c), null, null, reason, null)); }
+        void choice(String key, List<String> values, String note) { out.add(new Spec(key, value(key, s, c), values, null, null, note)); }
+        void range(String key, String range) { out.add(new Spec(key, value(key, s, c), null, range, null, null)); }
     }
 
     /** Every option key, in the order changes are listed. */
     private static final List<String> ALL_KEYS = List.of("engine", "raw", "rawOptions", "trace", "search", "capacity", "approximation",
-        "approximationDenominator", "symmetry", "skeleton", "discreteInclusion", "timeDarts", "stubborn", "gcd", "pTrie", "traceNet",
+        "approximationDenominator", "symmetry", "skeleton", "discreteInclusion", "inclusionPlaces", "timeDarts", "stubborn", "gcd", "pTrie", "traceNet",
         "explicit", "tarjan", "netReductions", "coloredReductions", "queryReduction", "tar", "siphonTrap", "partitioning",
         "colorFixpoint", "symmetricVars", "smc.type", "smc.timeBound", "smc.stepBound", "smc.confidence", "smc.precision",
         "smc.falsePositives", "smc.falseNegatives", "smc.indifference", "smc.probability", "smc.traces", "smc.traceType",
@@ -521,7 +534,7 @@ public final class QueryOptionsTools {
     }
 
     static String describe(TAPNQuery query, String uid, NetDocument doc) {
-        Ctx c = new Ctx(query, doc.network(), doc.lens());
+        Ctx c = new Ctx(query, doc);
         TAPNQuery s = scratch(query, SetQueriesCommand.Options.of(query));
         StringBuilder out = new StringBuilder("Query " + uid + " \"" + query.getName() + "\": " + c.text + " (" + c.kind() + ")\n");
         List<String> unused = new ArrayList<>();
@@ -549,7 +562,7 @@ public final class QueryOptionsTools {
             throw new ToolException("observations are only for queries of stochastic nets (SMC); query " + uid + " \""
                 + query.getName() + "\" is on a net that is not stochastic (" + net.tapaal.mcp.model.NetSummary.netType(doc.lens()) + ").");
         }
-        Ctx c = new Ctx(query, doc.network(), doc.lens());
+        Ctx c = new Ctx(query, doc);
         SetQueriesCommand.Options before = SetQueriesCommand.Options.of(query);
         TAPNQuery s = scratch(query, before);
 
@@ -575,14 +588,14 @@ public final class QueryOptionsTools {
             }
             SetQueriesCommand.Options previous = SetQueriesCommand.Options.of(s);
             apply(spec, requested.get(key), s, c);
-            expected.put(key, value(key, s));
+            expected.put(key, value(key, s, c));
             adjust(previous, s, c);
         }
         if (s.getRawVerification() && !before.more().raw() && !requested.containsKey("rawOptions")) {
             throw new ToolException("raw: on needs rawOptions, the engine's command-line options (e.g. \"--k-bound 5 --search-strategy DFS\").");
         }
         for (Map.Entry<String, String> entry : expected.entrySet()) {
-            String now = value(entry.getKey(), s);
+            String now = value(entry.getKey(), s, c);
             if (!now.equals(entry.getValue())) {
                 Spec spec = specs(s, c).stream().filter(x -> x.key().equals(entry.getKey())).findFirst().orElse(null);
                 String why = spec == null ? "" : spec.fixed() != null ? " (" + spec.fixed() + ")" : spec.note() != null ? " (" + spec.note() + ")" : "";
@@ -634,8 +647,8 @@ public final class QueryOptionsTools {
         List<String> direct = new ArrayList<>();
         List<String> dependent = new ArrayList<>();
         for (String key : keys) {
-            String from = value(key, before);
-            String to = value(key, after);
+            String from = value(key, before, c);
+            String to = value(key, after, c);
             if (from.equals(to)) continue;
             String line = key + " " + from + " → " + to;
             if (requested.contains(key)) {
@@ -660,6 +673,14 @@ public final class QueryOptionsTools {
 
     private static void apply(Spec spec, Object raw, TAPNQuery s, Ctx c) throws ToolException {
         String key = spec.key();
+        if (key.equals("inclusionPlaces")) {
+            SetQueriesCommand.Inclusion inclusion = inclusion(raw, c);
+            if (spec.fixed() != null && !inclusion.equals(SetQueriesCommand.Inclusion.of(s))) {
+                throw new ToolException("`" + key + "` is " + spec.value() + " and cannot be changed now: " + spec.fixed() + ".");
+            }
+            inclusion.applyTo(s);
+            return;
+        }
         String text = raw == null ? "" : raw instanceof Double d && d == Math.rint(d) && !d.isInfinite() ? String.valueOf(d.longValue()) : String.valueOf(raw).strip();
         if (spec.values() != null) {
             String value = choose(key, text, raw, spec);
@@ -722,6 +743,69 @@ public final class QueryOptionsTools {
             }
             default -> throw new IllegalStateException(key);
         }
+    }
+
+    private static final String INCLUSION_RANGE = "all (every place, TAPAAL's \"Use all places for inclusion checking\"), none, or "
+        + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components";
+
+    /** "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. */
+    private static String inclusionPlaces(SetQueriesCommand.Inclusion inclusion, Ctx c) {
+        if (inclusion.all()) return "all";
+        if (inclusion.places().isEmpty()) return "none";
+        List<String> places = new ArrayList<>();
+        for (TimedPlace p : inclusion.places()) places.add(p == null ? "?" : c.ids.of(p) + " " + p);
+        return "[" + String.join(", ", places) + "]";
+    }
+
+    /**
+     * The inclusion places {@code raw} gives: "all", "none" or an array of places, which must be places the dialog lists
+     * (ChooseInclusionPlacesDialog: the shared places, then the other places of the active components); in its order.
+     */
+    private static SetQueriesCommand.Inclusion inclusion(Object raw, Ctx c) throws ToolException {
+        if (raw instanceof String text && text.strip().equalsIgnoreCase("all")) return new SetQueriesCommand.Inclusion(true, List.of());
+        if (raw instanceof String text && text.strip().equalsIgnoreCase("none")) return new SetQueriesCommand.Inclusion(false, List.of());
+        if (!(raw instanceof List<?> refs)) {
+            throw new ToolException("`inclusionPlaces` takes \"all\", \"none\" or an array of places, e.g. [\"p3\", \"Sender.P0\"]; `"
+                + raw + "` is none of them.");
+        }
+        if (refs.isEmpty()) return new SetQueriesCommand.Inclusion(false, List.of());
+        ElementResolver resolver = new ElementResolver(c.doc, c.ids);
+        Set<TimedPlace> chosen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Object ref : refs) {
+            if (!(ref instanceof String name)) throw new ToolException("`inclusionPlaces` lists places by id or name; `" + ref + "` is not one.");
+            TimedPlace place;
+            try {
+                place = (TimedPlace) resolver.resolve(name, ElementResolver.Kind.PLACE).element();
+            } catch (ToolException e) {
+                throw new ToolException("inclusionPlaces: " + e.getMessage());
+            }
+            if (!place.isShared() && place instanceof LocalTimedPlace local && !local.model().isActive()) {
+                throw new ToolException("inclusionPlaces: place " + c.ids.of(place) + " " + place + " is in component " + local.model().name()
+                    + ", which is not active; TAPAAL's inclusion places are the shared places and the places of active components.");
+            }
+            chosen.add(place);
+        }
+        List<TimedPlace> ordered = new ArrayList<>();
+        for (TimedPlace p : inclusionCandidates(c.net)) {
+            if (chosen.contains(p)) ordered.add(p);
+        }
+        return new SetQueriesCommand.Inclusion(false, java.util.Collections.unmodifiableList(ordered));
+    }
+
+    /** The places ChooseInclusionPlacesDialog lists, in its order. */
+    private static List<TimedPlace> inclusionCandidates(TimedArcPetriNetNetwork net) {
+        List<TimedPlace> out = new ArrayList<>();
+        List<TimedPlace> shared = new ArrayList<>(net.sharedPlaces());
+        shared.sort((p1, p2) -> p1.name().compareToIgnoreCase(p2.name()));
+        out.addAll(shared);
+        for (TimedArcPetriNet component : net.activeTemplates()) {
+            List<TimedPlace> places = new ArrayList<>(component.places());
+            places.sort((p1, p2) -> p1.name().compareToIgnoreCase(p2.name()));
+            for (TimedPlace p : places) {
+                if (!p.isShared()) out.add(p);
+            }
+        }
+        return out;
     }
 
     private static String choose(String key, String text, Object raw, Spec spec) throws ToolException {

@@ -620,6 +620,10 @@ public class TAPNQuery implements HasUid {
 		return inclusionPlaces;
 	}
 
+	public void setInclusionPlaces(InclusionPlaces inclusionPlaces) {
+		this.inclusionPlaces = inclusionPlaces;
+	}
+
 	public void setActive(boolean isActive) {
 		this.isActive = isActive;	
 	}

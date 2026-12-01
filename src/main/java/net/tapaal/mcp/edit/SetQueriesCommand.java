@@ -1,12 +1,14 @@
 package net.tapaal.mcp.edit;
 
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
+import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.SMCSettings;
 import dk.aau.cs.verification.SMCTraceType;
 import dk.aau.cs.verification.observations.Observation;
 import dk.aau.cs.verification.observations.expressions.ObsExpression;
 import net.tapaal.gui.petrinet.undo.Command;
+import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.petrinet.PetriNetTab;
 
@@ -58,7 +60,7 @@ final class SetQueriesCommand implements Command {
                 s.numericPrecision, s.seed, List.copyOf(observations));
             More m = more;
             return new Options(reduction, search, trace, timeDarts, stubborn, explicitSearch, symmetry, overApproximation, tar,
-                new More(m.capacity, m.oldCapacity, m.gcd, m.pTrie, m.discreteInclusion, m.overApproximationEnabled,
+                new More(m.capacity, m.oldCapacity, m.gcd, m.pTrie, m.discreteInclusion, m.inclusion, m.overApproximationEnabled,
                     m.underApproximationEnabled, m.denominator, m.reduction, m.coloredReduction, m.siphonTrap, m.queryReduction,
                     m.tarjan, m.partitioning, m.colorFixpoint, m.symmetricVars, m.traceInOriginalNet, m.raw, m.rawOptions, smc));
         }
@@ -79,13 +81,13 @@ final class SetQueriesCommand implements Command {
     }
 
     /** The other options of the query dialog that setQueryOptions sets. */
-    record More(int capacity, Integer oldCapacity, boolean gcd, boolean pTrie, boolean discreteInclusion,
+    record More(int capacity, Integer oldCapacity, boolean gcd, boolean pTrie, boolean discreteInclusion, Inclusion inclusion,
                 boolean overApproximationEnabled, boolean underApproximationEnabled, int denominator, boolean reduction,
                 boolean coloredReduction, boolean siphonTrap, boolean queryReduction, boolean tarjan, boolean partitioning,
                 boolean colorFixpoint, boolean symmetricVars, boolean traceInOriginalNet, boolean raw, String rawOptions, Smc smc) {
         static More of(TAPNQuery q) {
             return new More(q.getCapacity(), q.getOldCapacity(), q.gcdSetting(), q.usePTrie(), q.discreteInclusion(),
-                q.isOverApproximationEnabled(), q.isUnderApproximationEnabled(), q.approximationDenominator(), q.useReduction(),
+                Inclusion.of(q), q.isOverApproximationEnabled(), q.isUnderApproximationEnabled(), q.approximationDenominator(), q.useReduction(),
                 q.useColoredReduction(), q.isSiphontrapEnabled(), q.isQueryReductionEnabled(), q.isTarjan(), q.usePartitioning(),
                 q.useColorFixpoint(), q.useSymmetricVars(), q.traceInOriginalNet(), q.getRawVerification(),
                 q.getRawVerificationPrompt(), Smc.of(q));
@@ -97,6 +99,7 @@ final class SetQueriesCommand implements Command {
             q.setUseGCD(gcd);
             q.setUsePTrie(pTrie);
             q.setDiscreteInclusion(discreteInclusion);
+            inclusion.applyTo(q);
             q.setUseOverApproximationEnabled(overApproximationEnabled);
             q.setUseUnderApproximationEnabled(underApproximationEnabled);
             q.setApproximationDenominator(denominator);
@@ -112,6 +115,25 @@ final class SetQueriesCommand implements Command {
             q.setRawVerification(raw);
             q.setRawVerificationPrompt(rawOptions);
             smc.applyTo(q, observations);
+        }
+    }
+
+    /**
+     * The places of discrete inclusion (the query dialog's Choose Inclusion Places): all places, or the chosen ones in
+     * the dialog's order. TAPAAL changes the list in place (deleting a place or a component), so the snapshot keeps a
+     * copy; setting it gives the query a new {@link InclusionPlaces}, only when its current one differs.
+     */
+    record Inclusion(boolean all, List<TimedPlace> places) {
+        static Inclusion of(TAPNQuery q) {
+            InclusionPlaces i = q.inclusionPlaces();
+            if (i == null || i.inclusionOption() == InclusionPlaces.InclusionPlacesOption.AllPlaces) return new Inclusion(true, List.of());
+            return new Inclusion(false, Collections.unmodifiableList(new ArrayList<>(i.inclusionPlaces()))); // a loaded list may hold null
+        }
+
+        void applyTo(TAPNQuery q) {
+            if (equals(of(q))) return;
+            q.setInclusionPlaces(all ? new InclusionPlaces()
+                : new InclusionPlaces(InclusionPlaces.InclusionPlacesOption.UserSpecified, new ArrayList<>(places)));
         }
     }
 

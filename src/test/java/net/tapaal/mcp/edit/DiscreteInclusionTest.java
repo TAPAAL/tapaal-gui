@@ -1,0 +1,183 @@
+package net.tapaal.mcp.edit;
+
+import dk.aau.cs.io.LoadedModel;
+import dk.aau.cs.io.TapnXmlLoader;
+import dk.aau.cs.model.tapn.TimedPlace;
+import net.tapaal.gui.petrinet.verification.InclusionPlaces;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.tools.ToolResult;
+import org.junit.jupiter.api.Test;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.undo.UndoManager;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static net.tapaal.mcp.edit.EditQueriesTest.assertRefused;
+import static net.tapaal.mcp.edit.EditQueriesTest.call;
+import static net.tapaal.mcp.edit.EditQueriesTest.query;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** discreteInclusion and inclusionPlaces in getQueryOptions/setQueryOptions, with the rules of TAPAAL's query dialog. */
+class DiscreteInclusionTest {
+    private static final String NET = "alternating-bit-protocol-components.tapn";
+    private static final String QUERY = "Violation of Behaviour";
+
+    private static String options(PetriNetTab tab) throws Exception {
+        ToolResult result = call(tab, "getQueryOptions", "{\"query\": \"" + QUERY + "\"}");
+        assertFalse(result.isError(), result.text());
+        return result.text();
+    }
+
+    private static String set(PetriNetTab tab, String optionsJson) throws Exception {
+        ToolResult result = call(tab, "setQueryOptions", "{\"query\": \"" + QUERY + "\", \"options\": " + optionsJson + "}");
+        assertFalse(result.isError(), result.text());
+        return result.text();
+    }
+
+    private static String refused(PetriNetTab tab, String optionsJson) throws Exception {
+        return assertRefused(tab, "setQueryOptions", "{\"query\": \"" + QUERY + "\", \"options\": " + optionsJson + "}");
+    }
+
+    private static String line(String answer, String key) {
+        Matcher m = Pattern.compile("(?m)^" + Pattern.quote(key) + ": .*$").matcher(answer);
+        assertTrue(m.find(), key + " missing in " + answer);
+        return m.group();
+    }
+
+    private static String uid(PetriNetTab tab, TimedPlace place) {
+        return IdSource.forNetwork(tab.network()).of(place);
+    }
+
+    private static TimedPlace place(PetriNetTab tab, String component, String name) {
+        return tab.network().getTAPNByName(component).getPlaceByName(name);
+    }
+
+    @Test
+    void shownOnlyForVerifytapnAndChosenOnlyWithDiscreteInclusionOn() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            String answer = options(tab);
+            assertEquals("discreteInclusion: off (on | off)", line(answer, "discreteInclusion"));
+            assertEquals("inclusionPlaces: none (fixed: discreteInclusion is off; TAPAAL's query dialog chooses inclusion places only with it on)",
+                line(answer, "inclusionPlaces"));
+
+            String on = set(tab, "{\"discreteInclusion\": true, \"inclusionPlaces\": \"all\"}");
+            assertTrue(on.contains("discreteInclusion off → on; inclusionPlaces none → all"), on);
+            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: all (all (every place, TAPAAL's \"Use all places for inclusion checking\"), none, or an array of places"), options(tab));
+
+            set(tab, "{\"engine\": \"verifydtapn\"}");
+            String other = options(tab);
+            assertFalse(other.contains("discreteInclusion:") || other.contains("inclusionPlaces:"), other);
+            assertFalse(query(tab, QUERY).discreteInclusion()); // the dialog saves it only for verifytapn
+            String notHere = refused(tab, "{\"inclusionPlaces\": \"all\"}");
+            assertTrue(notHere.contains("`inclusionPlaces` does not apply to query"), notHere);
+        });
+    }
+
+    @Test
+    void placesAreTheDialogsChoicesInItsOrderAsOneUndoStep() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            UndoManager undo = tab.getUndoManager();
+            TAPNQuery q = query(tab, QUERY);
+            SetQueriesCommand.Options before = SetQueriesCommand.Options.of(q);
+            int steps = undo.undoableCount();
+            TimedPlace receiverA = place(tab, "Receiver", "Receiver_A");
+            TimedPlace senderB = place(tab, "Sender", "Sender_B");
+            TimedPlace mediumC = tab.network().getSharedPlaceByName("MediumC");
+
+            String answer = set(tab, "{\"discreteInclusion\": \"on\", \"inclusionPlaces\": [\"Receiver.Receiver_A\", \""
+                + uid(tab, senderB) + "\", \"MediumC\", \"Sender.MediumC\"]}");
+            String list = "[" + uid(tab, mediumC) + " MediumC, " + uid(tab, senderB) + " Sender.Sender_B, " + uid(tab, receiverA) + " Receiver.Receiver_A]";
+            assertTrue(answer.contains("inclusionPlaces none → " + list), answer);
+            assertEquals(steps + 1, undo.undoableCount());
+            assertTrue(q.discreteInclusion());
+            assertEquals(InclusionPlaces.InclusionPlacesOption.UserSpecified, q.inclusionPlaces().inclusionOption());
+            assertEquals(List.of(mediumC, senderB, receiverA), q.inclusionPlaces().inclusionPlaces());
+            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + list + " (all"), options(tab));
+            SetQueriesCommand.Options after = SetQueriesCommand.Options.of(q);
+
+            undo.undo();
+            assertEquals(before, SetQueriesCommand.Options.of(q));
+            assertFalse(q.discreteInclusion());
+            undo.redo();
+            assertEquals(after, SetQueriesCommand.Options.of(q));
+
+            String same = set(tab, "{\"inclusionPlaces\": [\"Sender.Sender_B\", \"Receiver_A\", \"MediumC\"]}");
+            assertTrue(same.contains("already had these options"), same);
+            String none = set(tab, "{\"inclusionPlaces\": []}");
+            assertTrue(none.contains("inclusionPlaces " + list + " → none"), none);
+        });
+    }
+
+    @Test
+    void unknownPlacesPlacesOfInactiveComponentsAndOtherValuesAreRefused() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            ToolResult added = call(tab, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"component\": \"MediumNonLossy\", \"name\": \"Buffer\"}]}");
+            assertFalse(added.isError(), added.text());
+            String fixed = refused(tab, "{\"inclusionPlaces\": [\"MediumA\"]}");
+            assertTrue(fixed.contains("`inclusionPlaces` is none and cannot be changed now: discreteInclusion is off"), fixed);
+
+            set(tab, "{\"discreteInclusion\": true}");
+            String unknown = refused(tab, "{\"inclusionPlaces\": [\"Nowhere\"]}");
+            assertTrue(unknown.contains("inclusionPlaces: There is no place `Nowhere`"), unknown);
+            TimedPlace buffer = place(tab, "MediumNonLossy", "Buffer");
+            String inactive = refused(tab, "{\"inclusionPlaces\": [\"MediumNonLossy.Buffer\"]}");
+            assertTrue(inactive.contains("inclusionPlaces: place " + uid(tab, buffer) + " MediumNonLossy.Buffer is in component MediumNonLossy, "
+                + "which is not active; TAPAAL's inclusion places are the shared places and the places of active components."), inactive);
+            String text = refused(tab, "{\"inclusionPlaces\": \"Sender.Sender_A\"}");
+            assertTrue(text.contains("`inclusionPlaces` takes \"all\", \"none\" or an array of places"), text);
+            String number = refused(tab, "{\"inclusionPlaces\": [3]}");
+            assertTrue(number.contains("`inclusionPlaces` lists places by id or name"), number);
+        });
+    }
+
+    @Test
+    void savedAndLoadedLikeTheDialogsChoice() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            set(tab, "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"Receiver.Receiver_B\", \"MediumD\", \"Sender.Sender_A\"]}");
+            String xml = NetDocument.fromTab(tab).toXml();
+            assertTrue(xml.contains("inclusionPlaces=\"MediumD,Sender.Sender_A,Receiver.Receiver_B\""), xml);
+            assertTrue(xml.contains("discreteInclusion=\"true\""), xml);
+            LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+            TAPNQuery reloaded = loaded.queries().stream().filter(q -> q.getName().equals(QUERY)).findFirst().orElseThrow();
+            assertTrue(reloaded.discreteInclusion());
+            assertEquals(List.of("MediumD", "Sender.Sender_A", "Receiver.Receiver_B"),
+                reloaded.inclusionPlaces().inclusionPlaces().stream().map(TimedPlace::toString).toList());
+
+            set(tab, "{\"inclusionPlaces\": \"all\"}");
+            String all = NetDocument.fromTab(tab).toXml();
+            assertTrue(all.contains("inclusionPlaces=\"*ALL*\""), all);
+            LoadedModel loadedAll = new TapnXmlLoader().load(new ByteArrayInputStream(all.getBytes(StandardCharsets.UTF_8)));
+            TAPNQuery reloadedAll = loadedAll.queries().stream().filter(q -> q.getName().equals(QUERY)).findFirst().orElseThrow();
+            assertEquals(InclusionPlaces.InclusionPlacesOption.AllPlaces, reloadedAll.inclusionPlaces().inclusionOption());
+        });
+    }
+
+    @Test
+    void deletingAnInclusionPlaceAfterwardsIsUndoneIntoTheSetPlaces() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            UndoManager undo = tab.getUndoManager();
+            TAPNQuery q = query(tab, QUERY);
+            set(tab, "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"Sender.Sender_B\", \"Sender.Sender_D\"]}");
+            ToolResult removed = call(tab, "editNet", "{\"operations\": [{\"op\": \"delete\", \"target\": \"Sender.Sender_B\"}]}");
+            assertFalse(removed.isError(), removed.text());
+            assertEquals(List.of("Sender.Sender_D"), q.inclusionPlaces().inclusionPlaces().stream().map(TimedPlace::toString).toList());
+            undo.undo(); // TAPAAL's DeleteTimedPlaceCommand puts the place back at the end of the list
+            assertEquals(List.of("Sender.Sender_D", "Sender.Sender_B"), q.inclusionPlaces().inclusionPlaces().stream().map(TimedPlace::toString).toList());
+            undo.undo();
+            assertEquals(InclusionPlaces.InclusionPlacesOption.UserSpecified, q.inclusionPlaces().inclusionOption());
+            assertTrue(q.inclusionPlaces().inclusionPlaces().isEmpty());
+            assertFalse(q.discreteInclusion());
+        });
+    }
+}
