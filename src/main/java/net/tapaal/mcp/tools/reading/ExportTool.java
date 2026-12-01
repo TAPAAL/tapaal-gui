@@ -30,6 +30,8 @@ import java.util.List;
  */
 public final class ExportTool {
     static final String TOO_BIG = "The net is too big and cannot be saved or exported.";
+    /** The longest text exportNet answers with; a longer export is refused with its size. */
+    static final int MAX_CHARACTERS = 1_000_000;
     static final String PNML_WARNING = "In the saved PNML all timing information will be lost and the components in the net will be merged into one big net.";
 
     private ExportTool() {}
@@ -43,7 +45,8 @@ public final class ExportTool {
                 + "XML format of the verification engines (File > Export > XML Queries). The text is NOT saved anywhere: "
                 + "show it to the user or use it yourself, and the user can save it (or export it from TAPAAL's File > Export "
                 + "menu). The first line after the net's name gives the size; warnings TAPAAL shows when exporting follow as "
-                + "Note lines, then the exported text.",
+                + "Note lines, then the exported text. An export longer than " + MAX_CHARACTERS + " characters is refused with "
+                + "its size; the user can export it from TAPAAL's File > Export menu.",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"format\": {\"type\": \"string\", \"enum\": [\"tikz\", \"pnml\", \"queriesXml\"], \"description\": "
                 + "\"tikz: LaTeX TikZ picture of a component. pnml: PNML net. queriesXml: the queries as XML.\"}, "
@@ -69,6 +72,12 @@ public final class ExportTool {
      */
     public static String export(NetDocument doc, IdSource ids, TimedArcPetriNet shown, String format, String tikzOutput,
                                 String component) throws ToolException {
+        return export(doc, ids, shown, format, tikzOutput, component, MAX_CHARACTERS);
+    }
+
+    /** @param maxCharacters the longest text answered with */
+    static String export(NetDocument doc, IdSource ids, TimedArcPetriNet shown, String format, String tikzOutput,
+                         String component, int maxCharacters) throws ToolException {
         String header = ReadingTools.header(doc);
         if (!"tikz".equals(format) && (tikzOutput != null || component != null)) {
             throw new ToolException(header + "tikzOutput and component are only for format tikz.");
@@ -127,6 +136,10 @@ public final class ExportTool {
             throw new ToolException(header + e.getMessage());
         } catch (Exception e) {
             throw new ToolException(header + "TAPAAL could not export the net: " + e);
+        }
+        if (text.length() > maxCharacters) {
+            throw new ToolException(header + "The " + what + " is " + text.length() + " characters, more than the " + maxCharacters
+                + " exportNet answers with. Ask the user to export it from TAPAAL's File > Export menu instead.");
         }
         StringBuilder out = new StringBuilder(header);
         long lines = text.lines().count();

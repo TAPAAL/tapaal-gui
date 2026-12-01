@@ -231,4 +231,18 @@ class ExportToolTest {
             assertEquals(steps, tab.getUndoManager().undoableCount());
         });
     }
+
+    @Test
+    void anExportLongerThanTheCapIsRefusedWithItsSize() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            NetDocument doc = NetDocument.fromTab(tab);
+            var ids = net.tapaal.mcp.model.IdSource.forNetwork(doc.network());
+            int length = exported(ExportTool.export(doc, ids, null, "pnml", null, null)).length();
+            ToolException e = assertThrows(ToolException.class, () -> ExportTool.export(doc, ids, null, "pnml", null, null, length - 1));
+            assertEquals("Net: " + tab.getTabTitle() + "\nThe PNML is " + length + " characters, more than the " + (length - 1)
+                + " exportNet answers with. Ask the user to export it from TAPAAL's File > Export menu instead.", e.getMessage());
+            assertEquals(ExportTool.export(doc, ids, null, "pnml", null, null), ExportTool.export(doc, ids, null, "pnml", null, null, length));
+        });
+    }
 }
