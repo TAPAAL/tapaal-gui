@@ -133,10 +133,11 @@ public abstract class Transition extends PlaceTransitionObject {
 	}
 
 	/**
-	 * Rotates the Transition through the specified angle around the midpoint
+	 * Rotates the Transition through the specified angle around the midpoint.
+	 * The returned command undoes this rotation by turning back by angleInc (not the total angle).
 	 */
 	public Command rotate(int angleInc) {
-		angle = (angle + angleInc) % 360;
+		angle = Math.floorMod(angle + angleInc, 360);
 		transition.transform(AffineTransform.getRotateInstance(Math
 				.toRadians(angleInc), componentWidth / 2, componentHeight / 2));
 		outlineTransition();
@@ -149,7 +150,7 @@ public abstract class Transition extends PlaceTransitionObject {
 		updateEndPoints();
 		repaint();
 
-		return new TransitionRotationEditCommand(this, angle);
+		return new TransitionRotationEditCommand(this, angleInc);
 	}
 
 	private void outlineTransition() {
