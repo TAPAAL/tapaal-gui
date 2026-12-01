@@ -36,7 +36,10 @@ class ExampleNetsTest {
         assertEquals(60, note.getOriginalY());
         assertEquals(351, note.getNoteWidth());
         assertTrue(note.getNoteHeight() >= 769, String.valueOf(note.getNoteHeight()));
+        // the file's transitions are also turned, which the drawn net shows
         String expected = NetSummaryTest.INTRO_EXAMPLE.replace("13 arcs\n", "13 arcs, 1 note\n")
+            .replace("  t10 T0\n", "  t10 T0  angle 180\n").replace("  t11 T1\n", "  t11 T1  angle 90\n")
+            .replace("  t12 T2\n", "  t12 T2  angle 90\n").replace("  t13 T3\n", "  t13 T3  angle 90\n")
             + "Notes (1):\n  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x" + note.getNoteHeight()
             + ", box to (937, " + (60 + note.getNoteHeight() + 18) + ")\n";
         assertEquals(expected, NetSummary.model(doc, new TestNets.SequentialIds(doc)));

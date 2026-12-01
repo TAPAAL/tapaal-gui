@@ -142,7 +142,7 @@ class EditNetTest {
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"addPlace\", \"urgent\": true}]}")
                 .contains("Operation 1 (addPlace): `urgent` is not a field of addPlace; its fields are component, name, as, tokens, invariant, near, x, y."));
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Sender.Send_0\", \"tokens\": 1}]}")
-                .contains("Operation 1 (update): a transition has no field `tokens` to update; its fields are name, urgent, x, y."));
+                .contains("Operation 1 (update): a transition has no field `tokens` to update; its fields are name, urgent, x, y, angle, showName, nameOffsetX, nameOffsetY."));
             // elements of different components
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Sender.Sender_A\", \"to\": \"Receiver.Receive_0\"}]}")
                 .contains("an arc connects elements of the same component"));

@@ -32,10 +32,24 @@ import net.tapaal.gui.petrinet.TAPNLens;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.EngineSupportOptions;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import pipe.gui.petrinet.dataLayer.DataLayer;
 import pipe.gui.petrinet.graphicElements.AnnotationNote;
+import pipe.gui.petrinet.graphicElements.Arc;
+import pipe.gui.petrinet.graphicElements.ArcPath;
+import pipe.gui.petrinet.graphicElements.ArcPathPoint;
+import pipe.gui.petrinet.graphicElements.Place;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+import pipe.gui.petrinet.graphicElements.Transition;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInhibitorArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedInputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedOutputArcComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
+import pipe.gui.petrinet.graphicElements.tapn.TimedTransportArcComponent;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -246,6 +260,9 @@ public final class NetSummary {
     // ---------------------------------------------------------------- component
 
     private String component(TimedArcPetriNet c) {
+        Map<Object, List<PlaceTransitionObject>> nodes = new IdentityHashMap<>();
+        Map<Object, List<Arc>> drawnArcs = new IdentityHashMap<>();
+        drawn(c, nodes, drawnArcs);
         StringBuilder out = new StringBuilder();
         out.append("Component ").append(ids.of(c)).append(' ').append(c.name());
         if (!c.isActive()) out.append(" (inactive)");
@@ -256,6 +273,7 @@ public final class NetSummary {
         for (TimedPlace p : c.places()) {
             List<String> fields = placeFields(p);
             if (p.isShared()) fields.add(0, "shared");
+            fields.addAll(nodeLayout(nodes.get(p)));
             places.add(ids.of(p), p.name(), fields);
         }
         places.appendTo(out);
@@ -266,6 +284,7 @@ public final class NetSummary {
             List<String> fields = transitionFields(t.isUrgent(), t.isUncontrollable(), t.getGuard() == null ? null : t.getGuard().toString(),
                 t.hasCustomDistribution() ? t.getDistribution().summary() : null, t.getWeight(), t.getFiringMode().toString());
             if (t.isShared()) fields.add(0, "shared " + ids.of(t.sharedTransition()));
+            fields.addAll(nodeLayout(nodes.get(t)));
             transitions.add(ids.of(t), t.name(), fields);
         }
         transitions.appendTo(out);
@@ -276,18 +295,21 @@ public final class NetSummary {
             List<String> fields = new ArrayList<>();
             fields.add(a.source().name() + " -> " + a.destination().name());
             fields.addAll(arcInscription(a.interval(), a.getColorTimeIntervals(), a.getWeight(), expression(a.getArcExpression())));
+            fields.addAll(arcLayout(drawnArcs.get(a)));
             arcs.add(ids.of(a), "input", fields);
         }
         for (TimedOutputArc a : c.outputArcs()) {
             List<String> fields = new ArrayList<>();
             fields.add(a.source().name() + " -> " + a.destination().name());
             fields.addAll(arcInscription(null, null, a.getWeight(), expression(a.getExpression())));
+            fields.addAll(arcLayout(drawnArcs.get(a)));
             arcs.add(ids.of(a), "output", fields);
         }
         for (TimedInhibitorArc a : c.inhibitorArcs()) {
             List<String> fields = new ArrayList<>();
             fields.add(a.source().name() + " -> " + a.destination().name());
             fields.addAll(arcInscription(null, null, a.getWeight(), expression(a.getArcExpression())));
+            fields.addAll(arcLayout(drawnArcs.get(a)));
             arcs.add(ids.of(a), "inhibitor", fields);
         }
         for (TransportArc a : c.transportArcs()) {
@@ -297,6 +319,7 @@ public final class NetSummary {
             String outExpr = expression(a.getOutputExpression());
             String expr = in == null && outExpr == null ? null : (in == null ? "?" : in) + " -> " + (outExpr == null ? "?" : outExpr);
             fields.addAll(arcInscription(a.interval(), a.getColorTimeIntervals(), a.getWeight(), expr));
+            fields.addAll(arcLayout(drawnArcs.get(a)));
             arcs.add(ids.of(a), "transport", fields);
         }
         arcs.appendTo(out);
@@ -307,6 +330,65 @@ public final class NetSummary {
             for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
         }
         return out.toString();
+    }
+
+    /** The drawn places, transitions and arcs of component {@code c} by their model element. */
+    private void drawn(TimedArcPetriNet c, Map<Object, List<PlaceTransitionObject>> nodes, Map<Object, List<Arc>> arcs) {
+        for (Template t : doc.templates()) {
+            if (t.model() != c || t.guiModel() == null) continue;
+            DataLayer layer = t.guiModel();
+            for (Place p : layer.getPlaces()) {
+                if (p instanceof TimedPlaceComponent tp) nodes.computeIfAbsent(tp.underlyingPlace(), k -> new ArrayList<>()).add(tp);
+            }
+            for (Transition tr : layer.getTransitions()) {
+                if (tr instanceof TimedTransitionComponent tt) nodes.computeIfAbsent(tt.underlyingTransition(), k -> new ArrayList<>()).add(tt);
+            }
+            for (Arc a : layer.getArcs()) {
+                Object model = a instanceof TimedTransportArcComponent tr ? tr.underlyingTransportArc()
+                    : a instanceof TimedInhibitorArcComponent i ? i.underlyingTimedInhibitorArc()
+                    : a instanceof TimedInputArcComponent i ? i.underlyingTimedInputArc()
+                    : a instanceof TimedOutputArcComponent o ? o.underlyingArc() : null;
+                if (model != null) arcs.computeIfAbsent(model, k -> new ArrayList<>()).add(a);
+            }
+        }
+    }
+
+    /** "angle 90" and "name hidden", each only when not the default. */
+    private static List<String> nodeLayout(List<PlaceTransitionObject> drawn) {
+        List<String> fields = new ArrayList<>();
+        if (drawn == null || drawn.size() != 1) return fields;
+        PlaceTransitionObject o = drawn.get(0);
+        if (o instanceof Transition t && Math.floorMod(t.getAngle(), 360) != 0) fields.add("angle " + Math.floorMod(t.getAngle(), 360));
+        if (!o.getAttributesVisible()) fields.add("name hidden");
+        return fields;
+    }
+
+    /** "bends (225, 105), curved (300, 60)" for a bent arc; for a transport arc "bends in ..." and "bends out ...". */
+    private static List<String> arcLayout(List<Arc> drawn) {
+        List<String> fields = new ArrayList<>();
+        if (drawn == null) return fields;
+        for (Arc a : drawn) {
+            String bends = bends(a);
+            if (bends == null) continue;
+            String half = a instanceof TimedTransportArcComponent ? (a.getSource() instanceof Place ? "in " : "out ") : "";
+            if (half.equals("in ")) fields.add(0, "bends in " + bends);
+            else fields.add("bends " + half + bends);
+        }
+        return fields;
+    }
+
+    /**
+     * The points of an arc between its two ends, in unzoomed canvas coordinates as saved: "(225, 105), curved (300, 60)";
+     * null for a straight arc.
+     */
+    public static String bends(Arc arc) {
+        ArcPath path = arc.getArcPath();
+        List<String> points = new ArrayList<>();
+        for (int i = 1; i < path.getEndIndex(); i++) {
+            ArcPathPoint p = path.getArcPathPoint(i);
+            points.add((p.getPointType() == ArcPathPoint.CURVED ? "curved " : "") + "(" + p.getOriginalX() + ", " + p.getOriginalY() + ")");
+        }
+        return points.isEmpty() ? null : String.join(", ", points);
     }
 
     /**

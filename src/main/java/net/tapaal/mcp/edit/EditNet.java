@@ -138,7 +138,8 @@ public final class EditNet {
         FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "colorIntervals", "weight", "expression", "as"));
         FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
-            "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y"));
+            "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
+            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "half"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
@@ -160,7 +161,7 @@ public final class EditNet {
         + "{component?, name?, urgent?}; addArc {kind: input|output|inhibitor|transport, from, to, via? (transport: "
         + "from=place, via=transition, to=place), interval? like \"[2,5]\" (input and transport), weight?}; "
         + "update {target, then the fields to change: name, tokens, invariant (place), urgent (transition), interval, "
-        + "weight (arc), active (component), x, y}; addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
+        + "weight (arc), active (component), x, y, and the layout fields below}; addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
         + "adds an annotation note (a text box on the canvas; without x and y it goes below the component's drawing; width and height are its "
         + "text area, and the drawn box reaches " + NetSummary.NOTE_FRAME + " further, to (x + width + " + NetSummary.NOTE_FRAME + ", y + height + "
         + NetSummary.NOTE_FRAME + "), shown as \"box to\" in summaries, so place other things past that); update "
@@ -186,7 +187,16 @@ public final class EditNet {
         + "\"inf\" or constant) and firingMode (Random|Oldest|Youngest). Games only: transitions take controllable "
         + "(false = the environment's). Refer to elements by id (p12, t4, s2, a7, c1, notes n4), by unique name, or by Component.Name; new elements can "
         + "take an \"as\" name (not shaped like an id: src, not p0) that later operations in the same call can use. component defaults to the component shown "
-        + "on the canvas. Without x and y, new places and transitions are placed next to what they connect to (or to "
+        + "on the canvas. Layout fields of update: showName (place, transition: show or hide its name, as the editor's \"Show name\"), "
+        + "nameOffsetX/nameOffsetY (where the name label is, relative to the element's (x, y); default -5, 35; on an arc, "
+        + "where its interval/weight label is, relative to the arc's middle; default 0, 0), angle (transition: 0, 45, 90, ..., 315, "
+        + "turned as the editor's Rotate does), bends (arc: the whole list of its intermediate points [{x, y, curved?}] "
+        + "from source to target, replacing the old ones; [] makes it straight; to add or remove one, give the list getComponent "
+        + "shows with it added or left out). Bend points are canvas coordinates like x and y; an element at (x, y) has its centre "
+        + "at (x + 15, y + 15). A transport arc is drawn as two arcs: give half \"in\" (place to transition) or \"out\" "
+        + "(transition to place) with bends and nameOffsetX/Y. For a shared place or transition, name it in one component "
+        + "(Component.Name or its id there): positions, names and bends are drawn per component. "
+        + "Without x and y, new places and transitions are placed next to what they connect to (or to "
         + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
         + "Answer: \"Net: name\", one line per change with ids, \"Added: as-name → id, ...\", then the net's problems "
         + "(\"No problems.\" or one line each; fix them in a following call). On any error nothing is changed and the "
@@ -250,6 +260,19 @@ public final class EditNet {
         + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
         + "\"sharedName\": {\"type\": \"string\"}, "
         + "\"near\": {\"type\": \"string\", \"description\": \"Place the new element next to this element.\"}, "
+        + "\"angle\": {\"type\": \"integer\", \"minimum\": -360, \"maximum\": 360, \"description\": \"Transition angle in degrees, a multiple of 45.\"}, "
+        + "\"showName\": {\"type\": \"boolean\", \"description\": \"Whether the name of a place or transition is shown.\"}, "
+        + "\"nameOffsetX\": {\"type\": \"integer\", \"minimum\": " + -MAX_COORDINATE + ", \"maximum\": " + MAX_COORDINATE + ", "
+        + "\"description\": \"Name label (arc: inscription label) position relative to the element.\"}, "
+        + "\"nameOffsetY\": {\"type\": \"integer\", \"minimum\": " + -MAX_COORDINATE + ", \"maximum\": " + MAX_COORDINATE + "}, "
+        + "\"bends\": {\"type\": \"array\", \"maxItems\": " + LayoutFields.MAX_BENDS + ", \"description\": \"All intermediate points "
+        + "of an arc, source to target; [] makes it straight.\", \"items\": {\"type\": \"object\", \"properties\": {"
+        + "\"x\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
+        + "\"y\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
+        + "\"curved\": {\"type\": \"boolean\", \"description\": \"A curved point (default straight).\"}}, "
+        + "\"required\": [\"x\", \"y\"], \"additionalProperties\": false}}, "
+        + "\"half\": {\"type\": \"string\", \"enum\": [\"in\", \"out\"], \"description\": \"Which arc of a transport arc "
+        + "bends and nameOffsetX/Y change: in (place to transition) or out (transition to place).\"}, "
         + "\"x\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
         + "\"y\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}}, "
         + "\"required\": [\"op\"], \"additionalProperties\": false}}}, "
@@ -294,6 +317,7 @@ public final class EditNet {
 
     private final DeclarationOps declarations;
     private final LensFields lensFields;
+    private final LayoutFields layoutFields;
 
     private EditNet(EditTransaction tx) {
         this.tx = tx;
@@ -301,6 +325,7 @@ public final class EditNet {
         this.network = tab.network();
         this.declarations = new DeclarationOps(this, tx, report);
         this.lensFields = new LensFields(this, tx);
+        this.layoutFields = new LayoutFields(tx);
     }
 
     private void apply(List<?> operations) throws ToolException {
@@ -582,6 +607,16 @@ public final class EditNet {
             if (underlying(a) == arc) return (TimedOutputArcComponent) a;
         }
         throw new IllegalStateException("arc is not drawn");
+    }
+
+    /** The drawn arcs of {@code arc}: one, or two for a transport arc. */
+    private List<Arc> arcObjects(Object arc, TimedArcPetriNet component) {
+        List<Arc> result = new ArrayList<>();
+        for (Arc a : template(component).guiModel().getArcs()) {
+            if (underlying(a) == arc) result.add(a);
+        }
+        if (result.isEmpty()) throw new IllegalStateException("arc is not drawn");
+        return result;
     }
 
     private static Object underlying(Arc a) {
@@ -1161,15 +1196,17 @@ public final class EditNet {
         Node node = node(ref, ElementResolver.Kind.ELEMENT);
         Object element = node.element();
         List<String> valid;
-        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y")
-            : List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants");
-        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y");
-        else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y");
+        if (element instanceof SharedPlace) valid = node.component() != null ? List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y",
+            "showName", "nameOffsetX", "nameOffsetY") : List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants");
+        else if (element instanceof TimedPlace) valid = List.of("name", "tokens", "invariant", "type", "marking", "colorInvariants", "x", "y", "showName", "nameOffsetX", "nameOffsetY");
+        else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y",
+            "angle", "showName", "nameOffsetX", "nameOffsetY");
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
         else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
-        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression");
-        else valid = List.of("interval", "colorIntervals", "weight", "expression");
+        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression", "bends", "nameOffsetX", "nameOffsetY");
+        else if (element instanceof TransportArc) valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "nameOffsetX", "nameOffsetY", "half");
+        else valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "nameOffsetX", "nameOffsetY");
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {
             if (!field.equals("target") && op.get(field) != null) given.add(field);
@@ -1179,7 +1216,11 @@ public final class EditNet {
                 String kind = describe(element).replaceFirst(" [ptsacn][0-9]+.*", "");
                 throw new ToolException("a " + kind + " has no field `" + field + "` to update; its fields are " + String.join(", ", lensFields.applicable(element instanceof TimedTransition || element instanceof SharedTransition ? "addTransition" : "update", valid))
                     + (element instanceof SharedPlace && node.component() == null && (field.equals("x") || field.equals("y"))
-                    ? " (for a position, name the place in one component, like Component.Name)" : "") + ".");
+                    ? " (for a position, name the place in one component, like Component.Name)" : "")
+                    + ((element instanceof SharedPlace && node.component() == null || element instanceof SharedTransition)
+                        && (field.equals("angle") || LayoutFields.NAME_LABEL.contains(field))
+                    ? " (it is drawn in each component; name the " + (element instanceof SharedPlace ? "place" : "transition")
+                        + " in one component, like Component.Name)" : "") + ".");
             }
         }
         if (given.isEmpty()) throw new ToolException("nothing to update; give one of " + String.join(", ", valid) + ".");
@@ -1239,6 +1280,10 @@ public final class EditNet {
             TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
             move(op, placeObject(place, c), changes);
         }
+        if (LayoutFields.anyGiven(op, LayoutFields.NAME_LABEL)) {
+            TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
+            layoutFields.nameLabel(op, placeObject(place, c), changes);
+        }
     }
 
     private void move(Map<?, ?> op, PlaceTransitionObject object, List<String> changes) throws ToolException {
@@ -1287,6 +1332,10 @@ public final class EditNet {
         changes.addAll(lensFields.transitionFields(op, element, false));
         if (element instanceof TimedTransition t && (op.get("x") != null || op.get("y") != null)) {
             move(op, transitionObject(t), changes);
+        }
+        if (element instanceof TimedTransition t) {
+            layoutFields.angle(op, transitionObject(t), changes);
+            if (LayoutFields.anyGiven(op, LayoutFields.NAME_LABEL)) layoutFields.nameLabel(op, transitionObject(t), changes);
         }
     }
 
@@ -1338,10 +1387,12 @@ public final class EditNet {
         Weight oldWeight = object.getWeight();
         boolean newInterval = interval != null && !interval.equals(oldInterval);
         boolean newWeight = weight != null && !weight.nameForSaving(true).equals(oldWeight.nameForSaving(true));
-        if (!newInterval && !newWeight) return;
-        tx.record(object.setGuardAndWeight(newInterval ? interval : oldInterval, newWeight ? weight : oldWeight));
-        if (newInterval) changes.add("interval " + oldInterval + " -> " + interval);
-        if (newWeight) changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
+        if (newInterval || newWeight) {
+            tx.record(object.setGuardAndWeight(newInterval ? interval : oldInterval, newWeight ? weight : oldWeight));
+            if (newInterval) changes.add("interval " + oldInterval + " -> " + interval);
+            if (newWeight) changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
+        }
+        layoutFields.arc(op, arc, arcObjects(arc, ((TAPNElement) arc).model()), changes);
     }
 
     // ---------------------------------------------------------------- delete
