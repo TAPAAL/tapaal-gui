@@ -22,6 +22,7 @@ import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -146,7 +147,7 @@ class ExportToolTest {
                 String text = exported(answer);
                 File file = temp.resolve(example + "-queries.xml").toFile();
                 Export.toQueryXML(tab.network(), file.getPath(), tab.queries(), tab.getLens());
-                assertEquals(Files.readString(file.toPath(), StandardCharsets.UTF_8), text, example);
+                assertEquals(Files.readString(file.toPath(), Charset.defaultCharset()), text, example);
                 assertTrue(answer.split("\n")[1].startsWith("XML of " + queries.size() + (queries.size() == 1 ? " query: " : " queries: ")), answer);
                 assertEquals(queries.size(), xml(text).getElementsByTagName("property").getLength(), text);
                 for (TAPNQuery q : queries) assertTrue(text.contains(q.getName()), q.getName());
@@ -164,7 +165,7 @@ class ExportToolTest {
                 + " queries are not in it."), answer);
             File file = temp.resolve("smc-queries.xml").toFile();
             Export.toQueryXML(tab.network(), file.getPath(), tab.queries(), tab.getLens());
-            assertEquals(Files.readString(file.toPath(), StandardCharsets.UTF_8), exported(answer));
+            assertEquals(Files.readString(file.toPath(), Charset.defaultCharset()), exported(answer));
         });
     }
 
@@ -193,7 +194,7 @@ class ExportToolTest {
             String tikz = refused(empty, "{\"format\": \"tikz\"}");
             assertTrue(tikz.contains("is empty; TAPAAL's TikZ export is disabled for an empty component."), tikz);
             String pnml = refused(empty, "{\"format\": \"pnml\"}");
-            assertTrue(pnml.contains("The net has no places or transitions"), pnml);
+            assertTrue(pnml.contains("The active components have no places or transitions, so the PNML net would be empty."), pnml);
             String queries = refused(empty, "{\"format\": \"queriesXml\"}");
             assertTrue(queries.contains("The net has no queries; TAPAAL's XML Queries export is disabled then."), queries);
         });

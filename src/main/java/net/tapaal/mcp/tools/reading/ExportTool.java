@@ -111,8 +111,8 @@ public final class ExportTool {
                 }
                 case "pnml" -> {
                     if (!doc.network().paintNet()) throw new ToolException(TOO_BIG);
-                    if (doc.components().stream().allMatch(c -> c.places().isEmpty() && c.transitions().isEmpty())) {
-                        throw new ToolException("The net has no places or transitions; TAPAAL's PNML export is disabled for an empty net.");
+                    if (doc.network().activeTemplates().stream().allMatch(c -> c.places().isEmpty() && c.transitions().isEmpty())) {
+                        throw new ToolException("The active components have no places or transitions, so the PNML net would be empty.");
                     }
                     if (doc.lens().isTimed()) notes.add(PNML_WARNING);
                     text = pnml(doc, messenger);

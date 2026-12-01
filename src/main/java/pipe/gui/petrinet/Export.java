@@ -93,10 +93,9 @@ public class Export {
     }
 
     public static void toQueryXML(TimedArcPetriNetNetwork network, String filename, Iterable<TAPNQuery> queries, TAPNLens lens) {
-        try {
-            PrintStream queryStream = new PrintStream(filename);
-            queryStream.append(queryXML(network, queries, lens, new MessengerImpl()));
-            queryStream.close();
+        String text = queryXML(network, queries, lens, new MessengerImpl());
+        try (PrintStream queryStream = new PrintStream(filename)) {
+            queryStream.append(text);
         } catch (FileNotFoundException e) {
             System.err.append("An error occurred while exporting the queries to XML.");
         }
