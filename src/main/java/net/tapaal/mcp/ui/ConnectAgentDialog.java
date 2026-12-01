@@ -3,6 +3,7 @@ package net.tapaal.mcp.ui;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -28,6 +29,7 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
@@ -47,12 +49,14 @@ import pipe.gui.TAPAALGUI;
 public final class ConnectAgentDialog extends JDialog {
     public static final String MASK = "••••••••";
     public static final String PORT_ERROR = "The port must be a number from 1 to 65535.";
-    private static final String HOW_TO = "<html><b>How to connect</b><br>"
-        + "Claude Code: run the command above in a terminal, then start <code>claude</code> and ask it about the net "
-        + "open in TAPAAL.<br>"
-        + "Other MCP clients: add an HTTP (streamable) MCP server with the URL shown in Status and the header "
-        + "<code>Authorization: Bearer &lt;token&gt;</code> (copy the command to get the token).<br>"
-        + "The endpoint only accepts connections from this computer.</html>";
+    private static final Color RUNNING_COLOR = new Color(0x1B, 0x7A, 0x2E);
+    private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
+    /** Width, in pixels, that the wrapped texts of the dialog are laid out to. */
+    private static final int TEXT_WIDTH = 520;
+    private static final String HOW_TO = "<html><body style='width: " + TEXT_WIDTH + "px'>"
+        + "<b>Other MCP clients:</b> add an HTTP (streamable) MCP server with the URL shown in Status and the header "
+        + "<code>Authorization: Bearer &lt;token&gt;</code> (copy the command to get the token). "
+        + "The endpoint only accepts connections from this computer.</body></html>";
     /** Shown once the port or the token changed: TAPAAL cannot change what an agent was set up with. */
     public static final String RECONNECT_NOTICE = "Agents set up for the old port or token can no longer connect. "
         + "Update them with the command below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
@@ -62,10 +66,10 @@ public final class ConnectAgentDialog extends JDialog {
     private final JCheckBox enableBox = new JCheckBox("Let AI agents connect");
     private final JTextField portField = new JTextField(6);
     private final JLabel statusLabel = new JLabel();
-    private final JTextField commandField = new JTextField(60);
-    private final JCheckBox showTokenBox = new JCheckBox("Show");
+    private final JTextArea commandField = new JTextArea(2, 60);
+    private final JCheckBox showTokenBox = new JCheckBox("Show token");
     private final JLabel testLabel = new JLabel(" ");
-    private final JLabel reconnectLabel = new JLabel("<html><body style='width: 460px'><b>" + RECONNECT_NOTICE + "</b></body></html>",
+    private final JLabel reconnectLabel = new JLabel("<html><body style='width: " + (TEXT_WIDTH - 60) + "px'><b>" + RECONNECT_NOTICE + "</b></body></html>",
         UIManager.getIcon("OptionPane.warningIcon"), SwingConstants.LEFT);
     private String lastError;
 
@@ -159,84 +163,100 @@ public final class ConnectAgentDialog extends JDialog {
         super(owner, "Connect an agent", false);
         setDefaultCloseOperation(HIDE_ON_CLOSE);
 
-        JPanel content = new JPanel(new GridBagLayout());
-        content.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        // Endpoint: on/off, port and status, with the labels in one narrow column and the values next to them.
+        JPanel endpoint = section("Endpoint");
         GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(4, 4, 4, 4);
+        c.insets = new Insets(3, 4, 3, 4);
         c.anchor = GridBagConstraints.WEST;
-
         c.gridx = 0;
         c.gridy = 0;
-        c.gridwidth = 3;
-        content.add(enableBox, c);
+        c.gridwidth = 2;
+        endpoint.add(enableBox, c);
 
         c.gridy = 1;
         c.gridwidth = 1;
-        content.add(new JLabel("Port:"), c);
+        endpoint.add(new JLabel("Port:"), c);
         c.gridx = 1;
-        c.gridwidth = 2;
-        JPanel portRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        c.weightx = 1;
+        JPanel portRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         JButton applyButton = new JButton("Apply");
         applyButton.setToolTipText("Save the port; a running endpoint restarts on it");
         portRow.add(portField);
         portRow.add(applyButton);
-        content.add(portRow, c);
+        endpoint.add(portRow, c);
 
         c.gridx = 0;
         c.gridy = 2;
-        c.gridwidth = 1;
-        content.add(new JLabel("Status:"), c);
-        c.gridx = 1;
-        c.gridwidth = 2;
-        content.add(statusLabel, c);
-
-        c.gridx = 0;
-        c.gridy = 3;
-        c.gridwidth = 3;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        reconnectLabel.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(new Color(0xD3, 0x54, 0x00), 2), BorderFactory.createEmptyBorder(6, 6, 6, 6)));
-        reconnectLabel.setVisible(false);
-        content.add(reconnectLabel, c);
-        c.fill = GridBagConstraints.NONE;
-
-        c.gridy = 4;
-        content.add(new JLabel("To connect Claude Code, run this command in a terminal:"), c);
-
-        c.gridy = 5;
-        c.gridwidth = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.weightx = 1;
-        commandField.setEditable(false);
-        content.add(commandField, c);
-        c.gridx = 1;
-        c.fill = GridBagConstraints.NONE;
         c.weightx = 0;
-        content.add(showTokenBox, c);
-        c.gridx = 2;
-        JButton copyButton = new JButton("Copy");
-        copyButton.setToolTipText("Copy the command with the real token");
-        content.add(copyButton, c);
+        endpoint.add(new JLabel("Status:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        endpoint.add(statusLabel, c);
 
+        // Claude Code: the whole command (wrapped), what to do with it, and the token actions.
+        JPanel claude = section("Connect Claude Code");
+        c = new GridBagConstraints();
+        c.insets = new Insets(3, 4, 3, 4);
+        c.anchor = GridBagConstraints.WEST;
         c.gridx = 0;
-        c.gridy = 6;
-        c.gridwidth = 3;
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        c.gridy = 0;
+        c.weightx = 1;
+        claude.add(new JLabel("Run this command in a terminal, then start claude and ask it about the open net:"), c);
+
+        c.gridy = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        commandField.setEditable(false);
+        commandField.setLineWrap(true);
+        commandField.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIManager.getFont("Label.font").getSize()));
+        commandField.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(Color.GRAY), BorderFactory.createEmptyBorder(4, 6, 4, 6)));
+        claude.add(commandField, c);
+
+        c.gridy = 2;
+        c.fill = GridBagConstraints.NONE;
+        JPanel commandActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JButton copyButton = new JButton("Copy command");
+        copyButton.setToolTipText("Copy the command with the real token");
         JButton regenerateButton = new JButton("Regenerate token…");
         regenerateButton.setToolTipText("Make a new token; agents using the old one are refused");
         JButton testButton = new JButton("Test connection");
         testButton.setToolTipText("Check that TAPAAL answers on its port with its token; it does not check the agent's setup");
-        actions.add(regenerateButton);
-        actions.add(testButton);
-        actions.add(testLabel);
-        content.add(actions, c);
+        commandActions.add(copyButton);
+        commandActions.add(showTokenBox);
+        commandActions.add(regenerateButton);
+        commandActions.add(testButton);
+        claude.add(commandActions, c);
 
-        c.gridy = 7;
+        c.gridy = 3;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        claude.add(testLabel, c);
+
+        reconnectLabel.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(new Color(0xD3, 0x54, 0x00), 2), BorderFactory.createEmptyBorder(6, 6, 6, 6)));
+        reconnectLabel.setVisible(false);
+
+        JPanel content = new JPanel(new GridBagLayout());
+        content.setBorder(BorderFactory.createEmptyBorder(10, 12, 4, 12));
+        c = new GridBagConstraints();
+        c.gridx = 0;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.NORTHWEST;
+        c.insets = new Insets(0, 0, 8, 0);
+        c.gridy = 0;
+        content.add(endpoint, c);
+        c.gridy = 1;
+        content.add(reconnectLabel, c);
+        c.gridy = 2;
+        content.add(claude, c);
+        c.gridy = 3;
+        c.insets = new Insets(2, 4, 0, 4);
         content.add(new JLabel(HOW_TO), c);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 8));
         JButton closeButton = new JButton("Close");
         buttons.add(closeButton);
+        getRootPane().setDefaultButton(closeButton);
 
         getContentPane().setLayout(new BorderLayout());
         getContentPane().add(content, BorderLayout.CENTER);
@@ -261,6 +281,20 @@ public final class ConnectAgentDialog extends JDialog {
         portField.setText(String.valueOf(Preferences.getInstance().getAgentPort()));
         pack();
         setLocationRelativeTo(owner);
+    }
+
+    /** {@code text} as HTML wrapped to the dialog's text width, so a long message does not widen the dialog. */
+    private static String wrapped(String text) {
+        String html = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<html><body style='width: " + (TEXT_WIDTH - 60) + "px'>" + html + "</body></html>";
+    }
+
+    /** A titled group of the dialog, laid out with a GridBagLayout. */
+    private static JPanel section(String title) {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createTitledBorder(title), BorderFactory.createEmptyBorder(2, 4, 4, 4)));
+        return panel;
     }
 
     private void toggleEndpoint() {
@@ -338,7 +372,7 @@ public final class ConnectAgentDialog extends JDialog {
     private void testConnection(JButton testButton) {
         McpServerController controller = McpServerController.getInstance();
         if (!controller.isRunning()) {
-            testLabel.setText("Error: the endpoint is off; turn on \"Let AI agents connect\" first.");
+            testLabel.setText(wrapped("Error: the endpoint is off; turn on \"Let AI agents connect\" first."));
             pack();
             return;
         }
@@ -350,7 +384,7 @@ public final class ConnectAgentDialog extends JDialog {
             String outcome = testConnection(port, token);
             SwingUtilities.invokeLater(() -> {
                 testButton.setEnabled(true);
-                testLabel.setText(outcome);
+                testLabel.setText(wrapped(outcome));
                 pack();
             });
         }, "tapaal-agent-connection-test");
@@ -366,11 +400,14 @@ public final class ConnectAgentDialog extends JDialog {
             portField.setText(String.valueOf(controller.port()));
         }
         if (lastError != null) {
-            statusLabel.setText("Error: " + lastError + (running ? " (still running at " + controller.url() + ")" : ""));
+            statusLabel.setText(wrapped("Error: " + lastError + (running ? " (still running at " + controller.url() + ")" : "")));
+            statusLabel.setForeground(ERROR_COLOR);
         } else if (running) {
             statusLabel.setText("Running at " + controller.url());
+            statusLabel.setForeground(RUNNING_COLOR);
         } else {
             statusLabel.setText("Stopped");
+            statusLabel.setForeground(UIManager.getColor("Label.foreground"));
         }
         int port = currentPort();
         commandField.setText(showTokenBox.isSelected() ? claudeCommand(port, Preferences.getInstance().getAgentToken()) : maskedCommand(port));
