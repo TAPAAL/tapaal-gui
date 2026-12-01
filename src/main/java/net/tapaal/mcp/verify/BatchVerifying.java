@@ -190,11 +190,16 @@ public final class BatchVerifying {
 
     // ---- the answer ----
 
-    /** The file's name, with its folder's name when another file of the batch has the same name. */
-    private static String label(AgentBatch b, File f) {
+    /** The file's name, or when other files of the batch have the same name, the shortest end of its path that differs. */
+    static String label(AgentBatch b, File f) {
         if (f == null) return "";
-        long same = b.files.stream().filter(o -> o.getName().equals(f.getName())).count();
-        return same > 1 && f.getParentFile() != null ? f.getParentFile().getName() + "/" + f.getName() : f.getName();
+        List<Path> same = b.files.stream().filter(o -> o.getName().equals(f.getName()) && !o.equals(f)).map(File::toPath).toList();
+        Path path = f.toPath();
+        for (int k = 1; k <= path.getNameCount(); k++) {
+            Path end = path.subpath(path.getNameCount() - k, path.getNameCount());
+            if (same.stream().noneMatch(o -> o.getNameCount() >= end.getNameCount() && o.endsWith(end))) return end.toString();
+        }
+        return path.toString();
     }
 
     /** The answer for a batch run. Call on the EDT. */

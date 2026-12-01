@@ -14,6 +14,7 @@ import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
 import dk.aau.cs.translations.ReductionOption;
+import dk.aau.cs.util.MemoryMonitor;
 import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.BoundednessAnalysisResult;
@@ -627,6 +628,18 @@ public final class VerificationRunner implements TraceSource {
     }
 
     private static void execute(Run run) {
+        // the run's engines are left out of TAPAAL's shared memory monitor, which a verification of the user's may use
+        try {
+            MemoryMonitor.privately(() -> {
+                executeRun(run);
+                return null;
+            });
+        } catch (Exception e) {
+            throw new IllegalStateException(e); // executeRun throws none
+        }
+    }
+
+    private static void executeRun(Run run) {
         if (run.unfold != null) {
             try {
                 run.unfold.execute(run);

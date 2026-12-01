@@ -5,6 +5,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.text.ParseException;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -104,6 +105,17 @@ public class Animator {
         }
     }
 
+    /** The model file exported for the interactive engine, deleted when the engine is no longer used. */
+    private String interactiveModelFile;
+
+    private void deleteInteractiveModelFile() {
+        if (interactiveModelFile != null) {
+            File f = new File(interactiveModelFile);
+            if (!f.delete() && f.exists()) f.deleteOnExit();
+            interactiveModelFile = null;
+        }
+    }
+
     /** Starts the interactive engine of a colored net without showing a dialog; returns why it failed, or null. */
     public String startInteractiveEngine() {
         if (!tab.getLens().isColored()) return null;
@@ -123,6 +135,8 @@ public class Animator {
             }
 
             var exportedModel = exporter.exportModel(composedModel, composer.getGuiModel());
+            deleteInteractiveModelFile(); // of an engine started before
+            if (exportedModel != null) interactiveModelFile = exportedModel.modelFile();
 
             interactiveEngine = new InteractiveHandle(tab.network(), composer, composedModel.value2());
             isUsingInteractiveEngine = interactiveEngine.startInteractiveMode(exportedModel.modelFile(), tab.getLens().isTimed());
@@ -518,6 +532,7 @@ public class Animator {
                 interactiveEngine.stopInteractiveMode();
                 isUsingInteractiveEngine = false;
             }
+            deleteInteractiveModelFile(); // the engine has stopped (or never ran)
         }
     }
 

@@ -8,6 +8,7 @@ import dk.aau.cs.verification.VerificationResult;
 import net.tapaal.gui.petrinet.verification.RunVerificationBase;
 import pipe.gui.petrinet.dataLayer.DataLayer;
 
+import dk.aau.cs.util.MemoryMonitor;
 import dk.aau.cs.util.TempFiles;
 
 import java.io.File;
@@ -39,7 +40,8 @@ final class AgentVerificationWorker extends RunVerificationBase {
     @Override
     protected VerificationResult<TAPNNetworkTrace> doInBackground() throws Exception {
         try {
-            return TempFiles.collecting(tempFiles, () -> super.doInBackground());
+            // the engine is left out of TAPAAL's shared memory monitor, which a verification of the user's may use
+            return MemoryMonitor.privately(() -> TempFiles.collecting(tempFiles, () -> super.doInBackground()));
         } finally {
             TempFiles.delete(tempFiles);
         }

@@ -36,9 +36,27 @@ public class MemoryMonitor {
 	/** The engine process each thread started last, so a caller can watch its own engine (see {@link #pidStartedBy}). */
 	private static final Map<Thread, Long> PIDS_BY_THREAD = Collections.synchronizedMap(new WeakHashMap<>());
 
+	/** Threads whose engines are watched by their caller only (agent runs), not by this shared monitor. */
+	private static final ThreadLocal<Boolean> PRIVATE = ThreadLocal.withInitial(() -> false);
+
+	/**
+	 * Runs {@code task} on this thread with the engines it starts left out of this shared monitor (they are still
+	 * recorded for {@link #pidStartedBy}), so they do not change what a verification of the user's shows.
+	 */
+	public static <T> T privately(java.util.concurrent.Callable<T> task) throws Exception {
+		boolean before = PRIVATE.get();
+		PRIVATE.set(true);
+		try {
+			return task.call();
+		} finally {
+			PRIVATE.set(before);
+		}
+	}
+
 	public static void attach(Process p){
-		PID = p.pid();
 		PIDS_BY_THREAD.put(Thread.currentThread(), p.pid());
+		if (PRIVATE.get()) return;
+		PID = p.pid();
 		
 		if( ! cumulativePeakMemory) {
 			peakMemory = -1;
@@ -57,6 +75,7 @@ public class MemoryMonitor {
 	}
 	
 	public static void cumulateMemory() {
+		if (PRIVATE.get()) return;
 		cumulativePeakMemory = true;
 	}
 

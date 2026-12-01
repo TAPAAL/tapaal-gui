@@ -337,9 +337,12 @@ public final class AgentBatch {
 
         @Override
         protected Void doInBackground() throws Exception {
+            started = true;
             thread = Thread.currentThread();
             try {
-                return TempFiles.collecting(tempFiles, () -> NameTransformer.collectingNotices(notices, () -> super.doInBackground()));
+                // its engines are left out of TAPAAL's shared memory monitor; pollMemory watches them
+                return MemoryMonitor.privately(() -> TempFiles.collecting(tempFiles,
+                    () -> NameTransformer.collectingNotices(notices, () -> super.doInBackground())));
             } finally {
                 TempFiles.delete(tempFiles);
                 for (String n : notices) note(n);
@@ -377,11 +380,15 @@ public final class AgentBatch {
             return engine;
         }
 
+        /** Whether doInBackground began; a worker cancelled before it never runs it. */
+        private volatile boolean started;
+
         @Override
         protected void done() {
             try {
                 if (isCancelled()) super.done(); // kills the engine; the dialog's error messages are not shown
             } finally {
+                if (!started) ended.countDown(); // nothing runs that the run must wait for
                 AgentBatch.this.done.countDown();
             }
         }
