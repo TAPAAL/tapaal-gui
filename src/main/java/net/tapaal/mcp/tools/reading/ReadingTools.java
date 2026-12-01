@@ -34,6 +34,10 @@ public final class ReadingTools {
     private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"xml\"], \"default\": \"summary\","
         + " \"description\": \"summary (default): compact text with element ids. xml: the .tapn file text, only when you need layout or exact file content.\"}";
 
+    private static final String COMPONENT_FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"layout\", \"xml\"], \"default\": \"summary\","
+        + " \"description\": \"summary (default): compact text with element ids. layout: where each element is drawn (positions, "
+        + "angles, bends, label offsets), for moving elements and placing bends. xml: the .tapn file text, only when you need exact file content.\"}";
+
     private ReadingTools() {}
 
     /** The reading tools; getContext reports the user's changes since the last snapshot {@code changes} took. */
@@ -65,10 +69,12 @@ public final class ReadingTools {
             new Tool("getComponent", GROUP,
                 "Reads one component of the selected net. format=summary (default) lists its places (marking, invariant, "
                     + "color type), transitions (urgency, guard, ...), arcs (kind, source -> target, interval, weight, "
-                    + "expression) and annotation notes (text boxes on the canvas, text shortened), each with its id. format=xml answers with the component's <net> element from the .tapn "
+                    + "expression) and annotation notes (text boxes on the canvas, text shortened), each with its id. format=layout lists, one "
+                    + "line per element, where it is drawn: positions (x, y) of places and transitions, angles, hidden names and moved "
+                    + "labels, arc bends, and notes. format=xml answers with the component's <net> element from the .tapn "
                     + "file; shared place and transition declarations are in getModel's xml.",
                 "{\"type\": \"object\", \"properties\": {\"component\": {\"type\": \"string\", "
-                    + "\"description\": \"Component id (like c1) or name.\"}, " + FORMAT_SCHEMA + "}, "
+                    + "\"description\": \"Component id (like c1) or name.\"}, " + COMPONENT_FORMAT_SCHEMA + "}, "
                     + "\"required\": [\"component\"], \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
@@ -156,6 +162,7 @@ public final class ReadingTools {
                 throw new ToolException(header(doc) + "TAPAAL could not write the component as XML: " + e.getMessage());
             }
         }
+        if ("layout".equals(format)) return header(doc) + NetSummary.layout(doc, ids, c);
         return header(doc) + NetSummary.component(doc, ids, c);
     }
 

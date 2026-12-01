@@ -260,6 +260,8 @@ class LayoutFieldsTest {
             assertEquals(20, out.getNameOffsetX());
             assertEquals(-10, in.getNameOffsetY());
             assertTrue(component(tab, "IntroExample").contains("P1 -> T3 -> P6  [4,7]  bends out (90, 360)\n"), component(tab, "IntroExample"));
+            String layout = call(tab, "getComponent", "{\"component\": \"IntroExample\", \"format\": \"layout\"}").text();
+            assertTrue(layout.contains("  " + a + " P1 -> T3 -> P6  bends out (90, 360)  label in (0, -10)  label out (20, 0)\n"), layout);
         });
     }
 

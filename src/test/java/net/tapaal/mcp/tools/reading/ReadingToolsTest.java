@@ -168,4 +168,57 @@ class ReadingToolsTest {
             Selection: none
             """, call(ws, "getContext", Map.of()).text());
     }
+
+    @Test
+    void getComponentLayoutListsWhereEachElementIsDrawn() throws Exception {
+        // loading puts points and notes on the grid when it is on; the grid is global, so it is pinned off and restored
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        pipe.gui.canvas.Grid.disableGrid();
+        NetDocument doc;
+        try {
+            doc = TestNets.load("intro-example.tapn");
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid();
+        }
+        var ws = new FakeWorkspace(doc);
+        // the note's height fits its text, so it depends on the system's fonts
+        int height = doc.templates().get(0).guiModel().getLabels()[0].getNoteHeight();
+        String layout = call(ws, "getComponent", Map.of("component", "IntroExample", "format", "layout")).text();
+        assertEquals("""
+            Net: intro-example
+            Layout of component c1 IntroExample (an element at (x, y) has its centre at (x + 15, y + 15); bends are points the arc passes through)
+            Places (8):
+              p2 Start   (135, 30)
+              p3 P1      (45, 195)
+              p4 P2      (360, 195)
+              p5 P3      (225, 390)
+              p6 P4      (495, 390)
+              p7 P5      (360, 570)  label (48, 8)
+              p8 P6      (45, 390)
+              p9 Target  (210, 735)
+            Transitions (5):
+              t10 T0  (135, 120)  angle 180
+              t11 T1  (360, 300)  angle 90
+              t12 T2  (360, 480)  angle 90
+              t13 T3  (45, 300)  angle 90
+              t14 T4  (210, 630)
+            Arcs (13):
+              a15 Start -> T0
+              a16 P2 -> T1
+              a17 P3 -> T2
+              a18 P4 -> T2
+              a19 P5 -> T4
+              a20 P6 -> T4
+              a21 T0 -> P1
+              a22 T0 -> P2
+              a23 T1 -> P3
+              a24 T1 -> P4
+              a25 T2 -> P5
+              a26 T4 -> Target
+              a27 P1 -> T3 -> P6
+            Notes (1):
+            """ + "  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x" + height
+            + ", box to (937, " + (60 + height + 18) + ")\n", layout);
+        assertTrue(ToolCatalog.build(ws).get("getComponent").inputSchemaJson().contains("\"layout\""));
+    }
 }

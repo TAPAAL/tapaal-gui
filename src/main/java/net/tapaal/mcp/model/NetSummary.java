@@ -103,6 +103,14 @@ public final class NetSummary {
         return new NetSummary(doc, ids).component(component);
     }
 
+    /**
+     * Where the places, transitions, arcs and notes of one component are drawn: positions, angles, shown names and label
+     * offsets that are not the default, and arc bends, in the coordinates editNet's x, y and bends use.
+     */
+    public static String layout(NetDocument doc, IdSource ids, TimedArcPetriNet component) {
+        return new NetSummary(doc, ids).layout(component);
+    }
+
     /** E.g. "timed-arc Petri net", "colored Petri net", "stochastic timed-arc Petri net", "timed-arc Petri net game". */
     public static String netType(TAPNLens lens) {
         StringBuilder type = new StringBuilder();
@@ -330,6 +338,63 @@ public final class NetSummary {
             for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
         }
         return out.toString();
+    }
+
+    private String layout(TimedArcPetriNet c) {
+        Map<Object, List<PlaceTransitionObject>> nodes = new IdentityHashMap<>();
+        Map<Object, List<Arc>> drawnArcs = new IdentityHashMap<>();
+        drawn(c, nodes, drawnArcs);
+        StringBuilder out = new StringBuilder();
+        out.append("Layout of component ").append(ids.of(c)).append(' ').append(c.name())
+            .append(" (an element at (x, y) has its centre at (x + 15, y + 15); bends are points the arc passes through)\n");
+        out.append("Places (").append(c.places().size()).append("):\n");
+        Table places = new Table();
+        for (TimedPlace p : c.places()) places.add(ids.of(p), p.name(), nodePosition(nodes.get(p)));
+        places.appendTo(out);
+        out.append("Transitions (").append(c.transitions().size()).append("):\n");
+        Table transitions = new Table();
+        for (TimedTransition t : c.transitions()) transitions.add(ids.of(t), t.name(), nodePosition(nodes.get(t)));
+        transitions.appendTo(out);
+        out.append("Arcs (").append(arcCount(c)).append("):\n");
+        Table arcs = new Table();
+        List<Object> all = new ArrayList<>();
+        c.inputArcs().forEach(all::add);
+        c.outputArcs().forEach(all::add);
+        c.inhibitorArcs().forEach(all::add);
+        c.transportArcs().forEach(all::add);
+        for (Object a : all) {
+            String ends = a instanceof TransportArc t ? t.source().name() + " -> " + t.transition().name() + " -> " + t.destination().name()
+                : a instanceof TimedInputArc i ? i.source().name() + " -> " + i.destination().name()
+                : ((TimedOutputArc) a).source().name() + " -> " + ((TimedOutputArc) a).destination().name();
+            List<String> fields = new ArrayList<>(arcLayout(drawnArcs.get(a)));
+            List<Arc> drawn = drawnArcs.get(a) == null ? List.of() : drawnArcs.get(a);
+            for (Arc d : drawn) {
+                if (d.getNameOffsetX() != 0 || d.getNameOffsetY() != 0) {
+                    fields.add("label " + half(d) + "(" + d.getNameOffsetX() + ", " + d.getNameOffsetY() + ")");
+                }
+            }
+            arcs.add(ids.of(a), ends, fields);
+        }
+        arcs.appendTo(out);
+        List<AnnotationNote> notes = notes(c);
+        if (!notes.isEmpty()) {
+            out.append("Notes (").append(notes.size()).append("):\n");
+            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
+        }
+        return out.toString();
+    }
+
+    /** "(135, 30)", then a turned angle, a hidden name and a name label offset that is not the default. */
+    private static List<String> nodePosition(List<PlaceTransitionObject> drawn) {
+        List<String> fields = new ArrayList<>();
+        if (drawn == null || drawn.size() != 1) return fields;
+        PlaceTransitionObject o = drawn.get(0);
+        fields.add("(" + o.getOriginalX() + ", " + o.getOriginalY() + ")");
+        fields.addAll(nodeLayout(drawn));
+        if (o.getNameOffsetX() != pipe.gui.Constants.DEFAULT_OFFSET_X || o.getNameOffsetY() != pipe.gui.Constants.DEFAULT_OFFSET_Y) {
+            fields.add("label (" + o.getNameOffsetX() + ", " + o.getNameOffsetY() + ")");
+        }
+        return fields;
     }
 
     /** The drawn places, transitions and arcs of component {@code c} by their model element. */
