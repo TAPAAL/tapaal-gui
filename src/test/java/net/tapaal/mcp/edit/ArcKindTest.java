@@ -255,6 +255,9 @@ class ArcKindTest {
             String a = uid(tab, input(template(tab, "IntroExample").model(), "P6", "T4"));
             assertTrue(refused(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"transport\", \"to\": \"P2\"}]")
                 .contains("transport arcs going through urgent transitions cannot have an invariant at the destination"));
+            // and so is a new one
+            assertTrue(refused(tab, "[{\"op\": \"addArc\", \"kind\": \"transport\", \"from\": \"Start\", \"via\": \"T4\", \"to\": \"P2\"}]")
+                .contains("transport arcs going through urgent transitions cannot have an invariant at the destination"));
         });
     }
 

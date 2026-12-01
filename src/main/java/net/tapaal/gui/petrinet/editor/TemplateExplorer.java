@@ -692,6 +692,14 @@ public class TemplateExplorer extends JPanel implements SidePane {
 	public void addTemplate(int index, Template template) {
 		listModel.add(index, template);
 		parent.addTemplate(template);
+		// the net appends the component (and the list is rebuilt from the net): put it back at index in both, so
+		// undoing a component's deletion restores the order
+		ArrayList<TimedArcPetriNet> order = new ArrayList<>(parent.network().allTemplates());
+		if (index >= 0 && index < order.size() - 1 && order.remove(template.model())) {
+			order.add(index, template.model());
+			parent.network().undoSort(order.toArray(new TimedArcPetriNet[0]));
+			updateTemplateList();
+		}
 	}
 
 	public void openSelectedTemplate() {

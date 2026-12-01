@@ -92,15 +92,16 @@ class ReorderAndCopyTest {
     }
 
     @Test
-    void afterUndoingADeleteThePanelAndTheNetStillAgreeOnTheOrder() throws Exception {
+    void undoingADeletePutsTheComponentBackWhereItWasInTheNetAndThePanel() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
-            assertFalse(call(tab, "[{\"op\": \"delete\", \"target\": \"Receiver\", \"alsoDeleteQueries\": true}]").isError());
+            String before = order(tab);
+            ok(tab, "[{\"op\": \"delete\", \"target\": \"Receiver\", \"alsoDeleteQueries\": true}]");
             tab.getUndoManager().undo();
-            // TAPAAL adds the component back at the end, in the net and in the panel alike (the panel is rebuilt from the net)
-            assertTrue(order(tab).startsWith("Sender MediumNonLossy MediumLossy Receiver | Sender MediumNonLossy MediumLossy Receiver |"), order(tab));
-            ok(tab, "[{\"op\": \"update\", \"target\": \"Receiver\", \"position\": 1}]");
-            assertTrue(order(tab).startsWith("Receiver Sender MediumNonLossy MediumLossy | Receiver Sender MediumNonLossy MediumLossy |"), order(tab));
+            assertEquals(before, order(tab));
+            assertTrue(order(tab).startsWith("Sender Receiver MediumNonLossy MediumLossy | Sender Receiver MediumNonLossy MediumLossy |"), order(tab));
+            ok(tab, "[{\"op\": \"update\", \"target\": \"MediumLossy\", \"position\": 2}]");
+            assertTrue(order(tab).startsWith("Sender MediumLossy Receiver MediumNonLossy | Sender MediumLossy Receiver MediumNonLossy |"), order(tab));
         });
     }
 
@@ -171,9 +172,8 @@ class ReorderAndCopyTest {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
             assertEquals(1, TabEditing.template(tab, "Sender").model().getPlaceByName("Sender_A").numberOfTokens());
-            // undo and redo give back the same model, tokens included (TAPAAL puts the component back at the end of both lists)
-            TabEditing.assertOneUndoableStep(tab, () -> assertFalse(call(tab,
-                "[{\"op\": \"delete\", \"target\": \"Sender\", \"alsoDeleteQueries\": true}]").isError()));
+            // ok() checks that undo and redo give back the same model and order, tokens included
+            ok(tab, "[{\"op\": \"delete\", \"target\": \"Sender\", \"alsoDeleteQueries\": true}]");
             tab.getUndoManager().undo();
             assertEquals(1, TabEditing.template(tab, "Sender").model().getPlaceByName("Sender_A").numberOfTokens());
         });
