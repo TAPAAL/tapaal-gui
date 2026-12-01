@@ -7,7 +7,6 @@ import dk.aau.cs.model.tapn.SharedTransition;
 import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
-import net.tapaal.gui.petrinet.Template;
 import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.json.JsonSchema;
 import net.tapaal.mcp.tools.Tool;
@@ -40,7 +39,9 @@ class ReorderAndCopyTest {
         List<String> parts = new ArrayList<>();
         for (TimedArcPetriNet c : net.allTemplates()) parts.add(c.name());
         parts.add("|");
-        for (Template t : tab.allTemplates()) parts.add(t.model().name());
+        // as the Components panel lists them
+        var panel = tab.getTemplateExplorer().getJList().getModel();
+        for (int i = 0; i < panel.getSize(); i++) parts.add(panel.getElementAt(i).model().name());
         parts.add("|");
         for (Constant k : net.constants()) parts.add(k.name());
         parts.add("|");
@@ -87,6 +88,19 @@ class ReorderAndCopyTest {
             assertTrue(order(tab).startsWith("Sender Receiver MediumLossy MediumNonLossy |"), order(tab));
             assertTrue(refused(tab, "[{\"op\": \"update\", \"target\": \"Sender\", \"position\": 5}]")
                 .contains("`position` must be a whole number from 1 to 4"));
+        });
+    }
+
+    @Test
+    void afterUndoingADeleteThePanelAndTheNetStillAgreeOnTheOrder() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            assertFalse(call(tab, "[{\"op\": \"delete\", \"target\": \"Receiver\", \"alsoDeleteQueries\": true}]").isError());
+            tab.getUndoManager().undo();
+            // TAPAAL adds the component back at the end, in the net and in the panel alike (the panel is rebuilt from the net)
+            assertTrue(order(tab).startsWith("Sender MediumNonLossy MediumLossy Receiver | Sender MediumNonLossy MediumLossy Receiver |"), order(tab));
+            ok(tab, "[{\"op\": \"update\", \"target\": \"Receiver\", \"position\": 1}]");
+            assertTrue(order(tab).startsWith("Receiver Sender MediumNonLossy MediumLossy | Receiver Sender MediumNonLossy MediumLossy |"), order(tab));
         });
     }
 
@@ -157,7 +171,7 @@ class ReorderAndCopyTest {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
             assertEquals(1, TabEditing.template(tab, "Sender").model().getPlaceByName("Sender_A").numberOfTokens());
-            // undo and redo give back the same model, tokens included (TAPAAL puts the component back at the end of the list)
+            // undo and redo give back the same model, tokens included (TAPAAL puts the component back at the end of both lists)
             TabEditing.assertOneUndoableStep(tab, () -> assertFalse(call(tab,
                 "[{\"op\": \"delete\", \"target\": \"Sender\", \"alsoDeleteQueries\": true}]").isError()));
             tab.getUndoManager().undo();
@@ -177,6 +191,22 @@ class ReorderAndCopyTest {
             answer = ok(tab, "[{\"op\": \"updateConstant\", \"name\": \"min\", \"position\": 4, \"value\": 2}]");
             assertTrue(order(tab).contains("| periodB deadline periodA min |"), order(tab));
             assertTrue(answer.contains("Updated constant min = 3 -> min = 2"), answer);
+        });
+    }
+
+    @Test
+    void undoMovesTheSameConstantBackAfterTheUserReorderedTheList() throws Exception {
+        PetriNetTab tab = TestTabs.load("webserver.tapn");
+        TestTabs.runOnEdt(() -> {
+            assertFalse(call(tab, "[{\"op\": \"updateConstant\", \"name\": \"periodB\", \"position\": 1}]").isError());
+            assertTrue(order(tab).contains("| periodB deadline min periodA |"), order(tab));
+            // the user's down button on min (the constants panel makes no undo step for it)
+            tab.getConstantsPane().moveDown(2);
+            assertTrue(order(tab).contains("| periodB deadline periodA min |"), order(tab));
+            tab.getUndoManager().undo();
+            assertTrue(order(tab).contains("| deadline periodA min periodB |"), order(tab));
+            tab.getUndoManager().redo();
+            assertTrue(order(tab).contains("| periodB deadline periodA min |"), order(tab));
         });
     }
 

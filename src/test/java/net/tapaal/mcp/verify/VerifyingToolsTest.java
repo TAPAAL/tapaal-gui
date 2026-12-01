@@ -385,6 +385,32 @@ class VerifyingToolsTest {
 
     @Test
     @Tag("engine")
+    void aProductColorTypeBeforeItsPartsIsVerifiedTheSame() throws Exception {
+        useEngines();
+        PetriNetTab tab = TestTabs.load("token-ring.tapn");
+        Tools tools = new Tools(tab);
+        String q = uid(tab, TestTabs.onEdt(() -> tab.queries().iterator().next()));
+        String before = tools.verifyToTheEnd("queries", List.of(q));
+        assertTrue(before.contains("satisfied ("), before);
+        // the product type Couple (of Process) moved before Process, as editNet's position (and the panel's up button) allows
+        ToolResult moved = TestTabs.onEdt(() -> net.tapaal.mcp.tools.ToolCatalog.build(TestTabs.workspace(tab)).get("editNet").handler()
+            .call(Map.of("operations", List.of(Map.of("op", "updateColorType", "name", "Couple", "position", 1L)))));
+        assertFalse(moved.isError(), moved.text());
+        assertEquals("dot Couple Process", TestTabs.onEdt(() -> String.join(" ", tab.network().colorTypes().stream().map(ct -> ct.getName()).toList())));
+        String after = tools.verifyToTheEnd("queries", List.of(q));
+        assertFalse(after.contains("error"), after);
+        assertEquals(verdict(before), verdict(after), after);
+    }
+
+    /** The "... satisfied (...)" part of a verification answer. */
+    private static String verdict(String answer) {
+        var m = java.util.regex.Pattern.compile("(not )?satisfied \\(").matcher(answer);
+        assertTrue(m.find(), answer);
+        return m.group();
+    }
+
+    @Test
+    @Tag("engine")
     void coloredNetsRun() throws Exception {
         useEngines();
         // untimed colored nets verified by verifypn, timed colored ones by verifydtapn

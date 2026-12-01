@@ -340,6 +340,8 @@ public final class EditNet {
     private final PetriNetTab tab;
     private final TimedArcPetriNetNetwork network;
     private final Map<String, Node> asNames = new LinkedHashMap<>();
+    /** Arcs an update with kind replaced in this call, to the arc that replaced each. */
+    private final Map<Object, Object> replacedBy = new IdentityHashMap<>();
     private final List<AddedEntry> added = new ArrayList<>();
     private final List<Supplier<String>> report = new ArrayList<>();
     /** The text of a report line whose element a later operation of this call removed (so it can no longer be described). */
@@ -598,6 +600,13 @@ public final class EditNet {
             asNames.put(as, new Node(element, component));
         }
         if (as != null || defaultLabel != null) added.add(new AddedEntry(as != null ? as : defaultLabel, element));
+    }
+
+    /** The arc that now stands for {@code element} after updates with kind in this call (itself if none replaced it). */
+    private Object current(Object element) {
+        Object now = element;
+        for (int i = 0; replacedBy.containsKey(now) && i <= replacedBy.size(); i++) now = replacedBy.get(now);
+        return now;
     }
 
     /** Sharing replaced {@code old} by {@code replacement}: later references to it, and "Added:", follow. */
@@ -1183,7 +1192,7 @@ public final class EditNet {
         String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
             + (expression != null ? " expression " + LensFields.expressionText(model) : "")
             + (colorIntervals != null ? " " + colorIntervals.replaceFirst("^color intervals none -> ", "color intervals ") : "");
-        report(() -> "Added " + describe(model) + details + ".", "Added " + describe(model) + details + " (deleted again later in this call).");
+        report(() -> "Added " + describe(current(model)) + details + ".", "Added " + describe(model) + details + " (deleted again later in this call).");
     }
 
     /** The component an arc between these elements goes in; errors when they are in different components. */
@@ -1514,7 +1523,13 @@ public final class EditNet {
 
     private void updateArc(Map<?, ?> op, Object element, List<String> changes) throws ToolException {
         String kind = string(op, "kind");
-        Object arc = kind != null && !kind.equals(arcKind(element)) ? changeKind(op, element, kind, changes) : element;
+        Object arc = element;
+        if (kind != null && !kind.equals(arcKind(element))) {
+            arc = changeKind(op, element, kind, changes);
+            // "as" names and "Added:" follow the arc to its new kind
+            replaced(element, arc);
+            replacedBy.put(element, arc);
+        }
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
         Weight weight = op.get("weight") == null ? null : weight(op);
         TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
@@ -1604,7 +1619,7 @@ public final class EditNet {
             TimedInputArc model = made instanceof TimedInhibitorArcComponent i ? i.underlyingTimedInhibitorArc() : made.underlyingTimedInputArc();
             model.setUid(uid);
             tx.record(made.setGuardAndWeight(made.getGuard(), object.getWeight()));
-            if (tab.lens.isColored() && in.getArcExpression() != null) execute(new SetArcExpressionCommand(made, made.getExpression(), in.getArcExpression()));
+            if (tab.lens.isColored() && in.getArcExpression() != null) execute(new SetArcExpressionCommand(made, made.getExpression(), in.getArcExpression().deepCopy()));
             copyLabel(object, made);
             changes.add("kind " + old + " -> " + kind + (intervalDropped ? " (an inhibitor arc has no interval, so " + in.interval() + " is gone)" : "")
                 + (colorIntervalsDropped ? " (its color intervals are gone)" : ""));
@@ -1677,7 +1692,7 @@ public final class EditNet {
         tx.record(made.setGuardAndWeight(in.interval(), in.getWeight()));
         if (!colorIntervals.isEmpty()) execute(new SetColoredArcIntervalsCommand(made, made.getCtiList(), colorIntervals));
         if (tab.lens.isColored() && outExpression != null) {
-            execute(new SetTransportArcExpressionsCommand(made, model.getInputExpression(), inExpression, model.getOutputExpression(), outExpression));
+            execute(new SetTransportArcExpressionsCommand(made, model.getInputExpression(), inExpression.deepCopy(), model.getOutputExpression(), outExpression.deepCopy()));
         }
         for (Arc half : arcObjects(model, c)) {
             if (half.getSource() instanceof Place) copyLabel(object, half);
@@ -1713,8 +1728,8 @@ public final class EditNet {
         tx.record(out.setGuardAndWeight(null, arc.getWeight()));
         if (!colorIntervals.isEmpty()) execute(new SetColoredArcIntervalsCommand(in, in.getCtiList(), colorIntervals));
         if (tab.lens.isColored()) {
-            execute(new SetArcExpressionCommand(in, in.getExpression(), arc.getInputExpression()));
-            execute(new SetArcExpressionCommand(out, out.getExpression(), arc.getOutputExpression()));
+            execute(new SetArcExpressionCommand(in, in.getExpression(), arc.getInputExpression().deepCopy()));
+            execute(new SetArcExpressionCommand(out, out.getExpression(), arc.getOutputExpression().deepCopy()));
         }
         copyLabel(inHalf, in);
         copyLabel(outHalf, out);
@@ -1812,7 +1827,8 @@ public final class EditNet {
         }
         Set<TAPNQuery> queries = new LinkedHashSet<>();
         for (Node n : orphans) queries.addAll(queriesUsing(n));
-        List<String> observations = new ArrayList<>();
+        // a shared place without arcs is an orphan in each component that uses it: its observations once
+        Set<String> observations = new LinkedHashSet<>();
         for (Node n : orphans) {
             if (n.element() instanceof TimedPlace p) observations.addAll(observationsUsing(p, new ArrayList<>(queries)));
         }

@@ -174,9 +174,9 @@ final class DeclarationOps {
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "constant", constant != null ? constant : real);
         String moved = constant != null
-            ? moveTo(op, "constant", name, new ArrayList<>(network.constants()), constant, c -> false, network::swapConstants,
+            ? moveTo(op, "constant", name, () -> new ArrayList<>(network.constants()), constant, c -> false, network::swapConstants,
                 () -> tx.tab().getConstantsPane().showConstants())
-            : moveTo(op, "real constant", name, new ArrayList<>(network.realConstants()), real, c -> false, network::swapRealConstants,
+            : moveTo(op, "real constant", name, () -> new ArrayList<>(network.realConstants()), real, c -> false, network::swapRealConstants,
                 () -> tx.tab().getConstantsPane().showConstants());
         if (moved != null) line(moved);
         if (onlyPosition(op, "value", "newName")) return;
@@ -302,8 +302,9 @@ final class DeclarationOps {
      * them) with the swaps of the constants panel's up and down buttons, as one undoable command; returns the answer line,
      * or null when `position` is not given or the element is already there.
      */
-    private <T> String moveTo(Map<?, ?> op, String kind, String name, List<T> all, T element, Predicate<T> hidden,
+    private <T> String moveTo(Map<?, ?> op, String kind, String name, Supplier<List<T>> current, T element, Predicate<T> hidden,
                               MoveInListCommand.Swap swap, Runnable refresh) throws ToolException {
+        List<T> all = current.get();
         Object value = op.get("position");
         if (value == null) return null;
         List<Integer> shown = new ArrayList<>();
@@ -313,12 +314,15 @@ final class DeclarationOps {
         if (!(value instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < 1 || n.intValue() > shown.size()) {
             throw new ToolException("`position` must be a whole number from 1 to " + shown.size() + " (the " + kind + "s in the order getModel lists them), not " + value + ".");
         }
-        int from = all.indexOf(element);
+        int from = -1;
+        for (int i = 0; i < all.size(); i++) {
+            if (all.get(i) == element) from = i;
+        }
         int to = shown.get(n.intValue() - 1);
         if (from == to) return null;
         List<T> now = new ArrayList<>(all);
         now.add(to, now.remove(from));
-        execute(new MoveInListCommand(swap, refresh, from, to));
+        execute(new MoveInListCommand(current, element, swap, refresh, from, to));
         List<String> order = new ArrayList<>();
         for (T each : now) {
             if (!hidden.test(each)) order.add(each instanceof ColorType ct ? ct.getName() : each instanceof Variable v ? v.getName()
@@ -421,7 +425,7 @@ final class DeclarationOps {
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "color type", old);
         // TAPAAL's panel moves any color type up or down; a product type before its parts is fine, as TAPAAL loads them after the others
-        String moved = moveTo(op, "color type", name, network.colorTypes(), old, ct -> ct.equals(ColorType.COLORTYPE_DOT), network::swapColorTypes,
+        String moved = moveTo(op, "color type", name, network::colorTypes, old, ct -> ct.equals(ColorType.COLORTYPE_DOT), network::swapColorTypes,
             () -> colorTypesList().updateName());
         if (moved != null) line(moved);
         if (op.get("position") != null && onlyPosition(op, "newName", "colors", "range", "product")) return;
@@ -549,7 +553,7 @@ final class DeclarationOps {
         if (newName == null && typeName == null && op.get("position") == null) throw new ToolException("nothing to update; give newName, type or position.");
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "variable", v);
-        String moved = moveTo(op, "variable", name, network.variables(), v, x -> false, network::swapVariables, () -> variablesList().updateName());
+        String moved = moveTo(op, "variable", name, network::variables, v, x -> false, network::swapVariables, () -> variablesList().updateName());
         if (moved != null) line(moved);
         if (onlyPosition(op, "newName", "type")) return;
         ColorType ct = typeName != null ? variableType(typeName) : v.getColorType();

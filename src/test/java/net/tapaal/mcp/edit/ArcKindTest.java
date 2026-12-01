@@ -232,6 +232,33 @@ class ArcKindTest {
     }
 
     @Test
+    void asNamesAndAddedFollowAnArcWhoseKindChanged() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String answer = ok(tab, "[{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Target\", \"to\": \"T0\", \"as\": \"back\"}, "
+                + "{\"op\": \"update\", \"target\": \"back\", \"kind\": \"inhibitor\"}, "
+                + "{\"op\": \"update\", \"target\": \"back\", \"weight\": 2}]");
+            TimedInputArc arc = input(template(tab, "IntroExample").model(), "Target", "T0");
+            assertInstanceOf(TimedInhibitorArc.class, arc);
+            assertEquals(2, arc.getWeight().value());
+            String a = uid(tab, arc);
+            assertTrue(answer.contains("\nAdded inhibitor arc " + a + " (Target -> T0).\n"), answer);
+            assertTrue(answer.contains("\nAdded: back \u2192 " + a + "\n"), answer);
+        });
+    }
+
+    @Test
+    void anUrgentTransitionsTransportArcCannotEndAtAPlaceWithAnInvariant() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            // T4 is urgent, P2 has the invariant <= 5
+            String a = uid(tab, input(template(tab, "IntroExample").model(), "P6", "T4"));
+            assertTrue(refused(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"transport\", \"to\": \"P2\"}]")
+                .contains("transport arcs going through urgent transitions cannot have an invariant at the destination"));
+        });
+    }
+
+    @Test
     void untimedNetsHaveNoTransportArcs() throws Exception {
         PetriNetTab tab = TestTabs.load("ERK.tapn");
         TestTabs.runOnEdt(() -> {
@@ -259,6 +286,8 @@ class ArcKindTest {
             ok(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"transport\", \"to\": \"voted_no\"}]");
             TransportArc t = net.transportArcs().iterator().next();
             assertEquals(a, uid(tab, t));
+            assertNotSame(arc.getArcExpression(), t.getInputExpression(), "the new arc has its own expression");
+            assertNotSame(t.getInputExpression(), t.getOutputExpression());
             assertEquals(inExpression, t.getInputExpression().toString());
             assertEquals(outExpression, t.getOutputExpression().toString());
             assertEquals("[1,2]", t.interval().toString());
