@@ -28,7 +28,7 @@ public final class OnEdt {
             this.after = after;
         }
 
-        /** Whether an EDT part ran them; otherwise the server runs them itself. */
+        /** Whether an EDT part ran them; otherwise the server runs them itself after the tool. */
         public boolean used() {
             return used;
         }
@@ -42,7 +42,12 @@ public final class OnEdt {
 
     private OnEdt() {}
 
-    /** Runs {@code task} on this thread with {@code hooks} for the first {@link #call} it makes. */
+    /**
+     * Runs {@code task} on this thread with {@code hooks} around every {@link #call} it makes: each EDT part runs between
+     * {@code before} (the user's changes so far are kept as theirs) and {@code after} (the snapshot that makes the tool's
+     * change not the user's), all in one EDT task. A tool may so make several calls; a user edit between two of them is
+     * still the user's.
+     */
     public static <T, E extends Exception> T withHooks(Hooks hooks, ThrowingSupplier<T, E> task) throws E {
         Hooks before = HOOKS.get();
         HOOKS.set(hooks);
@@ -58,11 +63,13 @@ public final class OnEdt {
         T get() throws E;
     }
 
-    /** Runs {@code call} on the EDT; refused, as an EDT tool, while TAPAAL shows a modal dialog. */
+    /**
+     * Runs {@code call} on the EDT; refused, as an EDT tool, while TAPAAL shows a modal dialog. Within
+     * {@link #withHooks}, the server's change-tracking hooks run before and after it in the same EDT task.
+     */
     public static <T> T call(Call<T> call) throws ToolException {
         Hooks hooks = HOOKS.get();
-        if (hooks != null && !hooks.used) {
-            HOOKS.remove(); // once per tool call
+        if (hooks != null) {
             return run(() -> {
                 hooks.used = true;
                 hooks.before.run();

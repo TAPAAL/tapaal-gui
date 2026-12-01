@@ -71,6 +71,15 @@ class OnEdtTest {
         assertTrue(hooks.used());
         assertEquals(List.of("before", "call", "after", "other EDT task"), events);
 
+        // every EDT part of a tool runs between the hooks
+        events.clear();
+        OnEdt.Hooks twice = new OnEdt.Hooks(() -> events.add("before"), () -> events.add("after"));
+        OnEdt.withHooks(twice, () -> {
+            OnEdt.call(() -> events.add("first"));
+            return OnEdt.call(() -> events.add("second"));
+        });
+        assertEquals(List.of("before", "first", "after", "before", "second", "after"), events);
+
         // a tool that never reaches its EDT part leaves the hooks to the server
         OnEdt.Hooks unused = new OnEdt.Hooks(() -> events.add("x"), () -> events.add("y"));
         OnEdt.withHooks(unused, () -> "nothing on the EDT");
