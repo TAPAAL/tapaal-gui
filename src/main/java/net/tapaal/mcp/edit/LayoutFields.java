@@ -16,6 +16,7 @@ import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
 import pipe.gui.petrinet.undo.AddArcPathPointEditCommand;
+import pipe.gui.petrinet.undo.ArcPathPointTypeEditCommand;
 import pipe.gui.petrinet.undo.DeleteArcPathPointEditCommand;
 import pipe.gui.petrinet.undo.TransitionRotationEditCommand;
 
@@ -27,11 +28,12 @@ import java.util.Map;
  * The layout fields of editNet's update: a place's or transition's name label (showName, nameOffsetX/Y), a transition's
  * angle, and an arc's bend points (bends) and label offset. Each change runs the undo command TAPAAL's editor uses for it
  * (show/hide name, label drag, rotate, add/delete arc point), so undo, saving and the canvas behave as for the user.
- * Coordinates are unzoomed canvas coordinates, set exactly whatever the user's grid setting, like update's x and y.
+ * Coordinates are unzoomed canvas coordinates. Label offsets are set exactly; bend points, like the points the user adds,
+ * go on the grid when it is on (TAPAAL also puts them there when it loads the net), and exactly where given when it is off.
  */
 final class LayoutFields {
     static final List<String> NAME_LABEL = List.of("showName", "nameOffsetX", "nameOffsetY");
-    static final List<String> ARC = List.of("bends", "nameOffsetX", "nameOffsetY");
+    static final List<String> ARC = List.of("bends", "curvedEnd", "nameOffsetX", "nameOffsetY");
     /** The most bend points an arc may get from one edit. */
     static final int MAX_BENDS = 100;
 
@@ -58,6 +60,7 @@ final class LayoutFields {
         Integer x = offset(op, "nameOffsetX");
         Integer y = offset(op, "nameOffsetY");
         Object show = op.get("showName");
+        if (show != null && !(show instanceof Boolean)) throw new ToolException("`showName` must be true or false.");
         if (show instanceof Boolean visible && visible != object.getAttributesVisible()) {
             // as the place and transition editors' "Show name" check box
             Map<PetriNetObject, Boolean> old = Map.of(object, object.getAttributesVisible());
@@ -96,11 +99,11 @@ final class LayoutFields {
             if (layout) layout(op, drawn.get(0), "", changes);
             return;
         }
-        if (half != null && !layout) throw new ToolException("`half` goes with bends, nameOffsetX or nameOffsetY.");
+        if (half != null && !layout) throw new ToolException("`half` goes with bends, curvedEnd, nameOffsetX or nameOffsetY.");
         if (!layout) return;
         if (!"in".equals(half) && !"out".equals(half)) {
             throw new ToolException("a transport arc is drawn as two arcs; give `half`: \"in\" (place to transition) or \"out\" (transition to place) "
-                + "with bends, nameOffsetX or nameOffsetY.");
+                + "with bends, curvedEnd, nameOffsetX or nameOffsetY.");
         }
         for (Arc a : drawn) {
             if (a.getSource() instanceof Place == "in".equals(half)) layout(op, a, half + " ", changes);
@@ -110,7 +113,11 @@ final class LayoutFields {
     private void layout(Map<?, ?> op, Arc arc, String prefix, List<String> changes) throws ToolException {
         Integer x = offset(op, "nameOffsetX");
         Integer y = offset(op, "nameOffsetY");
-        if (op.get("bends") != null) bends(arc, bends(op), prefix, changes);
+        Object curvedEnd = op.get("curvedEnd");
+        if (curvedEnd != null && !(curvedEnd instanceof Boolean)) throw new ToolException("`curvedEnd` must be true or false.");
+        if (op.get("bends") != null || curvedEnd != null) {
+            path(arc, op.get("bends") != null ? bends(op) : null, (Boolean) curvedEnd, prefix, changes);
+        }
         labelOffset(arc, x, y, prefix + "label", changes);
     }
 
@@ -127,7 +134,10 @@ final class LayoutFields {
                     throw new ToolException("bend point coordinates must be whole numbers between 0 and " + EditNet.MAX_COORDINATE + ".");
                 }
             }
-            result.add(new Bend(px.intValue(), py.intValue(), Boolean.TRUE.equals(point.get("curved"))));
+            Object curved = point.get("curved");
+            if (curved != null && !(curved instanceof Boolean)) throw new ToolException("`curved` of a bend point must be true or false.");
+            // where TAPAAL puts a point the user adds: on the grid when it is on
+            result.add(new Bend(Grid.align(px.intValue(), 100), Grid.align(py.intValue(), 100), Boolean.TRUE.equals(curved)));
         }
         return result;
     }
@@ -144,35 +154,52 @@ final class LayoutFields {
     }
 
     /**
-     * Replaces the arc's intermediate points: deletes the old ones and adds the new ones with the commands the editor uses
-     * when the user deletes a point and adds one (Ctrl+double click, Split Arc).
+     * Replaces the arc's intermediate points ({@code bends}, unless null) and sets the type of its end point, which shapes
+     * the last segment ({@code curvedEnd}; when null, straight if bends are given, else as it is). Deletes the old points
+     * and adds the new ones with the commands the editor uses when the user deletes a point and adds one (Ctrl+double
+     * click, Split Arc), and changes the end's type with the command of the point's "Change to Curved/Straight".
      */
-    private void bends(Arc arc, List<Bend> bends, String prefix, List<String> changes) {
-        List<Bend> old = bendsOf(arc);
-        if (old.equals(bends)) return;
-        String oldText = old.isEmpty() ? "straight" : NetSummary.bends(arc);
+    private void path(Arc arc, List<Bend> bends, Boolean curvedEnd, String prefix, List<String> changes) {
         ArcPath path = arc.getArcPath();
-        List<ArcPathPoint> inner = new ArrayList<>(path.getArcPathPoints().subList(1, path.getEndIndex()));
-        for (int i = inner.size() - 1; i >= 0; i--) {
-            ArcPathPoint p = inner.get(i);
-            tx.execute(new DeleteArcPathPointEditCommand(arc, p, p.getIndex(), arc.getGuiModel()));
-        }
-        boolean grid = Grid.isEnabled();
-        Grid.disableGrid();
-        try {
-            for (int i = 0; i < bends.size(); i++) {
-                Bend b = bends.get(i);
-                // a new point snaps to the grid when made with the grid on; the agent's points are exact, as its moves
+        List<Bend> old = bendsOf(arc);
+        boolean oldEnd = NetSummary.curvedEnd(arc);
+        List<Bend> newBends = bends != null ? bends : old;
+        boolean newEnd = curvedEnd != null ? curvedEnd : bends == null && oldEnd;
+        if (old.equals(newBends) && oldEnd == newEnd) return;
+        String oldText = text(arc);
+        if (!old.equals(newBends)) {
+            List<ArcPathPoint> inner = new ArrayList<>(path.getArcPathPoints().subList(1, path.getEndIndex()));
+            for (int i = inner.size() - 1; i >= 0; i--) {
+                ArcPathPoint p = inner.get(i);
+                tx.execute(new DeleteArcPathPointEditCommand(arc, p, p.getIndex(), arc.getGuiModel()));
+            }
+            for (int i = 0; i < newBends.size(); i++) {
+                Bend b = newBends.get(i);
+                // b is already on the grid if it is on, so the point's own alignment leaves it there
                 ArcPathPoint point = new ArcPathPoint(b.x(), b.y(), b.curved(), path);
-                path.insertPoint(i + 1, point);
+                point.zoomUpdate(arc.getZoom());
+                try {
+                    path.insertPoint(i + 1, point);
+                } catch (RuntimeException e) {
+                    // not recorded yet, so the edit's abort would not take it out
+                    path.deletePoint(point);
+                    arc.getGuiModel().removePetriNetObject(point);
+                    throw e;
+                }
                 // the command takes the point's index, so it is made after inserting it, as ArcPath.insertPoint does
                 tx.record(new AddArcPathPointEditCommand(arc, point, arc.getGuiModel()));
             }
-        } finally {
-            if (grid) Grid.enableGrid();
+            path.updateArc();
         }
-        path.updateArc();
-        changes.add(prefix + "bends " + oldText + " -> " + (bends.isEmpty() ? "straight" : NetSummary.bends(arc)));
+        if (NetSummary.curvedEnd(arc) != newEnd) {
+            tx.execute(new ArcPathPointTypeEditCommand(path.getArcPathPoint(path.getEndIndex())));
+        }
+        changes.add(prefix + "bends " + oldText + " -> " + text(arc));
+    }
+
+    private static String text(Arc arc) {
+        String text = NetSummary.bends(arc);
+        return text == null ? "straight" : text;
     }
 
     // ---------------------------------------------------------------- label offsets
@@ -181,7 +208,7 @@ final class LayoutFields {
     private static Integer offset(Map<?, ?> op, String key) throws ToolException {
         Object value = op.get(key);
         if (value == null) return null;
-        if (!(value instanceof Number n) || n.doubleValue() != n.intValue() || Math.abs(n.intValue()) > EditNet.MAX_COORDINATE) {
+        if (!(value instanceof Number n) || n.doubleValue() != n.longValue() || Math.abs(n.longValue()) > EditNet.MAX_COORDINATE) {
             throw new ToolException("`" + key + "` must be a whole number between -" + EditNet.MAX_COORDINATE + " and " + EditNet.MAX_COORDINATE + ".");
         }
         return n.intValue();

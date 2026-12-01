@@ -41,11 +41,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class LayoutFieldsTest {
     private boolean gridWas;
 
-    /** The tests compare exact positions; the grid is a global setting, so it is pinned (on, to show it is ignored) and restored. */
+    /**
+     * The tests compare exact positions; the grid is a global setting (and MovePetriNetObjectCommand turns it on), so it is
+     * pinned off, or on where a test says so, and restored.
+     */
     @BeforeEach
     void pinGrid() {
         gridWas = Grid.isEnabled();
-        Grid.enableGrid();
+        Grid.disableGrid();
     }
 
     @AfterEach
@@ -92,6 +95,7 @@ class LayoutFieldsTest {
                         line.append(' ').append(path.getArcPathPoint(i).getOriginalX()).append(',').append(path.getArcPathPoint(i).getOriginalY())
                             .append(path.getPointType(i) ? "c" : "");
                     }
+                    if (path.getPointType(path.getEndIndex())) line.append(" curved end");
                     lines.add(line.toString());
                 }
             }
@@ -106,6 +110,7 @@ class LayoutFieldsTest {
         String before = layout(tab);
         String model = TestTabs.snapshot(tab);
         int steps = undo.undoableCount();
+        boolean grid = Grid.isEnabled();
         String answer = ok(tab, operationsJson);
         String after = layout(tab);
         assertNotEquals(before, after, "the edit changed nothing");
@@ -115,7 +120,7 @@ class LayoutFieldsTest {
         assertEquals(before, layout(tab), "undo did not restore the layout");
         undo.redo();
         assertEquals(after, layout(tab), "redo did not repeat the edit");
-        assertTrue(Grid.isEnabled(), "the edit turned the user's grid off");
+        assertEquals(grid, Grid.isEnabled(), "the edit changed the user's grid setting");
         return answer;
     }
 
@@ -135,6 +140,13 @@ class LayoutFieldsTest {
     private static String shownText(PlaceTransitionObject o) throws Exception {
         var label = o.getNameLabel();
         return label.getDocument().getText(0, label.getDocument().getLength());
+    }
+
+    /** Calls editNet without checking the arguments against the schema, as a client that does not validate them might. */
+    @SuppressWarnings("unchecked")
+    private static ToolResult unchecked(PetriNetTab tab, String operationsJson) throws Exception {
+        Tool tool = ToolCatalog.build(TestTabs.workspace(tab)).get("editNet");
+        return tool.handler().call((Map<String, Object>) Json.parse("{\"operations\": " + operationsJson + "}"));
     }
 
     private static String uid(PetriNetTab tab, Object element) {
@@ -212,7 +224,7 @@ class LayoutFieldsTest {
             for (TimedInputArc candidate : template(tab, "TrafficLight").model().inputArcs()) {
                 if (candidate.source().name().equals("Red") && candidate.destination().name().equals("RedTimerReset")) a = uid(tab, candidate);
             }
-            assertTrue(text.matches("(?s).*\n  " + a + " +input +Red -> RedTimerReset  bends curved \\(525, 150\\)\n.*"), text);
+            assertTrue(text.matches("(?s).*\n  " + a + " +input +Red -> RedTimerReset  bends curved \\(521, 146\\)\n.*"), text);
 
             assertOneLayoutStep(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": []}]");
             tab.getUndoManager().undo();
@@ -231,7 +243,7 @@ class LayoutFieldsTest {
             assertTrue(assertRefused(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": []}]")
                 .contains("Operation 1 (update): a transport arc is drawn as two arcs; give `half`: \"in\" (place to transition) or \"out\""));
             assertTrue(assertRefused(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"half\": \"in\", \"interval\": \"[4,8]\"}]")
-                .contains("`half` goes with bends, nameOffsetX or nameOffsetY."));
+                .contains("`half` goes with bends, curvedEnd, nameOffsetX or nameOffsetY."));
             String input = uid(tab, inputArc(template(tab, "IntroExample").model(), "Start"));
             assertTrue(assertRefused(tab, "[{\"op\": \"update\", \"target\": \"" + input + "\", \"half\": \"in\", \"bends\": []}]")
                 .contains("input arc has no field `half` to update"));
@@ -370,8 +382,6 @@ class LayoutFieldsTest {
             assertTrue(xml.matches("(?s).*<arc [^>]*id=\"Start to T0\"[^>]*nameOffsetX=\"25\".*"), xml);
             assertTrue(xml.matches("(?s).*<transition angle=\"135\" displayName=\"false\"[^>]*name=\"T4\" nameOffsetX=\"-5\" nameOffsetY=\"50\".*"), xml);
 
-            // TAPAAL snaps loaded points to the grid when it is on; this checks the file, so load with it off
-            Grid.disableGrid();
             LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
             Template t = loaded.templates().iterator().next();
             Transition t4 = t.guiModel().getTransitionByName("T4");
@@ -389,8 +399,85 @@ class LayoutFieldsTest {
     }
 
     @Test
+    void withTheGridOnBendsGoOnItAsTheUsersDoAndStayThereWhenLoadedAgain() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            Grid.enableGrid();
+            int x1 = Grid.align(203, 100), y1 = Grid.align(77, 100), x2 = Grid.align(181, 100), y2 = Grid.align(101, 100);
+            assertNotEquals(203, x1, "the default grid spacing puts 203 elsewhere");
+            String a = uid(tab, inputArc(template(tab, "IntroExample").model(), "Start"));
+            String answer = assertOneLayoutStep(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": [{\"x\": 203, \"y\": 77}, "
+                + "{\"x\": 181, \"y\": 101, \"curved\": true}]}]");
+            String placed = "(" + x1 + ", " + y1 + "), curved (" + x2 + ", " + y2 + ")";
+            assertTrue(answer.contains("bends straight -> " + placed + ".\n"), "the answer shows where the points went: " + answer);
+            // the same points again: they are where the grid puts them, so nothing changes
+            assertTrue(ok(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": [{\"x\": 203, \"y\": 77}, "
+                + "{\"x\": 181, \"y\": 101, \"curved\": true}]}]").contains("Nothing needed changing."));
+
+            LoadedModel loaded = new TapnXmlLoader().load(new ByteArrayInputStream(NetDocument.fromTab(tab).toXml().getBytes(StandardCharsets.UTF_8)));
+            Arc arc = null;
+            for (Arc candidate : loaded.templates().iterator().next().guiModel().getArcs()) {
+                if (candidate.getName().equals("Start to T0")) arc = candidate;
+            }
+            assertNotNull(arc);
+            assertEquals(placed, net.tapaal.mcp.model.NetSummary.bends(arc), "loading with the grid on leaves them where they are");
+        });
+    }
+
+    @Test
+    void theLastSegmentIsCurvedByCurvedEndAndStraightenedByBends() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String a = uid(tab, inputArc(template(tab, "IntroExample").model(), "Start"));
+            ArcPath path = drawn(tab, "IntroExample", "Start to T0").getArcPath();
+            String answer = assertOneLayoutStep(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"curvedEnd\": true}]");
+            assertTrue(answer.contains("bends straight -> curved end."), answer);
+            assertTrue(path.getPointType(path.getEndIndex()));
+            assertTrue(component(tab, "IntroExample").contains("Start -> T0  [2,4]  bends curved end\n"), component(tab, "IntroExample"));
+            assertTrue(NetDocument.fromTab(tab).toXml().contains("<arcpath arcPointType=\"true\" id=\"1\" xCoord="));
+
+            answer = assertOneLayoutStep(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": [{\"x\": 210, \"y\": 75}], \"curvedEnd\": true}]");
+            assertTrue(answer.contains("bends curved end -> (210, 75), curved end."), answer);
+            // bends without curvedEnd straighten the end too
+            answer = assertOneLayoutStep(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"bends\": []}]");
+            assertTrue(answer.contains("bends (210, 75), curved end -> straight."), answer);
+            assertFalse(path.getPointType(path.getEndIndex()));
+        });
+    }
+
+    @Test
+    void valuesOfTheWrongKindAreRefusedEvenWithoutTheSchema() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = layout(tab);
+            ToolResult show = unchecked(tab, "[{\"op\": \"update\", \"target\": \"P1\", \"showName\": \"no\"}]");
+            assertTrue(show.isError() && show.text().contains("`showName` must be true or false."), show.text());
+            ToolResult offset = unchecked(tab, "[{\"op\": \"update\", \"target\": \"P1\", \"nameOffsetX\": " + Integer.MIN_VALUE + "}]");
+            assertTrue(offset.isError() && offset.text().contains("`nameOffsetX` must be a whole number between"), offset.text());
+            ToolResult end = unchecked(tab, "[{\"op\": \"update\", \"target\": \"T0 \", \"curvedEnd\": 1}]");
+            assertTrue(end.isError(), end.text());
+            assertEquals(before, layout(tab));
+        });
+    }
+
+    @Test
+    void theUsersLayoutChangesAreReportedAsChanges() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            var ids = net.tapaal.mcp.model.IdSource.forNetwork(tab.network());
+            var before = net.tapaal.mcp.model.NetSnapshot.of(NetDocument.fromTab(tab), ids);
+            // as the user: turn T4, hide P1's name, add a point to an arc, each with TAPAAL's own code
+            template(tab, "IntroExample").guiModel().getTransitionByName("T4").rotate(45);
+            template(tab, "IntroExample").guiModel().getPlaceByName("P1").toggleAttributesVisible();
+            drawn(tab, "IntroExample", "Start to T0").getArcPath().insertPoint(new java.awt.geom.Point2D.Double(200, 90), false);
+            List<String> changes = net.tapaal.mcp.model.NetSnapshot.of(NetDocument.fromTab(tab), ids).allChangesSince(before);
+            assertEquals(List.of("changed how 3 elements are drawn (arc bends, angles, shown names or labels)"), changes);
+        });
+    }
+
+    @Test
     void descriptionAndSchemaNameTheLayoutFields() {
-        for (String field : List.of("bends", "angle", "showName", "nameOffsetX", "nameOffsetY", "half")) {
+        for (String field : List.of("bends", "curvedEnd", "angle", "showName", "nameOffsetX", "nameOffsetY", "half")) {
             assertTrue(EditNet.SCHEMA.contains("\"" + field + "\""), field);
             assertTrue(EditNet.DESCRIPTION.contains(field), field);
         }

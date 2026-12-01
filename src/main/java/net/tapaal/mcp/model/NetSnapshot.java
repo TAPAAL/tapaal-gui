@@ -21,7 +21,10 @@ import dk.aau.cs.model.tapn.Weight;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.petrinet.graphicElements.AnnotationNote;
+import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
+import pipe.gui.petrinet.graphicElements.Transition;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
 
@@ -52,6 +55,11 @@ public final class NetSnapshot {
     private final Map<String, Entry> elements = new LinkedHashMap<>();
     /** "uid@componentUid" → "x,y" of every drawn place and transition. */
     private final Map<String, String> positions = new LinkedHashMap<>();
+    /**
+     * "uid@componentUid" (an arc of a transport arc: "uid@componentUid in" or "out") → how it is drawn beyond its position:
+     * a place's or transition's angle, shown name and name label offset; an arc's bend points and label offset.
+     */
+    private final Map<String, String> layouts = new LinkedHashMap<>();
     private final Map<String, Entry> queries = new LinkedHashMap<>();
     /** Constants, color types and variables: e.g. "constant k" → "5". */
     private final Map<String, String> declarations = new LinkedHashMap<>();
@@ -120,6 +128,17 @@ public final class NetSnapshot {
                 Object element = o instanceof TimedPlaceComponent p ? p.underlyingPlace()
                     : o instanceof TimedTransitionComponent t ? t.underlyingTransition() : null;
                 if (element != null) s.positions.put(ids.of(element) + "@" + cid, o.getOriginalX() + "," + o.getOriginalY());
+                if (element != null && o instanceof PlaceTransitionObject pto) {
+                    s.layouts.put(ids.of(element) + "@" + cid, (pto instanceof Transition t ? "angle " + Math.floorMod(t.getAngle(), 360) + " " : "")
+                        + (pto.getAttributesVisible() ? "" : "name hidden ") + "label " + pto.getNameOffsetX() + "," + pto.getNameOffsetY());
+                }
+            }
+            for (Arc a : template.guiModel().getArcs()) {
+                Object model = NetSummary.modelOf(a);
+                if (model == null) continue;
+                String half = NetSummary.half(a).strip();
+                s.layouts.put(ids.of(model) + "@" + cid + (half.isEmpty() ? "" : " " + half),
+                    "bends " + NetSummary.bends(a) + " label " + a.getNameOffsetX() + "," + a.getNameOffsetY());
             }
             for (AnnotationNote n : template.guiModel().getLabels()) {
                 String uid = ids.of(n);
@@ -279,6 +298,14 @@ public final class NetSnapshot {
             if (old != null && !old.equals(position.getValue())) moved++;
         }
         if (moved > 0) lines.add("moved " + moved + (moved == 1 ? " element" : " elements"));
+        int redrawn = 0;
+        for (Map.Entry<String, String> layout : layouts.entrySet()) {
+            String old = before.layouts.get(layout.getKey());
+            if (old != null && !old.equals(layout.getValue())) redrawn++;
+        }
+        if (redrawn > 0) {
+            lines.add("changed how " + redrawn + (redrawn == 1 ? " element is" : " elements are") + " drawn (arc bends, angles, shown names or labels)");
+        }
 
         for (Entry q : queries.values()) {
             Entry old = before.queries.get(q.uid());

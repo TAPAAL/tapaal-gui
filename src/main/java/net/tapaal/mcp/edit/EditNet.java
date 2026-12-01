@@ -139,7 +139,7 @@ public final class EditNet {
         FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
             "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
-            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "half"));
+            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
@@ -192,9 +192,11 @@ public final class EditNet {
         + "where its interval/weight label is, relative to the arc's middle; default 0, 0), angle (transition: 0, 45, 90, ..., 315, "
         + "turned as the editor's Rotate does), bends (arc: the whole list of its intermediate points [{x, y, curved?}] "
         + "from source to target, replacing the old ones; [] makes it straight; to add or remove one, give the list getComponent "
-        + "shows with it added or left out). Bend points are canvas coordinates like x and y; an element at (x, y) has its centre "
-        + "at (x + 15, y + 15). A transport arc is drawn as two arcs: give half \"in\" (place to transition) or \"out\" "
-        + "(transition to place) with bends and nameOffsetX/Y. For a shared place or transition, name it in one component "
+        + "shows with it added or left out), curvedEnd (arc: whether its last segment is curved, \"curved end\" in getComponent; "
+        + "bends without curvedEnd makes it straight). Bend points are canvas coordinates like x and y; an element at (x, y) has its "
+        + "centre at (x + 15, y + 15). Like the points the user adds, bend points go on the grid when the user has it on (the "
+        + "answer shows where they went), exactly where given when it is off. A transport arc is drawn as two arcs: give half "
+        + "\"in\" (place to transition) or \"out\" (transition to place) with bends, curvedEnd and nameOffsetX/Y. For a shared place or transition, name it in one component "
         + "(Component.Name or its id there): positions, names and bends are drawn per component. "
         + "Without x and y, new places and transitions are placed next to what they connect to (or to "
         + "near), else to the right of the component. Constants may be used in invariants, intervals and weights. "
@@ -271,8 +273,9 @@ public final class EditNet {
         + "\"y\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
         + "\"curved\": {\"type\": \"boolean\", \"description\": \"A curved point (default straight).\"}}, "
         + "\"required\": [\"x\", \"y\"], \"additionalProperties\": false}}, "
+        + "\"curvedEnd\": {\"type\": \"boolean\", \"description\": \"Whether an arc's last segment is curved.\"}, "
         + "\"half\": {\"type\": \"string\", \"enum\": [\"in\", \"out\"], \"description\": \"Which arc of a transport arc "
-        + "bends and nameOffsetX/Y change: in (place to transition) or out (transition to place).\"}, "
+        + "bends, curvedEnd and nameOffsetX/Y change: in (place to transition) or out (transition to place).\"}, "
         + "\"x\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}, "
         + "\"y\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + "}}, "
         + "\"required\": [\"op\"], \"additionalProperties\": false}}}, "
@@ -1204,9 +1207,9 @@ public final class EditNet {
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
         else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
-        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression", "bends", "nameOffsetX", "nameOffsetY");
-        else if (element instanceof TransportArc) valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "nameOffsetX", "nameOffsetY", "half");
-        else valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "nameOffsetX", "nameOffsetY");
+        else if (element instanceof TimedOutputArc || element instanceof TimedInhibitorArc) valid = List.of("weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY");
+        else if (element instanceof TransportArc) valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY", "half");
+        else valid = List.of("interval", "colorIntervals", "weight", "expression", "bends", "curvedEnd", "nameOffsetX", "nameOffsetY");
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {
             if (!field.equals("target") && op.get(field) != null) given.add(field);

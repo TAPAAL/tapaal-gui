@@ -344,13 +344,23 @@ public final class NetSummary {
                 if (tr instanceof TimedTransitionComponent tt) nodes.computeIfAbsent(tt.underlyingTransition(), k -> new ArrayList<>()).add(tt);
             }
             for (Arc a : layer.getArcs()) {
-                Object model = a instanceof TimedTransportArcComponent tr ? tr.underlyingTransportArc()
-                    : a instanceof TimedInhibitorArcComponent i ? i.underlyingTimedInhibitorArc()
-                    : a instanceof TimedInputArcComponent i ? i.underlyingTimedInputArc()
-                    : a instanceof TimedOutputArcComponent o ? o.underlyingArc() : null;
+                Object model = modelOf(a);
                 if (model != null) arcs.computeIfAbsent(model, k -> new ArrayList<>()).add(a);
             }
         }
+    }
+
+    /** The model arc a drawn arc shows (the transport arc for either of its two drawn arcs), or null. */
+    public static Object modelOf(Arc a) {
+        return a instanceof TimedTransportArcComponent tr ? tr.underlyingTransportArc()
+            : a instanceof TimedInhibitorArcComponent i ? i.underlyingTimedInhibitorArc()
+            : a instanceof TimedInputArcComponent i ? i.underlyingTimedInputArc()
+            : a instanceof TimedOutputArcComponent o ? o.underlyingArc() : null;
+    }
+
+    /** "in " or "out " for one of the two drawn arcs of a transport arc, else "". */
+    public static String half(Arc a) {
+        return a instanceof TimedTransportArcComponent ? (a.getSource() instanceof Place ? "in " : "out ") : "";
     }
 
     /** "angle 90" and "name hidden", each only when not the default. */
@@ -370,7 +380,7 @@ public final class NetSummary {
         for (Arc a : drawn) {
             String bends = bends(a);
             if (bends == null) continue;
-            String half = a instanceof TimedTransportArcComponent ? (a.getSource() instanceof Place ? "in " : "out ") : "";
+            String half = half(a);
             if (half.equals("in ")) fields.add(0, "bends in " + bends);
             else fields.add("bends " + half + bends);
         }
@@ -378,8 +388,9 @@ public final class NetSummary {
     }
 
     /**
-     * The points of an arc between its two ends, in unzoomed canvas coordinates as saved: "(225, 105), curved (300, 60)";
-     * null for a straight arc.
+     * The points of an arc between its two ends, in unzoomed canvas coordinates as saved, and "curved end" when its last
+     * segment is curved (the end point's type, which TAPAAL draws): "(225, 105), curved (300, 60), curved end"; null for a
+     * straight arc.
      */
     public static String bends(Arc arc) {
         ArcPath path = arc.getArcPath();
@@ -388,7 +399,14 @@ public final class NetSummary {
             ArcPathPoint p = path.getArcPathPoint(i);
             points.add((p.getPointType() == ArcPathPoint.CURVED ? "curved " : "") + "(" + p.getOriginalX() + ", " + p.getOriginalY() + ")");
         }
+        if (curvedEnd(arc)) points.add("curved end");
         return points.isEmpty() ? null : String.join(", ", points);
+    }
+
+    /** Whether the arc's last segment is curved: the type of its end point. */
+    public static boolean curvedEnd(Arc arc) {
+        ArcPath path = arc.getArcPath();
+        return path.getEndIndex() > 0 && path.getPointType(path.getEndIndex()) == ArcPathPoint.CURVED;
     }
 
     /**
