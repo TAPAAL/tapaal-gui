@@ -276,7 +276,7 @@ class HighlightToolsTest {
             // The user unshares MediumC in Sender, as the place editor does, and undoes that: the drawn place stands
             // for another model object each time while the canvas keeps the same number of objects.
             TimedPlaceComponent drawn = (TimedPlaceComponent) tab.currentTemplate().guiModel().getPlaceByName("MediumC");
-            Command unshare = new UnsharePlaceCommand(sender, mediumC, new LocalTimedPlace("MediumC_local"), drawn, tab.queries());
+            Command unshare = new UnsharePlaceCommand(sender, mediumC, new LocalTimedPlace("MediumC_local"), drawn, tab::queries);
             unshare.redo();
             assertEquals(List.of(), h.overlay().badges(), "the local place is not the highlighted shared place");
             assertTrue(h.entry(h.items().get(0)).detail().endsWith(" · shared (not in Sender)"), h.entry(h.items().get(0)).detail());

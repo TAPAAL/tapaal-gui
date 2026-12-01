@@ -12,6 +12,8 @@ import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.util.Require;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 
+import java.util.function.Supplier;
+
 public class UnsharePlaceCommand implements Command {
 	private final SharedPlace sharedPlace;
 	private final TimedPlace place;
@@ -20,15 +22,16 @@ public class UnsharePlaceCommand implements Command {
 	private String placeUid;
 	private String sharedUid;
 	private String sharedNewUid;
-	private final Iterable<TAPNQuery> queries;
+	private final Supplier<Iterable<TAPNQuery>> queries;
 	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
 
 	/**
-	 * {@code queries} are the queries of the tab: when the shared place is used only in this component, the local place
-	 * takes its place in their lists of inclusion places (as it takes over its uid); otherwise the shared place, still
-	 * in the net, stays in them.
+	 * {@code queries} gives the queries of the tab. Unsharing splits the shared place: the local place joins it in their
+	 * lists of inclusion places, just before it, and when no other component uses the shared place any more, the shared
+	 * place leaves them (as the local place then takes over its uid). Unsharing it in every component one after the other
+	 * so replaces it by all the local places.
 	 */
-	public UnsharePlaceCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, Iterable<TAPNQuery> queries){
+	public UnsharePlaceCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, Supplier<Iterable<TAPNQuery>> queries){
 		Require.that(tapn != null, "tapn cannot be null");
 		Require.that(sharedPlace != null, "sharedPlace cannot be null");
 		Require.that(place != null, "timedPlace cannot be null");
@@ -44,7 +47,9 @@ public class UnsharePlaceCommand implements Command {
 	@Override
 	public void redo() {
 		if (onlyHere()) {
-			inclusion.apply(queries, sharedPlace, place);
+			inclusion.apply(InclusionPlacesChange.current(queries), sharedPlace, place);
+		} else {
+			inclusion.addBefore(InclusionPlacesChange.current(queries), sharedPlace, place);
 		}
 		takeOverUid();
 		updateArcs(sharedPlace, place);

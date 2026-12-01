@@ -4,14 +4,16 @@ import net.tapaal.gui.petrinet.editor.SharedPlacesAndTransitionsPanel.SharedPlac
 import dk.aau.cs.model.tapn.SharedPlace;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 
+import java.util.function.Supplier;
+
 public class DeleteSharedPlaceCommand implements Command {
 	private final SharedPlace place;
 	private final SharedPlacesListModel listModel;
-	private final Iterable<TAPNQuery> queries;
+	private final Supplier<Iterable<TAPNQuery>> queries;
 	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
 
-	/** {@code queries} are the queries of the tab, whose lists of inclusion places lose the deleted place. */
-	public DeleteSharedPlaceCommand(SharedPlace place, SharedPlacesListModel listModel, Iterable<TAPNQuery> queries){
+	/** {@code queries} gives the queries of the tab, whose lists of inclusion places lose the deleted place. */
+	public DeleteSharedPlaceCommand(SharedPlace place, SharedPlacesListModel listModel, Supplier<Iterable<TAPNQuery>> queries){
 		this.place = place;
 		this.listModel = listModel;
 		this.queries = queries;
@@ -20,7 +22,7 @@ public class DeleteSharedPlaceCommand implements Command {
 	@Override
 	public void redo() {
 		listModel.removeElement(place);
-		inclusion.apply(queries, place, null);
+		inclusion.apply(InclusionPlacesChange.current(queries), place, null);
 	}
 
 	@Override

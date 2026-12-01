@@ -803,7 +803,7 @@ public class PlaceEditorPanel extends JPanel {
 		}else if(!sharedCheckBox.isSelected()){
 			if(underlyingPlace.isShared()){
 				String uniqueName = context.nameGenerator().getNewPlaceName(context.activeModel());
-				Command unshareCmd = new UnsharePlaceCommand(context.activeModel(), (SharedPlace)underlyingPlace, new LocalTimedPlace(uniqueName), place, context.tabContent().queries());
+				Command unshareCmd = new UnsharePlaceCommand(context.activeModel(), (SharedPlace)underlyingPlace, new LocalTimedPlace(uniqueName), place, context.tabContent()::queries);
 				unshareCmd.redo();
 				context.undoManager().addEdit(unshareCmd);
 			}
