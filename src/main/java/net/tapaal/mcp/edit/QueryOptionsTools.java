@@ -84,7 +84,8 @@ public final class QueryOptionsTools {
         + "; e.g. [{\"op\": \"add\", \"name\": \"Stock\", \"expression\": \"TAPN1.Store\"}]. Options and observations "
         + "change together as one undo step. With engine verifytapn, discreteInclusion: on uses discrete inclusion, for the "
         + "places inclusionPlaces gives: \"all\", \"none\" or an array of places (ids, names or Component.Name), e.g. "
-        + "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"p3\", \"Sender.P0\"]}.";
+        + "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"p3\", \"Sender.P0\"]}. As in TAPAAL, a net saved with "
+        + "discreteInclusion off keeps no inclusion places: they load as none.";
 
     static final String GET_SCHEMA = "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", "
         + "\"description\": \"The query: id (q3) or name.\"}}, \"required\": [\"query\"], \"additionalProperties\": false}";
@@ -746,7 +747,8 @@ public final class QueryOptionsTools {
     }
 
     private static final String INCLUSION_RANGE = "all (every place, TAPAAL's \"Use all places for inclusion checking\"), none, or "
-        + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components";
+        + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components; leave out "
+        + "places of components made inactive since, as TAPAAL's dialog drops them";
 
     /**
      * "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. TAPAAL
@@ -799,7 +801,8 @@ public final class QueryOptionsTools {
             }
             if (!place.isShared() && place instanceof LocalTimedPlace local && !local.model().isActive()) {
                 throw new ToolException("inclusionPlaces: place " + c.ids.of(place) + " " + place + " is in component " + local.model().name()
-                    + ", which is not active; TAPAAL's inclusion places are the shared places and the places of active components.");
+                    + ", which is not active; TAPAAL's inclusion places are the shared places and the places of active components (its dialog "
+                    + "drops such places), so leave it out.");
             }
             chosen.add(place);
         }

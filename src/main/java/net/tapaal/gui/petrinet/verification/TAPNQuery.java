@@ -633,7 +633,10 @@ public class TAPNQuery implements HasUid {
 	}
 
 	public TAPNQuery copy() {
-		TAPNQuery copy = new TAPNQuery(name, capacity, property.copy(), traceOption, searchOption, reductionOption, symmetry, gcd, timeDart, pTrie, overApproximation, useReduction, hashTableSize, extrapolationOption, inclusionPlaces, enableOverApproximation, enableUnderApproximation, denominator, partitioning, colorFixpoint, symmetricVars, isColored, useColoredReduction);
+		// the copy gets its own list of inclusion places: TAPAAL changes the list in place when a place is deleted
+		InclusionPlaces inclusionPlacesCopy = inclusionPlaces == null ? null
+			: new InclusionPlaces(inclusionPlaces.inclusionOption(), new ArrayList<>(inclusionPlaces.inclusionPlaces()));
+		TAPNQuery copy = new TAPNQuery(name, capacity, property.copy(), traceOption, searchOption, reductionOption, symmetry, gcd, timeDart, pTrie, overApproximation, useReduction, hashTableSize, extrapolationOption, inclusionPlacesCopy, enableOverApproximation, enableUnderApproximation, denominator, partitioning, colorFixpoint, symmetricVars, isColored, useColoredReduction);
 		copy.setDiscreteInclusion(discreteInclusion);
 		copy.setActive(isActive);
 		copy.setCategory(queryCategory);

@@ -131,7 +131,8 @@ class DiscreteInclusionTest {
             TimedPlace buffer = place(tab, "MediumNonLossy", "Buffer");
             String inactive = refused(tab, "{\"inclusionPlaces\": [\"MediumNonLossy.Buffer\"]}");
             assertTrue(inactive.contains("inclusionPlaces: place " + uid(tab, buffer) + " MediumNonLossy.Buffer is in component MediumNonLossy, "
-                + "which is not active; TAPAAL's inclusion places are the shared places and the places of active components."), inactive);
+                + "which is not active; TAPAAL's inclusion places are the shared places and the places of active components (its dialog "
+                + "drops such places), so leave it out."), inactive);
             String text = refused(tab, "{\"inclusionPlaces\": \"Sender.Sender_A\"}");
             assertTrue(text.contains("`inclusionPlaces` takes \"all\", \"none\" or an array of places"), text);
             String number = refused(tab, "{\"inclusionPlaces\": [3]}");
@@ -241,6 +242,29 @@ class DiscreteInclusionTest {
             undo.undo();
             undo.undo(); // the unshare
             assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: [" + bufferId + " Buffer]"), options(tab));
+        });
+    }
+
+    @Test
+    void aCopiedQueryHasItsOwnInclusionPlacesSoUndoingADeletionAddsThePlaceOnce() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            TAPNQuery q = query(tab, QUERY);
+            set(tab, "{\"discreteInclusion\": true, \"inclusionPlaces\": [\"Sender.Sender_B\", \"Sender.Sender_D\"]}");
+            TAPNQuery copy = q.copy();
+            assertNotSame(q.inclusionPlaces(), copy.inclusionPlaces());
+            assertNotSame(q.inclusionPlaces().inclusionPlaces(), copy.inclusionPlaces().inclusionPlaces());
+            assertEquals(q.inclusionPlaces().inclusionPlaces(), copy.inclusionPlaces().inclusionPlaces());
+            assertEquals(q.inclusionPlaces().inclusionOption(), copy.inclusionPlaces().inclusionOption());
+            copy.setName("Copy");
+            tab.addQuery(copy);
+            ToolResult removed = call(tab, "editNet", "{\"operations\": [{\"op\": \"delete\", \"target\": \"Sender.Sender_B\"}]}");
+            assertFalse(removed.isError(), removed.text());
+            tab.getUndoManager().undo();
+            for (TAPNQuery each : List.of(q, copy)) {
+                assertEquals(List.of("Sender.Sender_D", "Sender.Sender_B"),
+                    each.inclusionPlaces().inclusionPlaces().stream().map(TimedPlace::toString).toList(), each.getName());
+            }
         });
     }
 }
