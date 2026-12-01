@@ -31,8 +31,9 @@ public final class ReadingTools {
     public static final String GROUP = "reading";
     public static final String NO_NET = "No net is open in TAPAAL. Open one with openNet or create one with newNet.";
 
-    private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"xml\"], \"default\": \"summary\","
-        + " \"description\": \"summary (default): compact text with element ids. xml: the .tapn file text, only when you need layout or exact file content.\"}";
+    private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"statistics\", \"xml\"], \"default\": \"summary\","
+        + " \"description\": \"summary (default): compact text with element ids. statistics: the counts of TAPAAL's Tools > Net statistics. "
+        + "xml: the .tapn file text, only when you need layout or exact file content.\"}";
 
     private static final String COMPONENT_FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"layout\", \"xml\"], \"default\": \"summary\","
         + " \"description\": \"summary (default): compact text with element ids. layout: where each element is drawn (positions, "
@@ -58,11 +59,19 @@ public final class ReadingTools {
                 "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "
                     + "shared places and transitions, constants, color types and variables, and queries, each with its id "
                     + "(like p12, t3, q1); for nets up to " + NetSummary.DETAIL_LIMIT + " places, transitions and arcs it also lists every "
-                    + "component's places, transitions, arcs and notes (n4), otherwise call getComponent for them. format=xml answers with "
+                    + "component's places, transitions, arcs and notes (n4), otherwise call getComponent for them. format=statistics answers "
+                    + "with what TAPAAL's Tools > Net statistics shows, for the shown component, the active components and all "
+                    + "components: numbers of places, transitions, arcs by kind, tokens, untimed arcs, shared elements, whether the net "
+                    + "is untimed, weighted, a game, colored or stochastic, and the orphan places and transitions (without arcs; "
+                    + "editNet removeOrphans removes them). format=xml answers with "
                     + "the whole .tapn file as TAPAAL saves it (large; includes layout).",
                 "{\"type\": \"object\", \"properties\": {" + FORMAT_SCHEMA + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
+                    if ("statistics".equals(format(args))) {
+                        Workspace.EditorContext ctx = ws.context();
+                        return ToolResult.ok(statistics(ctx.document(), ctx.shownComponent()));
+                    }
                     NetDocument doc = ws.selected();
                     return ToolResult.ok(getModel(doc, ws.ids(doc), format(args)));
                 }),
@@ -146,6 +155,22 @@ public final class ReadingTools {
             }
         }
         return header(doc) + NetSummary.model(doc, ids);
+    }
+
+    /**
+     * What TAPAAL's Tools > Net statistics dialog shows (TimedArcPetriNet.getStatistics, for the shown component, the active
+     * components and all components), one line per row; "-" where the dialog leaves a cell empty.
+     */
+    public static String statistics(NetDocument doc, TimedArcPetriNet shown) {
+        TimedArcPetriNet component = shown != null ? shown : doc.components().get(0);
+        StringBuilder out = new StringBuilder(header(doc));
+        out.append("Net statistics (shown component ").append(component.name()).append(" | active components | all components):\n");
+        for (Object[] row : component.getStatistics()) {
+            List<String> cells = new ArrayList<>();
+            for (int i = 1; i < row.length; i++) cells.add(row[i] == null ? "-" : row[i].toString());
+            out.append(row[0].toString().strip()).append(' ').append(String.join(" | ", cells)).append('\n');
+        }
+        return out.toString();
     }
 
     public static String getComponent(NetDocument doc, IdSource ids, String component, String format) throws ToolException {

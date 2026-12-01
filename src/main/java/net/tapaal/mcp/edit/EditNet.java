@@ -146,6 +146,7 @@ public final class EditNet {
             "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
             "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
+        FIELDS.put("removeOrphans", List.of("only", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
         FIELDS.put("addConstant", List.of("name", "value", "real"));
@@ -176,7 +177,10 @@ public final class EditNet {
         + "text area, and the drawn box reaches " + NetSummary.NOTE_FRAME + " further, to (x + width + " + NetSummary.NOTE_FRAME + ", y + height + "
         + NetSummary.NOTE_FRAME + "), shown as \"box to\" in summaries, so place other things past that); update "
         + "a note (n4) with text, x, y, width, height, border; delete {target, alsoDeleteQueries?} (a place or transition takes its "
-        + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); share {target, "
+        + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); "
+        + "removeOrphans {only?: \"places\" | \"transitions\", alsoDeleteQueries?} removes the places and transitions without any arcs in every "
+        + "component, as the Remove orphan places/transitions buttons of Tools > Net statistics (getModel format statistics counts them), "
+        + "and names what it removed; share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
         + "name?}; addConstant {name, value: an integer; a real number (or real: true) makes a real constant, stochastic "
         + "nets only}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). The "
@@ -222,7 +226,7 @@ public final class EditNet {
     static final String SCHEMA = "{\"type\": \"object\", \"properties\": {\"operations\": {\"type\": \"array\", \"minItems\": 1, "
         + "\"description\": \"The operations, run in order.\", \"items\": {\"type\": \"object\", \"properties\": {"
         + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"addNote\", \"update\", "
-        + "\"delete\", \"share\", \"unshare\", \"addConstant\", \"updateConstant\", \"deleteConstant\", \"addColorType\", "
+        + "\"delete\", \"removeOrphans\", \"share\", \"unshare\", \"addConstant\", \"updateConstant\", \"deleteConstant\", \"addColorType\", "
         + "\"updateColorType\", \"deleteColorType\", \"addVariable\", \"updateVariable\", \"deleteVariable\"]}, "
         + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element or declaration, the new name in update and "
         + "unshare, or the declaration that update*/delete* change.\"}, "
@@ -274,6 +278,8 @@ public final class EditNet {
         + "\"target\": {\"type\": \"string\", \"description\": \"The element to update, delete, share or unshare.\"}, "
         + "\"active\": {\"type\": \"boolean\", \"description\": \"Whether a component is active.\"}, "
         + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
+        + "\"only\": {\"type\": \"string\", \"enum\": [\"places\", \"transitions\"], \"description\": \"removeOrphans: remove only "
+        + "orphan places or only orphan transitions (default both).\"}, "
         + "\"sharedName\": {\"type\": \"string\"}, "
         + "\"near\": {\"type\": \"string\", \"description\": \"Place the new element next to this element.\"}, "
         + "\"angle\": {\"type\": \"integer\", \"minimum\": -360, \"maximum\": 360, \"description\": \"Transition angle in degrees, a multiple of 45.\"}, "
@@ -361,6 +367,7 @@ public final class EditNet {
                     case "addNote" -> addNote(op);
                     case "update" -> update(op);
                     case "delete" -> delete(op);
+                    case "removeOrphans" -> removeOrphans(op);
                     case "share" -> share(op);
                     case "unshare" -> unshare(op);
                     case "addConstant" -> declarations.addConstant(op);
@@ -1681,6 +1688,57 @@ public final class EditNet {
         if (!observations.isEmpty()) line += " Also removed " + (observations.size() == 1 ? "observation " : "observations ") + String.join(", ", observations) + ".";
         String text = line;
         report.add(() -> text);
+    }
+
+    /**
+     * Removes the places and transitions without arcs (TimedArcPetriNet.getOrphanPlaces/getOrphanTransitions) in every
+     * component, as the "Remove orphan places/transitions" buttons of the Net statistics dialog do, but refusing to take
+     * queries or observations with them unless alsoDeleteQueries, as delete does.
+     */
+    private void removeOrphans(Map<?, ?> op) throws ToolException {
+        String only = string(op, "only");
+        if (only != null && !only.equals("places") && !only.equals("transitions")) {
+            throw new ToolException("`only` must be \"places\" or \"transitions\", not `" + only + "`.");
+        }
+        boolean alsoQueries = Boolean.TRUE.equals(bool(op, "alsoDeleteQueries"));
+        List<Node> orphans = new ArrayList<>();
+        for (Template t : tab.allTemplates()) {
+            TimedArcPetriNet c = t.model();
+            if (!"places".equals(only)) c.getOrphanTransitions().forEach(tr -> orphans.add(new Node(tr, c)));
+            if (!"transitions".equals(only)) c.getOrphanPlaces().forEach(p -> orphans.add(new Node(p, c)));
+        }
+        String what = only == null ? "places or transitions" : only;
+        if (orphans.isEmpty()) {
+            report.add(() -> "No orphan " + what + " (without arcs) to remove.");
+            return;
+        }
+        Set<TAPNQuery> queries = new LinkedHashSet<>();
+        for (Node n : orphans) queries.addAll(queriesUsing(n));
+        List<String> observations = new ArrayList<>();
+        for (Node n : orphans) {
+            if (n.element() instanceof TimedPlace p) observations.addAll(observationsUsing(p, new ArrayList<>(queries)));
+        }
+        if (!alsoQueries && (!queries.isEmpty() || !observations.isEmpty())) {
+            List<String> uses = new ArrayList<>();
+            for (TAPNQuery q : queries) uses.add("query " + ids().ofQuery(q) + " \"" + q.getName() + "\"");
+            for (String o : observations) uses.add("observation " + o);
+            throw new ToolException("some orphan " + what + " are used by " + String.join(", ", uses) + "; change them first, or pass alsoDeleteQueries: true.");
+        }
+        List<String> removed = new ArrayList<>();
+        for (Node n : orphans) removed.add(describe(n.element()) + (n.element() instanceof TimedPlace p && p.isShared() ? " from " + n.component().name() : ""));
+        List<String> deletedQueries = new ArrayList<>();
+        for (TAPNQuery q : queries) deletedQueries.add(ids().ofQuery(q) + " \"" + q.getName() + "\"");
+        if (!queries.isEmpty()) execute(new DeleteQueriesCommand(tab, new ArrayList<>(queries)));
+        for (Node n : orphans) {
+            Template template = template(n.component());
+            if (n.element() instanceof TimedTransition tr) deleteObject(transitionObject(tr), template);
+            else deleteObject(placeObject((TimedPlace) n.element(), n.component()), template);
+        }
+        String line = "Removed " + removed.size() + " orphan " + (removed.size() == 1 ? "element" : "elements") + " (without arcs): "
+            + String.join(", ", removed) + "."
+            + (deletedQueries.isEmpty() ? "" : " Also deleted " + (deletedQueries.size() == 1 ? "query " : "queries ") + String.join(", ", deletedQueries) + ".")
+            + (observations.isEmpty() ? "" : " Also removed " + (observations.size() == 1 ? "observation " : "observations ") + String.join(", ", observations) + ".");
+        report.add(() -> line);
     }
 
     private static String arcsText(int arcs) {
