@@ -725,6 +725,8 @@ public final class QueryOptionsTools {
         switch (key) {
             case "rawOptions" -> {
                 if (text.isEmpty()) throw new ToolException("`rawOptions` cannot be empty; set raw: off to use the dialog's options.");
+                String refusal = net.tapaal.mcp.verify.RawOptions.refusal(text);
+                if (refusal != null) throw new ToolException("`rawOptions`: " + refusal + ".");
                 s.setRawVerificationPrompt(text);
                 rawCapacity(s, c);
             }

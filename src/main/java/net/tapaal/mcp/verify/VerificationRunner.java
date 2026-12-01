@@ -14,6 +14,7 @@ import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
 import dk.aau.cs.translations.ReductionOption;
+import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.BoundednessAnalysisResult;
 import dk.aau.cs.verification.Boundedness;
@@ -220,6 +221,16 @@ public final class VerificationRunner implements TraceSource {
                     LATEST.computeIfAbsent(t, x -> new HashMap<>()).put(outcome.queryUid(), outcome);
                 }
             }
+        }
+    }
+
+    /** Forgets the runs when none is going on, so that a test's runs are not another test's latest run. For tests. */
+    static void forgetRunsForTests() {
+        synchronized (LOCK) {
+            if (active != null) return;
+            latest = null;
+            RUNS.clear();
+            LATEST.clear();
         }
     }
 
@@ -533,7 +544,15 @@ public final class VerificationRunner implements TraceSource {
         }
         for (RealConstant c : network.realConstants()) {
             if (c.hasMultipleValues()) {
-                return "Constant " + c.name() + " has several values; TAPAAL verifies such nets only by batch processing, which the agent tools do not run.";
+                return "Constant " + c.name() + " has several values; TAPAAL verifies such nets only by batch processing (batchVerify "
+                    + "with the saved file).";
+            }
+        }
+        if (q.getRawVerification()) {
+            String refusal = RawOptions.refusal(q.getRawVerificationPrompt());
+            if (refusal != null) {
+                return Character.toUpperCase(refusal.charAt(0)) + refusal.substring(1) + "; change them with setQueryOptions "
+                    + "(rawOptions) or ask the user to.";
             }
         }
         return null;
@@ -747,8 +766,10 @@ public final class VerificationRunner implements TraceSource {
                 boolean colored = run.lens.isColored() || run.network.isColored();
                 String reducedNet = run.reducedNetFile.getAbsolutePath();
                 if (Platform.isWindows()) reducedNet = "\"" + reducedNet + "\""; // as Verifier.getReducedNetFilePath
-                var options = Verifier.getVerificationOptions(query, colored, reducedNet);
-                AgentVerificationWorker worker = new AgentVerificationWorker(engine, messenger, run.guiModels, reducedNet);
+                List<File> tempFiles = new ArrayList<>();
+                String path = reducedNet;
+                var options = collectingTempFiles(tempFiles, () -> Verifier.getVerificationOptions(query, colored, path));
+                AgentVerificationWorker worker = new AgentVerificationWorker(engine, messenger, run.guiModels, reducedNet, tempFiles);
                 run.worker = worker;
                 worker.execute(options, run.network,
                     new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty(), query.getCapacity(), query.getSmcSettings()), query, run.lens);
@@ -762,6 +783,17 @@ public final class VerificationRunner implements TraceSource {
             throw new IllegalStateException("Starting the verification failed", e.getCause());
         }
         return out.get(0);
+    }
+
+    /** {@code make}, with the temporary files it makes (an unfolded net's) added to {@code into}. */
+    static <T> T collectingTempFiles(List<File> into, java.util.concurrent.Callable<T> make) {
+        try {
+            return TempFiles.collecting(into, make);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static QueryOutcome toOutcome(Run run, QueryOutcome queued, VerificationResult<TAPNNetworkTrace> result, ModelChecker engine, AgentMessenger messenger) {

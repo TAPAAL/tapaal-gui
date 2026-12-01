@@ -188,12 +188,13 @@ final class AgentBoundedness {
 
         KBoundAnalyzer analyzer = new KBoundAnalyzer(network, lens, guiModels, extraTokens, checker, messenger, null, dialogQuery);
         dk.aau.cs.model.tapn.TAPNQuery query = analyzer.boundednessQuery();
-        VerifyTAPNOptions options = analyzer.verificationOptions();
+        java.util.List<java.io.File> tempFiles = new java.util.ArrayList<>();
+        VerifyTAPNOptions options = VerificationRunner.collectingTempFiles(tempFiles, analyzer::verificationOptions);
         TAPNQuery settings = dialogQuery;
 
         AgentVerificationWorker started = startWorker(() -> {
             // as RunKBoundAnalysis: no reduced-net file
-            AgentVerificationWorker w = new AgentVerificationWorker(checker, messenger, guiModels, "");
+            AgentVerificationWorker w = new AgentVerificationWorker(checker, messenger, guiModels, "", tempFiles);
             w.execute(options, network, query, settings, lens);
             return w;
         });

@@ -53,6 +53,7 @@ class BatchVerifyingTest {
     @AfterEach
     void noDialogs() throws Exception {
         stopActiveRuns();
+        VerificationRunner.forgetRunsForTests(); // a batch as the latest run must not change other tests' answers
         TestTabs.runOnEdt(() -> { });
         Thread.setDefaultUncaughtExceptionHandler(previousHandler);
         assertEquals(List.of(), UNCAUGHT, "no exception (e.g. HeadlessException from a dialog) may escape on any thread");
@@ -114,9 +115,11 @@ class BatchVerifyingTest {
         List<String> many = Collections.nCopies(BatchVerifying.MAX_FILES + 1, intro);
         assertTrue(refused(args("paths", many)).contains("at most " + BatchVerifying.MAX_FILES));
 
-        // a file is listed once, as in the dialog
-        AgentBatch batch = BatchVerifying.batch(args("paths", List.of(intro, intro)));
-        assertEquals(List.of(new File(intro)), batch.files);
+        // a file is listed once, as in the dialog, also under another path
+        File introFile = new File(intro);
+        String other = introFile.getParentFile().getPath() + "/../" + introFile.getParentFile().getName() + "/" + introFile.getName();
+        AgentBatch batch = BatchVerifying.batch(args("paths", List.of(intro, intro, other)));
+        assertEquals(List.of(introFile.toPath().toRealPath().toFile()), batch.files);
     }
 
     @Test
@@ -164,7 +167,8 @@ class BatchVerifyingTest {
         assertTrue(text.contains("Options: 0 = Default, engine Default.\n"), text);
         // as TAPAAL's batch, which lists no row for a file it cannot read as a net
         assertTrue(text.contains("No results.\nNote: no results for broken.tapn: TAPAAL could not read it as a net, or it has no queries.\n"), text);
-        assertTrue(text.endsWith("The results are not saved anywhere; the model files are unchanged.\n"), text);
+        assertTrue(text.endsWith("The results are not saved anywhere; the model files are unchanged, and the engines' input "
+            + "files in the temporary folder were removed.\n"), text);
         String runId = text.substring(4, text.indexOf(':'));
 
         // its results again, and stopping it, with no net open
@@ -179,6 +183,65 @@ class BatchVerifyingTest {
         assertEquals(modified, Files.getLastModifiedTime(broken).toMillis());
         try (Stream<Path> listing = Files.list(dir)) {
             assertEquals(List.of(broken), listing.toList(), "nothing is written next to the model");
+        }
+    }
+
+    @Test
+    void filesOfTheSameNameAreToldApartByTheirFolder(@TempDir Path dir) throws Exception {
+        Path a = Files.createDirectories(dir.resolve("a"));
+        Path b = Files.createDirectories(dir.resolve("b"));
+        Path first = Files.writeString(a.resolve("same.tapn"), "not a net");
+        Path second = Files.writeString(b.resolve("same.tapn"), "not a net");
+        String text = call("batchVerify", "{\"paths\": [" + json(first.toString()) + ", " + json(second.toString()) + "], \"waitSeconds\": 30}").text();
+        assertTrue(text.contains("Note: no results for a/same.tapn") && text.contains("Note: no results for b/same.tapn"), text);
+    }
+
+    @Test
+    void aQueryWhoseOwnRawOptionsWriteAFileIsSkipped() throws Exception {
+        pipe.gui.petrinet.PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        var query = TestTabs.onEdt(() -> tab.queries().iterator().next());
+        assertNull(AgentBatch.rawOptionsRefusal(query, "Default"));
+        query.setRawVerification(true);
+        query.setRawVerificationPrompt("--k-bound 10 --strat /tmp/strategy.txt");
+        String reason = AgentBatch.rawOptionsRefusal(query, "Default");
+        assertEquals("the agent tools do not run it: the raw verification options contain --strat, which can make the engine "
+            + "write a file; the agent tools never write files", reason);
+        assertNull(AgentBatch.rawOptionsRefusal(query, "-s DFS"), "a row's own options replace the query's");
+        assertNotNull(AgentBatch.rawOptionsRefusal(query, "--write-reduced x"));
+    }
+
+    @Test
+    @Tag("engine")
+    void theEnginesInputFilesAreRemoved() throws Exception {
+        VerifyingToolsTest.useEngines();
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+        java.util.Set<Path> before = engineFiles(tmp);
+        File intro = example("intro-example.tapn");
+        File locking = example("two-phase-locking.tapn");
+        String text = call("batchVerify", "{\"paths\": [" + json(intro.getPath()) + ", " + json(locking.getPath()) + "], "
+            + "\"waitSeconds\": 55}").text();
+        assertTrue(text.contains(": finished in "), text);
+        java.util.Set<Path> after = engineFiles(tmp);
+        after.removeAll(before);
+        assertEquals(java.util.Set.of(), after, "the batch's engine files are removed");
+
+        // and those of verifyQueries
+        pipe.gui.petrinet.PetriNetTab tab = TestTabs.load("two-phase-locking.tapn");
+        Tool verify = ToolCatalog.build(TestTabs.workspace(tab)).get("verifyQueries");
+        String verified = verify.handler().call(Map.of("waitSeconds", 55L)).text();
+        assertFalse(verified.contains("still running"), verified);
+        after = engineFiles(tmp);
+        after.removeAll(before);
+        assertEquals(java.util.Set.of(), after, "verifyQueries' engine files are removed");
+    }
+
+    /** TAPAAL's engine input files in {@code tmp}: the exported model and queries, and unfolded nets. */
+    private static java.util.Set<Path> engineFiles(Path tmp) throws Exception {
+        try (Stream<Path> listing = Files.list(tmp)) {
+            return listing.filter(p -> {
+                String n = p.getFileName().toString();
+                return n.startsWith("verifyta") || n.startsWith("unfolded-") || n.startsWith("unfoldedQueries-");
+            }).collect(java.util.stream.Collectors.toCollection(java.util.HashSet::new));
         }
     }
 

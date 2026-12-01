@@ -8,7 +8,11 @@ import dk.aau.cs.verification.VerificationResult;
 import net.tapaal.gui.petrinet.verification.RunVerificationBase;
 import pipe.gui.petrinet.dataLayer.DataLayer;
 
+import dk.aau.cs.util.TempFiles;
+
+import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -21,8 +25,24 @@ import java.util.concurrent.ExecutionException;
 final class AgentVerificationWorker extends RunVerificationBase {
     final CompletableFuture<VerificationResult<TAPNNetworkTrace>> result = new CompletableFuture<>();
 
-    AgentVerificationWorker(ModelChecker modelChecker, Messenger messenger, HashMap<TimedArcPetriNet, DataLayer> guiModels, String reducedNetFilePath) {
+    /** The engine's temporary files (exported model and queries, unfolded net), also those made with the options. */
+    private final List<File> tempFiles;
+
+    /** @param tempFiles the temporary files the options made already (collected with {@link TempFiles}); the run's own are added */
+    AgentVerificationWorker(ModelChecker modelChecker, Messenger messenger, HashMap<TimedArcPetriNet, DataLayer> guiModels,
+                            String reducedNetFilePath, List<File> tempFiles) {
         super(modelChecker, messenger, guiModels, reducedNetFilePath, false, null);
+        this.tempFiles = tempFiles;
+    }
+
+    /** TAPAAL's verification, after which the engine's temporary files are deleted (TAPAAL's own runs leave them). */
+    @Override
+    protected VerificationResult<TAPNNetworkTrace> doInBackground() throws Exception {
+        try {
+            return TempFiles.collecting(tempFiles, () -> super.doInBackground());
+        } finally {
+            TempFiles.delete(tempFiles);
+        }
     }
 
     /** Stops the run: cancels the worker and kills the engine process. */

@@ -337,10 +337,11 @@ final class AgentWorkflow {
         TAPNQuery query = Verifier.convertQuery(dialogQuery, null, model);
         String reducedNet = reducedNetFile.getAbsolutePath();
         if (Platform.isWindows()) reducedNet = "\"" + reducedNet + "\""; // as Verifier.getReducedNetFilePath
-        var options = Verifier.getVerificationOptions(query, model.isColored(), reducedNet);
+        List<File> tempFiles = new ArrayList<>();
         String reducedNetPath = reducedNet;
+        var options = VerificationRunner.collectingTempFiles(tempFiles, () -> Verifier.getVerificationOptions(query, model.isColored(), reducedNetPath));
         AgentVerificationWorker started = startWorker(() -> {
-            AgentVerificationWorker w = new AgentVerificationWorker(checker, messenger, null, reducedNetPath);
+            AgentVerificationWorker w = new AgentVerificationWorker(checker, messenger, null, reducedNetPath, tempFiles);
             w.execute(options, model, new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty(), query.getCapacity(), query.getSmcSettings()),
                 query, null);
             return w;

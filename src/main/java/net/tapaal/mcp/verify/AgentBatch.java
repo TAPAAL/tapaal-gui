@@ -3,6 +3,7 @@ package net.tapaal.mcp.verify;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.util.MemoryMonitor;
 import dk.aau.cs.util.NameTransformer;
+import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.verification.ModelChecker;
 import dk.aau.cs.verification.batchProcessing.BatchProcessingListener;
 import dk.aau.cs.verification.batchProcessing.BatchProcessingVerificationOptions;
@@ -64,6 +65,16 @@ public final class AgentBatch {
     private volatile boolean stopRequested;
     private Worker worker; // guarded by this
     private final CountDownLatch done = new CountDownLatch(1);
+    /** Counted down when the worker's thread has ended, which after a stop can be later than {@link #done}. */
+    private final CountDownLatch ended = new CountDownLatch(1);
+    /** How long a stopped run waits for the worker's thread to end. */
+    static final long END_WAIT_MILLIS = 10_000;
+    /** The engines' temporary files (exported model and queries, unfolded nets), deleted after each verification. */
+    private final List<File> tempFiles = new ArrayList<>();
+    /** The model file of each result, in {@link #results}' order. */
+    private final List<File> resultFiles = new ArrayList<>(); // guarded by this
+    /** The lines of an engine's output a result keeps (for its reason), as many results may be kept. */
+    static final int RAW_OUTPUT_LINES = 5;
 
     public AgentBatch(List<File> files, List<Option> options, Integer timeoutSeconds, Integer memoryMb) {
         this.files = List.copyOf(files);
@@ -81,6 +92,11 @@ public final class AgentBatch {
             for (BatchProcessingVerificationResult r : results) table.addResult(r);
         }
         return table;
+    }
+
+    /** The model file of each result, in the table's order. */
+    synchronized List<File> resultFiles() {
+        return new ArrayList<>(resultFiles);
     }
     String error() { return error; }
     long millis() { return millis; }
@@ -157,9 +173,12 @@ public final class AgentBatch {
             w.execute();
             done.await();
             if (w.isCancelled() || stopRequested) {
+                // done() comes at once on a cancel; the worker's thread may still be ending its verification
+                ended.await(END_WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS);
                 status = Status.STOPPED;
                 return;
             }
+            ended.await(END_WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS);
             try {
                 w.get();
                 status = Status.FINISHED;
@@ -246,7 +265,14 @@ public final class AgentBatch {
             memoryTimer = new Timer(50, e -> pollMemory());
         }
 
+        /** The thread the worker runs on, which starts its engines. */
+        private volatile Thread thread;
+        /** The peak memory (MB) of the verification going on, of the worker's own engine only. */
+        private volatile double peakMb = -1;
+
         private void startMemoryTimer() {
+            if (stopRequested) return;
+            peakMb = -1;
             if (memoryTimer.isRunning()) memoryTimer.stop();
             memoryTimer.setDelay(50);
             memoryTimerCount = 0;
@@ -254,11 +280,17 @@ public final class AgentBatch {
             memoryTimer.start();
         }
 
-        /** As the dialog's memory timer: polls the engine's memory more and more slowly, and stops it over the limit. */
+        /**
+         * As the dialog's memory timer: polls the engine's memory more and more slowly, and stops it over the limit. It
+         * reads the memory of the engine this worker started, not TAPAAL's shared monitor, which a verification of the
+         * user's in the meantime would use too.
+         */
         private void pollMemory() {
-            if (MemoryMonitor.isAttached()) {
-                MemoryMonitor.getUsage();
-                if (memoryMb != null && MemoryMonitor.getPeakMemoryValue() > memoryMb) notifyOOMCurrentVerificationTask();
+            long pid = thread == null ? -1 : MemoryMonitor.pidStartedBy(thread);
+            if (pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
+                double mb = MemoryMonitor.memoryOf(pid);
+                if (mb > peakMb) peakMb = mb;
+                if (memoryMb != null && Math.ceil(peakMb) > memoryMb) notifyOOMCurrentVerificationTask();
             }
             if (memoryTimerMode == 0 && memoryTimerCount == 2) {
                 memoryTimerCount = 0;
@@ -277,26 +309,41 @@ public final class AgentBatch {
             }
         }
 
-        /** Call on the EDT. */
+        /** Call on the EDT. Never detaches TAPAAL's shared memory monitor, which may watch a verification of the user's. */
         void stopTimers() {
             if (memoryTimer.isRunning()) memoryTimer.stop();
-            MemoryMonitor.detach();
             if (timeoutTimer != null && timeoutTimer.isRunning()) timeoutTimer.stop();
         }
 
         @Override
+        protected String skipReason(net.tapaal.gui.petrinet.verification.TAPNQuery query, BatchProcessingVerificationOptions option) {
+            peakMb = -1; // called before each verification: its memory is measured from here
+            if (stopRequested) return "the batch was stopped";
+            return rawOptionsRefusal(query, option.getOptions());
+        }
+
+        @Override
         protected void resultFound(BatchProcessingVerificationResult result) {
+            TempFiles.delete(tempFiles); // the verification is over; its engine files go
+            String memory = peakMb < 0 ? "N/A" : String.format(java.util.Locale.ROOT, "%.0f MB", Math.ceil(peakMb));
+            BatchProcessingVerificationResult kept = new BatchProcessingVerificationResult(result.modelFile(), result.query(),
+                result.verificationResult(), result.verificationTimeInMs(), memory, firstLines(result.getRawOutput()),
+                result.stats(), result.getOptionNumber());
             synchronized (AgentBatch.this) {
-                results.add(result);
+                results.add(kept);
+                resultFiles.add(currentFile());
             }
         }
 
         @Override
         protected Void doInBackground() throws Exception {
+            thread = Thread.currentThread();
             try {
-                return NameTransformer.collectingNotices(notices, () -> super.doInBackground());
+                return TempFiles.collecting(tempFiles, () -> NameTransformer.collectingNotices(notices, () -> super.doInBackground()));
             } finally {
+                TempFiles.delete(tempFiles);
                 for (String n : notices) note(n);
+                ended.countDown();
             }
         }
 
@@ -338,6 +385,24 @@ public final class AgentBatch {
                 AgentBatch.this.done.countDown();
             }
         }
+    }
+
+    /**
+     * Why the agent's batch does not verify {@code query} with an option row's options (Default: the query's own, and its
+     * raw options when it has them), or null. TAPAAL does not save raw options in .tapn files, so a loaded query has none;
+     * the check also covers a model handed to the worker in another way.
+     */
+    static String rawOptionsRefusal(net.tapaal.gui.petrinet.verification.TAPNQuery query, String rowOptions) {
+        String raw = rowOptions.equalsIgnoreCase("default")
+            ? (query.getRawVerification() ? query.getRawVerificationPrompt() : null) : rowOptions;
+        String refusal = RawOptions.refusal(raw);
+        return refusal == null ? null : "the agent tools do not run it: " + refusal;
+    }
+
+    private static String firstLines(String raw) {
+        if (raw == null) return null;
+        List<String> lines = raw.lines().limit(RAW_OUTPUT_LINES).toList();
+        return String.join("\n", lines);
     }
 
     /** The reason a result row gives in its raw output, for an error or a skipped verification; null when none. */

@@ -59,6 +59,7 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 	private boolean isSoundnessCheck;
 	private boolean isModelCheckOnly;
 	private ArrayList<File> filesProcessed;
+	private volatile File currentFile;
 
     public BatchProcessingWorker(List<File> files, BatchProcessingResultsTableModel tableModel, List<BatchProcessingVerificationOptions> options) {
 		this(files, tableModel, options, null);
@@ -106,6 +107,7 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
         isSoundnessCheck = false;
         filesProcessed = new ArrayList<>();
         for (File file : files) {
+            currentFile = file;
             fireFileChanged(file.getName());
 			var model = resolveModel(file);
             this.model = model;
@@ -231,6 +233,12 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 	private void processQuery(File file, Tuple<TimedArcPetriNet, NameMapping> composedModel,
                               net.tapaal.gui.petrinet.verification.TAPNQuery queryToVerify,
                               BatchProcessingVerificationOptions option) throws Exception {
+		if (exiting()) return;
+		String skip = skipReason(queryToVerify, option);
+		if (skip != null) {
+			publishResult(file.getName(), queryToVerify, "Skipped - " + skip, 0, null, new NullStats(), option.getNumber());
+			return;
+		}
 		try {
 			VerificationResult<TimedArcPetriNetTrace> verificationResult = verifyQuery(file, composedModel, queryToVerify, option);
 			if (verificationResult != null) {
@@ -355,6 +363,16 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 		}
 		resultFound(result);
 		publish(result);
+	}
+
+	/** Why {@code query} is not to be verified with {@code option}, which then gives a skipped result; null to verify it. */
+	protected String skipReason(net.tapaal.gui.petrinet.verification.TAPNQuery query, BatchProcessingVerificationOptions option) {
+		return null;
+	}
+
+	/** The model file being processed, or null before the first. */
+	protected File currentFile() {
+		return currentFile;
 	}
 
 	/** Called on the worker's thread with each result as it is found, before it is published to the table. */

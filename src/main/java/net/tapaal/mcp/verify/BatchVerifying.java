@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * batchVerify: TAPAAL's Tools > Batch processing as an agent run (see {@link AgentBatch}). Its inputs are those of the
@@ -34,15 +33,14 @@ public final class BatchVerifying {
     static final int MAX_ROWS = 500;
     /** The dialog's timeout spinner: at least 5 seconds. */
     static final int MIN_TIMEOUT_SECONDS = 5;
-    /** Engine options that make an engine write a file; the agent's batch writes none. */
-    private static final Pattern WRITES_FILE = Pattern.compile("^--(write[-\\w]*|strategy-output)(=.*)?$");
 
     private static final String DESCRIPTION = "Verifies all queries of model files with TAPAAL's engines, as TAPAAL's Tools > "
-        + "Batch processing does: paths are absolute paths of .tapn (or .xml) files, which are only read; nothing is saved, "
-        + "and no net open in TAPAAL changes. Each query of each model (and each combination of a constant's values, as in "
+        + "Batch processing does: paths are absolute paths of .tapn (or .xml) files, which are only read; no result is saved, "
+        + "no net open in TAPAAL changes, and the engines' input files in the temporary folder are removed after each verification. Each query of each model (and each combination of a constant's values, as in "
         + "TAPAAL) is verified once per option row; without options, one row Default: each query's own engine and options. "
         + "A row as in the dialog's \"Override Verification Options for the Batch\" table: options (\"Default\", or the "
-        + "engine's command-line options, like \"-s DFS -r 1\"; options that make the engine write files are refused), "
+        + "engine's command-line options, like \"-s DFS -r 1\"; options that make the engine write files are refused, and a "
+        + "query whose own raw options do is skipped), "
         + "keepKBound (default true: the query's extra tokens are kept as -k), engine (Default: the query's engine, or "
         + "VerifyPN, VerifyDTAPN, VerifyTAPN). timeoutSeconds (at least " + MIN_TIMEOUT_SECONDS + ") and memoryLimitMb skip "
         + "a verification that takes longer or more memory; default none, as in the dialog. It runs like verifyQueries: "
@@ -131,8 +129,13 @@ public final class BatchVerifying {
                 throw new ToolException("TAPAAL could not read " + path + " (" + e.getMessage() + ").");
             }
             if (size > MAX_FILE_BYTES) throw new ToolException(path + " is " + size + " bytes, more than the " + MAX_FILE_BYTES + " a batch reads.");
-            File file = path.toFile();
-            if (!files.contains(file)) files.add(file); // as the dialog, which lists a file once
+            File file;
+            try {
+                file = path.toRealPath().toFile(); // the same file under two paths is listed once, as in the dialog
+            } catch (java.io.IOException e) {
+                throw new ToolException("TAPAAL could not read " + path + " (" + e.getMessage() + ").");
+            }
+            if (!files.contains(file)) files.add(file);
         }
         return files;
     }
@@ -153,11 +156,10 @@ public final class BatchVerifying {
             String text = o == null ? "Default" : o.toString().strip();
             if (text.isEmpty()) throw new ToolException("options[" + i + "]: options is empty; give Default or the engine's options.");
             if (!text.equalsIgnoreCase("default")) {
-                for (String token : text.split("\\s+")) {
-                    if (WRITES_FILE.matcher(token).matches()) {
-                        throw new ToolException("options[" + i + "]: " + token + " makes the engine write a file, which the agent's batch "
-                            + "processing never does; leave it out.");
-                    }
+                String token = RawOptions.fileWritingOption(text);
+                if (token != null) {
+                    throw new ToolException("options[" + i + "]: " + token + " makes the engine write a file, which the agent's batch "
+                        + "processing never does; leave it out.");
                 }
             }
             Object k = row.get("keepKBound");
@@ -188,6 +190,13 @@ public final class BatchVerifying {
 
     // ---- the answer ----
 
+    /** The file's name, with its folder's name when another file of the batch has the same name. */
+    private static String label(AgentBatch b, File f) {
+        if (f == null) return "";
+        long same = b.files.stream().filter(o -> o.getName().equals(f.getName())).count();
+        return same > 1 && f.getParentFile() != null ? f.getParentFile().getName() + "/" + f.getName() : f.getName();
+    }
+
     /** The answer for a batch run. Call on the EDT. */
     static String render(VerificationRunner.Run run, String firstLine) {
         AgentBatch b = run.batch;
@@ -215,6 +224,7 @@ public final class BatchVerifying {
         out.append(".\n");
 
         var table = b.table();
+        List<File> rowFiles = b.resultFiles();
         int rows = table.getRowCount();
         if (rows == 0) {
             out.append(b.status() == AgentBatch.Status.RUNNING ? "No results yet.\n" : "No results.\n");
@@ -224,7 +234,7 @@ public final class BatchVerifying {
                 BatchProcessingVerificationResult result = table.getResult(r);
                 String verdict = String.valueOf(table.getValueAt(r, 3));
                 String reason = verdict.startsWith("Error") || verdict.startsWith("Skipped") ? AgentBatch.reason(result) : null;
-                out.append(table.getValueAt(r, 0)).append(" | ").append(table.getValueAt(r, 1)).append(" | ")
+                out.append(table.getValueAt(r, 0)).append(" | ").append(r < rowFiles.size() ? label(b, rowFiles.get(r)) : table.getValueAt(r, 1)).append(" | ")
                     .append(result.queryName()).append(" | ").append(verdict).append(reason == null ? "" : " (" + reason + ")")
                     .append(" | ").append(table.getValueAt(r, 4)).append(" | ").append(table.getValueAt(r, 5)).append('\n');
             }
@@ -232,11 +242,10 @@ public final class BatchVerifying {
         }
         if (b.status() != AgentBatch.Status.RUNNING) {
             // TAPAAL's batch lists nothing for a file it cannot read as a net, or one without queries
-            java.util.Set<String> withResults = new java.util.HashSet<>();
-            for (int r = 0; r < rows; r++) withResults.add(String.valueOf(table.getValueAt(r, 1)));
+            java.util.Set<File> withResults = new java.util.HashSet<>(rowFiles);
             for (File f : b.files) {
-                if (!withResults.contains(f.getName()) && (b.status() == AgentBatch.Status.FINISHED || b.tasksCompleted > 0)) {
-                    out.append("Note: no results for ").append(f.getName()).append(": TAPAAL could not read it as a net, or it has no queries.\n");
+                if (!withResults.contains(f) && (b.status() == AgentBatch.Status.FINISHED || b.tasksCompleted > 0)) {
+                    out.append("Note: no results for ").append(label(b, f)).append(": TAPAAL could not read it as a net, or it has no queries.\n");
                 }
             }
         }
@@ -245,7 +254,8 @@ public final class BatchVerifying {
             out.append("Call getVerificationResults ").append(run.id()).append(" to wait for the rest, or stopVerification ")
                 .append(run.id()).append(" to stop it.\n");
         } else {
-            out.append("The results are not saved anywhere; the model files are unchanged.\n");
+            out.append("The results are not saved anywhere; the model files are unchanged, and the engines' input files in the "
+                + "temporary folder were removed.\n");
         }
         return out.toString();
     }
