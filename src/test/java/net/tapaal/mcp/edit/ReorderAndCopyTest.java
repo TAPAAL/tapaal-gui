@@ -3,6 +3,8 @@ package net.tapaal.mcp.edit;
 import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.Constant;
+import dk.aau.cs.model.tapn.SharedTransition;
+import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import net.tapaal.gui.petrinet.Template;
@@ -108,6 +110,45 @@ class ReorderAndCopyTest {
             assertTrue(order(tab).startsWith("Sender2 Sender "), order(tab));
             assertTrue(refused(tab, "[{\"op\": \"copyComponent\", \"target\": \"Sender\", \"name\": \"Receiver\"}]")
                 .contains("there is already a component named `Receiver`"));
+        });
+    }
+
+    /** Which components' transitions each shared transition has, as TAPAAL keeps them in SharedTransition. */
+    private static String sharing(PetriNetTab tab) {
+        List<String> parts = new ArrayList<>();
+        for (SharedTransition shared : tab.network().sharedTransitions()) {
+            List<String> users = new ArrayList<>();
+            for (TimedTransition t : shared.transitions()) users.add(t.model().name() + "." + t.name() + (t.sharedTransition() == shared ? "" : " (stale)"));
+            parts.add(shared.name() + ": " + String.join(", ", users));
+        }
+        return String.join("; ", parts);
+    }
+
+    @Test
+    void copyingAComponentWithASharedTransitionLeavesTheSharingCleanOnRefusalAbortAndUndo() throws Exception {
+        PetriNetTab tab = TestTabs.load("train-level-crossing.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = sharing(tab);
+            assertEquals("SensorActivation: Train.SensorActivation, TrafficLight.SensorActivation", before);
+
+            // a taken name is refused before anything is copied
+            assertTrue(refused(tab, "[{\"op\": \"copyComponent\", \"target\": \"Train\", \"name\": \"TrafficLight\"}]")
+                .contains("there is already a component named `TrafficLight`"));
+            assertEquals(before, sharing(tab));
+
+            // a later operation fails: the whole edit is taken back, sharing included
+            assertTrue(refused(tab, "[{\"op\": \"copyComponent\", \"target\": \"Train\"}, {\"op\": \"delete\", \"target\": \"NoSuchThing\"}]")
+                .contains("Operation 2 (delete)"));
+            assertEquals(before, sharing(tab));
+            assertNull(tab.network().getTAPNByName("TrainCopy"));
+
+            ok(tab, "[{\"op\": \"copyComponent\", \"target\": \"Train\"}]");
+            String copied = sharing(tab);
+            assertEquals("SensorActivation: Train.SensorActivation, TrafficLight.SensorActivation, TrainCopy.SensorActivation", copied);
+            tab.getUndoManager().undo();
+            assertEquals(before, sharing(tab));
+            tab.getUndoManager().redo();
+            assertEquals(copied, sharing(tab));
         });
     }
 

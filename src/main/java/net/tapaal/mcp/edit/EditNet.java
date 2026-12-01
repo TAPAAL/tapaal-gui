@@ -803,21 +803,17 @@ public final class EditNet {
 
     // ---------------------------------------------------------------- positions
 
-    /** The position given by x and y, on the grid when it is on, or null to place the element automatically. */
+    /**
+     * The position given by x and y, or null to place the element automatically. Like the points the user adds or drags,
+     * given coordinates go on the grid when it is on (as bend points, see LayoutFields) and are exact when it is off.
+     */
     private static Point position(Map<?, ?> op, PlaceTransitionObject current) throws ToolException {
         Integer x = bounded(op, "x", MAX_COORDINATE);
         Integer y = bounded(op, "y", MAX_COORDINATE);
         if (x == null && y == null) return null;
         if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
-        return onGrid(new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY()));
-    }
-
-    /**
-     * Where TAPAAL puts an element the user adds or drags to {@code p}: on the grid when it is on (as bend points, see
-     * LayoutFields), exactly at {@code p} when it is off.
-     */
-    private static Point onGrid(Point p) {
-        return new Point(Grid.align(p.x, 100), Grid.align(p.y, 100));
+        // only a coordinate that is given goes on the grid; the other stays as it is
+        return new Point(x != null ? Grid.align(x, 100) : current.getOriginalX(), y != null ? Grid.align(y, 100) : current.getOriginalY());
     }
 
     /** ", on the grid" when the grid moved the position given by x and y. */
@@ -1010,26 +1006,48 @@ public final class EditNet {
         report(() -> "Added component " + uid(c) + " " + c.name() + ".", "Added component " + uid(c) + " " + c.name() + " (deleted again later in this call).");
     }
 
-    /** As the Components panel's Copy: Template.copy, named like it (Name + "Copy", then a number) unless a name is given. */
+    /**
+     * As the Components panel's Copy: Template.copy, named like it (Name + "Copy", then a number) unless a name is given.
+     * The name is checked before copying, as TimedArcPetriNet.copy already adds the copies of shared transitions to their
+     * SharedTransition; that sharing is recorded right away, so undo and an aborted edit take it back.
+     */
     private void copyComponent(Map<?, ?> op) throws ToolException {
         Node node = node(required(op, "target"), ElementResolver.Kind.ELEMENT);
         if (!(node.element() instanceof TimedArcPetriNet source)) {
             throw new ToolException("copyComponent copies a component, and `" + string(op, "target") + "` is " + describe(node.element()) + ".");
         }
-        Template template = template(source).copy();
         String name = string(op, "name");
         if (name != null) {
             if (!COMPONENT_NAME.matcher(name).matches()) {
                 throw new ToolException("`" + name + "` is not a valid component name; names are letters, digits and _, starting with a letter.");
             }
             if (network.hasTAPNCalled(name)) throw new ToolException("there is already a component named `" + name + "`.");
-            template.model().setName(name);
-        } else if (network.hasTAPNCalled(template.model().name())) {
-            String base = template.model().name();
-            int i = 2;
-            while (network.hasTAPNCalled(base + i)) i++;
-            template.model().setName(base + i);
+        } else {
+            name = source.name() + "Copy";
+            if (network.hasTAPNCalled(name)) {
+                int i = 2;
+                while (network.hasTAPNCalled(name + i)) i++;
+                name = name + i;
+            }
         }
+        Template template = template(source).copy();
+        Map<TimedTransition, SharedTransition> shared = new LinkedHashMap<>();
+        for (TimedTransition t : template.model().transitions()) {
+            if (t.isShared()) shared.put(t, t.sharedTransition());
+        }
+        // already done by the copy: recorded so that undo and abort unshare the copies again (and redo shares them again)
+        tx.record(new Command() {
+            @Override
+            public void undo() {
+                for (TimedTransition t : shared.keySet()) t.unshare();
+            }
+
+            @Override
+            public void redo() {
+                shared.forEach((t, s) -> s.makeShared(t));
+            }
+        });
+        template.model().setName(name);
         TemplateExplorer explorer = tab.getTemplateExplorer();
         execute(new AddTemplateCommand(explorer, template, tx.document().components().size()));
         tab.getNameGenerator().add(template.model());
@@ -1252,7 +1270,8 @@ public final class EditNet {
         Integer y = bounded(op, "y", MAX_COORDINATE);
         if (x == null && y == null) return null;
         if (current == null && (x == null || y == null)) throw new ToolException("give both x and y, or neither.");
-        return onGrid(new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY()));
+        // only a coordinate that is given goes on the grid; the other stays as it is
+        return new Point(x != null ? Grid.align(x, 100) : current.getOriginalX(), y != null ? Grid.align(y, 100) : current.getOriginalY());
     }
 
     /** The background given as `background` ("solid" or "transparent") as filled or not, or {@code current} when not given. */

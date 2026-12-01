@@ -88,6 +88,32 @@ class GridPositionsTest {
     }
 
     @Test
+    void onlyTheGivenCoordinateGoesOnTheGrid() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            Grid.disableGrid();
+            TimedPlaceComponent p1 = place(template(tab, "IntroExample"), "P1");
+            ok(tab, "[{\"op\": \"update\", \"target\": \"P1\", \"x\": 401, \"y\": 97}]");
+            AnnotationNote note = template(tab, "IntroExample").guiModel().getLabels()[0];
+            String n = Ids.of(tab.network(), note);
+            ok(tab, "[{\"op\": \"update\", \"target\": \"" + n + "\", \"x\": 301, \"y\": 307}]");
+
+            Grid.enableGrid();
+            String answer = ok(tab, "[{\"op\": \"update\", \"target\": \"P1\", \"x\": 211}]");
+            assertEquals(aligned(211), p1.getOriginalX());
+            assertEquals(97, p1.getOriginalY(), "y was not given, so it stays off the grid");
+            assertTrue(answer.contains(": moved to (" + aligned(211) + ", 97) (on the grid)."), answer);
+            ok(tab, "[{\"op\": \"update\", \"target\": \"P1\", \"y\": 451}]");
+            assertEquals(aligned(211), p1.getOriginalX());
+            assertEquals(aligned(451), p1.getOriginalY());
+
+            ok(tab, "[{\"op\": \"update\", \"target\": \"" + n + "\", \"y\": 151}]");
+            assertEquals(301, note.getOriginalX(), "x was not given, so it stays off the grid");
+            assertEquals(aligned(151), note.getOriginalY());
+        });
+    }
+
+    @Test
     void withTheGridOffMoveGoesExactlyWhereGiven() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
