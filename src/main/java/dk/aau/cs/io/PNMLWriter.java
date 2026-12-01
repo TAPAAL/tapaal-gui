@@ -31,6 +31,7 @@ import pipe.gui.petrinet.graphicElements.tapn.TimedInhibitorArcComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedOutputArcComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.graphicElements.tapn.TimedTransitionComponent;
+import dk.aau.cs.Messenger;
 import dk.aau.cs.model.tapn.SMCUserDefinedDistribution;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
@@ -44,11 +45,18 @@ public class PNMLWriter implements NetWriter {
 	private final HashMap<TimedArcPetriNet, DataLayer> guiModels;
 	private final TAPNLens lens;
 	private final writeTACPN writeTACPN;
+	private final Messenger messenger;
 
 	public PNMLWriter(TimedArcPetriNetNetwork network, HashMap<TimedArcPetriNet, DataLayer> guiModels, TAPNLens lens) {
+		this(network, guiModels, lens, new MessengerImpl());
+	}
+
+	/** @param messenger shows the composer's notes (e.g. orphan transitions) */
+	public PNMLWriter(TimedArcPetriNetNetwork network, HashMap<TimedArcPetriNet, DataLayer> guiModels, TAPNLens lens, Messenger messenger) {
 		this.network = network;
 		this.guiModels = guiModels;
 		this.lens = lens;
+		this.messenger = messenger;
 		writeTACPN = new writeTACPN(network);
 	}
 	
@@ -56,7 +64,7 @@ public class PNMLWriter implements NetWriter {
 		Document document = null;
 		Transformer transformer = null;
 		ByteArrayOutputStream os = new ByteArrayOutputStream();
-		TAPNComposer composer = new TAPNComposer(new MessengerImpl(), guiModels, lens, true, true);
+		TAPNComposer composer = new TAPNComposer(messenger, guiModels, lens, true, true);
 		composedNetwork = composer.transformModel(network).value1();
 		
 		// Build a Petri Net XML Document

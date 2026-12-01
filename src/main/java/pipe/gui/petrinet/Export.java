@@ -6,6 +6,7 @@
  */
 package pipe.gui.petrinet;
 
+import dk.aau.cs.Messenger;
 import dk.aau.cs.TCTL.CTLParsing.TAPAALCTLQueryParser;
 import dk.aau.cs.TCTL.HyperLTLParsing.TAPAALHyperLTLQueryParser;
 import dk.aau.cs.TCTL.LTLParsing.TAPAALLTLQueryParser;
@@ -93,10 +94,23 @@ public class Export {
 
     public static void toQueryXML(TimedArcPetriNetNetwork network, String filename, Iterable<TAPNQuery> queries, TAPNLens lens) {
         try {
-            ITAPNComposer composer = new TAPNComposer(new MessengerImpl(), true);
+            PrintStream queryStream = new PrintStream(filename);
+            queryStream.append(queryXML(network, queries, lens, new MessengerImpl()));
+            queryStream.close();
+        } catch (FileNotFoundException e) {
+            System.err.append("An error occurred while exporting the queries to XML.");
+        }
+    }
+
+    /**
+     * The text {@link #toQueryXML(TimedArcPetriNetNetwork, String, Iterable, TAPNLens)} writes to the file.
+     *
+     * @param messenger shows the composer's notes (e.g. orphan transitions)
+     */
+    public static String queryXML(TimedArcPetriNetNetwork network, Iterable<TAPNQuery> queries, TAPNLens lens, Messenger messenger) {
+            ITAPNComposer composer = new TAPNComposer(messenger, true);
             NameMapping mapping = composer.transformModel(network).value2();
             Iterator<TAPNQuery> queryIterator = queries.iterator();
-            PrintStream queryStream = new PrintStream(filename);
             LTLQueryVisitor LTLXMLVisitor = new LTLQueryVisitor();
             HyperLTLQueryVisitor HyperLTLXMLVisitor = new HyperLTLQueryVisitor();
             CTLQueryVisitor CTLXMLVisitor = new CTLQueryVisitor();
@@ -139,14 +153,9 @@ public class Export {
                 }
             }
 
-            queryStream.append(HyperLTLXMLVisitor.getFormatted(LTLXMLVisitor.getXMLQuery(), CTLXMLVisitor.getXMLQuery()));
+            return HyperLTLXMLVisitor.getFormatted(LTLXMLVisitor.getXMLQuery(), CTLXMLVisitor.getXMLQuery());
 
             //queryStream.append(LTLXMLVisitor.getFormatted(CTLXMLVisitor.getXMLQuery()));
-
-            queryStream.close();
-        } catch (FileNotFoundException e) {
-            System.err.append("An error occurred while exporting the queries to XML.");
-        }
     }
 
     public static void toVerifyTAPN(TimedArcPetriNetNetwork network, Iterable<TAPNQuery> queries, String modelFile, String queryFile, boolean isDTAPN) {

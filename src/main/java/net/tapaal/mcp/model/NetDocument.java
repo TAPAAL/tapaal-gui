@@ -73,6 +73,9 @@ public final class NetDocument {
     /** True when the tab is in simulation mode, so markings are the current simulation state. */
     public boolean inSimulation() { return initialMarking != null; }
 
+    /** The initial marking in simulation mode (the network then holds the current simulation marking); null in editor mode. */
+    public NetworkMarking initialMarking() { return initialMarking; }
+
     /** All components in the order the user sees them, active or not. */
     public List<TimedArcPetriNet> components() {
         List<TimedArcPetriNet> result = new ArrayList<>();

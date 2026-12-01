@@ -73,7 +73,7 @@ class ReadingToolsTest {
             var schema = Json.Default.parseToJsonElement(tool.inputSchemaJson());
             assertTrue(schema.toString().contains("\"type\":\"object\""), tool.name());
         }
-        assertEquals(List.of("getContext", "getModel", "getComponent", "checkSyntax"), names);
+        assertEquals(List.of("getContext", "getModel", "getComponent", "checkSyntax", "exportNet"), names);
         String instructions = ToolCatalog.instructions();
         assertTrue(instructions.startsWith("These tools read and edit the Petri net the user has open in TAPAAL"));
         assertTrue(instructions.contains("Start with getContext"));
