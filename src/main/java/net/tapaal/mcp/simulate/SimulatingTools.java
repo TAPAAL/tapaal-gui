@@ -316,7 +316,7 @@ public final class SimulatingTools {
     }
 
     /** The finished outcome of {@code ref} with a trace, as getTrace finds it. */
-    private static QueryOutcome outcome(PetriNetTab tab, TraceSource traces, String ref, String runId) throws ToolException {
+    static QueryOutcome outcome(PetriNetTab tab, TraceSource traces, String ref, String runId) throws ToolException {
         NetDocument doc = NetDocument.fromTab(tab);
         String uid;
         if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref.strip()) && traces.isWorkflowAnalysis(runId)) {
@@ -362,7 +362,7 @@ public final class SimulatingTools {
     }
 
     /** The outcome's trace on the user's net: as is when it was made on it, else through {@link TraceMapper}. */
-    private static TAPNNetworkTrace userTrace(PetriNetTab tab, QueryOutcome outcome, NetworkMarking initial) throws ToolException {
+    static TAPNNetworkTrace userTrace(PetriNetTab tab, QueryOutcome outcome, NetworkMarking initial) throws ToolException {
         if (outcome.traceNetwork() == tab.network()) return outcome.trace();
         // In simulation mode the net's marking is the simulated one; the trace starts from the initial marking.
         return TraceMapper.toUserNet(outcome, tab.network(), initial);
@@ -373,7 +373,16 @@ public final class SimulatingTools {
      * show an error dialog is refused instead. Colored traces carry their markings.
      */
     private static void check(PetriNetTab tab, QueryOutcome outcome, TAPNNetworkTrace trace, NetworkMarking initial) throws ToolException {
-        if (trace.isColoredTrace()) return;
+        Misfit misfit = misfit(tab, trace, initial);
+        if (misfit != null) throw notFitting(outcome, misfit.step(), misfit.reason());
+    }
+
+    /** The first step of a trace that does not fit the net. */
+    record Misfit(int step, String reason) {}
+
+    /** The first step at which {@link Animator#setTrace} would fail or show an error for this timed trace, else null. */
+    static Misfit misfit(PetriNetTab tab, TAPNNetworkTrace trace, NetworkMarking initial) {
+        if (trace.isColoredTrace()) return null;
         NetworkMarking marking = initial;
         int i = 0;
         for (TAPNNetworkTraceStep step : trace) {
@@ -382,7 +391,7 @@ public final class SimulatingTools {
             try {
                 next = step.performStepFrom(marking);
             } catch (RuntimeException e) {
-                throw notFitting(outcome, i, e.getMessage());
+                return new Misfit(i, e.getMessage());
             }
             if (step instanceof TAPNNetworkTimedTransitionStep firing && !tab.getLens().isStochastic()) {
                 for (TimedInputArc in : firing.getTransition().getInputArcs()) {
@@ -392,13 +401,14 @@ public final class SimulatingTools {
                     }
                     int delta = Math.abs(marking.getTokensFor(in.source()).size() - next.getTokensFor(in.source()).size() - produced);
                     if (delta != in.getWeight().value()) {
-                        throw notFitting(outcome, i, firing.getTransition().name() + " would take " + delta + " instead of "
+                        return new Misfit(i, firing.getTransition().name() + " would take " + delta + " instead of "
                             + in.getWeight().value() + " tokens from " + in.source().name());
                     }
                 }
             }
             marking = next;
         }
+        return null;
     }
 
     private static ToolException notFitting(QueryOutcome outcome, int step, String reason) {

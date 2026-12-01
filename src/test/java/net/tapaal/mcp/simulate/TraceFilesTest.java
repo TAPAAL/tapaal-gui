@@ -1,0 +1,258 @@
+package net.tapaal.mcp.simulate;
+
+import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.tapn.TimedPlace;
+import dk.aau.cs.model.tapn.TimedToken;
+import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTimedTransitionStep;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
+import dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace;
+import dk.aau.cs.verification.VerifyTAPN.TraceType;
+import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.model.Ids;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolCatalog;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.verify.QueryOutcome;
+import net.tapaal.mcp.verify.TraceSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import pipe.gui.petrinet.PetriNetTab;
+
+import java.awt.Dialog;
+import java.awt.Window;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** exportTrace and importTrace (the simulator's Export trace and Import trace) on real tabs, headless (no engine needed). */
+class TraceFilesTest {
+    private static final List<Throwable> UNCAUGHT = Collections.synchronizedList(new ArrayList<>());
+    private Thread.UncaughtExceptionHandler previousHandler;
+
+    @BeforeEach
+    void catchUncaught() {
+        UNCAUGHT.clear();
+        previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> UNCAUGHT.add(e));
+    }
+
+    @AfterEach
+    void noDialogs() throws Exception {
+        TestTabs.runOnEdt(() -> { });
+        Thread.setDefaultUncaughtExceptionHandler(previousHandler);
+        assertEquals(List.of(), UNCAUGHT, "no exception (e.g. HeadlessException from a dialog) may escape on any thread");
+        for (Window w : Window.getWindows()) {
+            assertFalse(w instanceof Dialog && w.isVisible(), "no dialog may be shown: " + w);
+        }
+    }
+
+    /** The simulating and trace file tools on one tab, called as the server calls them. */
+    private static final class Tools {
+        final PetriNetTab tab;
+        final Map<String, Tool> tools = new HashMap<>();
+
+        Tools(PetriNetTab tab, TraceSource traces) {
+            this.tab = tab;
+            for (Tool t : SimulatingTools.all(TestTabs.workspace(tab), () -> traces)) tools.put(t.name(), t);
+            for (Tool t : TraceFiles.all(TestTabs.workspace(tab), () -> traces)) tools.put(t.name(), t);
+        }
+
+        String ok(String tool, Map<String, Object> args) throws Exception {
+            ToolResult r = call(tool, args);
+            assertFalse(r.isError(), r.text());
+            assertTrue(r.text().startsWith("Net: " + tab.getTabTitle() + "\n"), r.text());
+            return r.text();
+        }
+
+        String refused(String tool, Map<String, Object> args) throws Exception {
+            ToolException e = assertThrows(ToolException.class, () -> call(tool, args));
+            assertTrue(e.getMessage().startsWith("Net: " + tab.getTabTitle() + "\n"), e.getMessage());
+            return e.getMessage();
+        }
+
+        ToolResult call(String tool, Map<String, Object> args) throws Exception {
+            Tool t = tools.get(tool);
+            return switch (t.mark()) {
+                case EDT -> TestTabs.onEdt(() -> t.handler().call(args));
+                case ENGINE -> t.handler().call(args);
+            };
+        }
+
+        /** The simulator's history, one step per line. */
+        List<String> history() throws Exception {
+            return TestTabs.onEdt(() -> {
+                List<String> steps = new ArrayList<>();
+                for (TAPNNetworkTraceStep s : tab.getAnimator().getActionHistory()) steps.add(s.toString());
+                return steps;
+            });
+        }
+    }
+
+    private static Map<String, Object> args(Object... kv) {
+        Map<String, Object> m = new HashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
+        return m;
+    }
+
+    /** The exported trace file: the answer after its first blank line. */
+    private static String traceText(String answer) {
+        return answer.substring(answer.indexOf("\n\n") + 2);
+    }
+
+    /** Fires the intro example's T0, T1, T3 and T2 with delays, as the user would in the simulator. */
+    private static void simulateIntroExample(Tools t) throws Exception {
+        t.ok("startSimulation", Map.of());
+        t.ok("fire", args("transition", "T0", "delay", 2L));
+        t.ok("delay", args("amount", 3L));
+        t.ok("fire", args("transition", "T1"));
+        t.ok("delay", args("amount", 1L));
+        t.ok("fire", args("transition", "T3"));
+        t.ok("delay", args("amount", 1L));
+        t.ok("fire", args("transition", "T2"));
+    }
+
+    @Test
+    void anExportedTraceImportsBackToTheSameSteps() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        assertTrue(t.refused("exportTrace", Map.of()).contains("not in simulation mode"));
+        simulateIntroExample(t);
+        List<String> simulated = t.history();
+        assertEquals(8, simulated.size(), simulated.toString());
+
+        String exported = t.ok("exportTrace", Map.of());
+        assertTrue(exported.contains("The simulator's trace (8 steps) in TAPAAL's trace format: "), exported);
+        assertTrue(exported.contains("Not saved anywhere"), exported);
+        String text = traceText(exported);
+        assertTrue(text.contains("<trace>") && text.contains("<transition id=") && text.contains("<delay>2</delay>"), text);
+
+        // a fresh simulation, then the same text back in: the same steps, followed from the start
+        t.ok("stopSimulation", Map.of());
+        t.ok("startSimulation", Map.of());
+        t.ok("fire", args("transition", "T0", "delay", 2L));
+        String imported = t.ok("importTrace", args("text", text));
+        assertTrue(imported.contains("Imported a trace of 8 steps from the text; it replaced the history of 2 steps. goToStep follows it."), imported);
+        assertTrue(imported.contains("A trace is loaded"), imported);
+        assertEquals(simulated, t.history());
+        assertEquals(0, (int) TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex()));
+        t.ok("goToStep", args("step", 8L));
+        assertEquals(text, traceText(t.ok("exportTrace", Map.of())), "exporting the imported trace gives the same text");
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aMalformedTraceOrOneOfAnotherNetIsRefusedAndNothingChanges(@TempDir Path dir) throws Exception {
+        PetriNetTab intro = TestTabs.load("intro-example.tapn");
+        Tools source = new Tools(intro, null);
+        simulateIntroExample(source);
+        String introTrace = traceText(source.ok("exportTrace", Map.of()));
+        source.ok("stopSimulation", Map.of());
+
+        PetriNetTab other = TestTabs.load("producer-consumer.tapn");
+        Tools t = new Tools(other, null);
+        assertTrue(t.refused("importTrace", args("text", introTrace)).endsWith(SimulatingTools.NOT_SIMULATING));
+        t.ok("startSimulation", Map.of());
+        List<String> before = t.history();
+
+        String foreign = t.refused("importTrace", args("text", introTrace));
+        assertTrue(foreign.contains("The trace does not belong to this net: it fires transition IntroExample__T0, which the net does not have"), foreign);
+        String noTrace = t.refused("importTrace", args("text", "this is not a trace"));
+        assertTrue(noTrace.contains("TAPAAL finds no trace in the text"), noTrace);
+        String unclosed = t.refused("importTrace", args("text", "<trace><delay>1</delay>"));
+        assertTrue(unclosed.contains("TAPAAL finds no trace in the text"), unclosed);
+        String badDelay = t.refused("importTrace", args("text", "<trace><delay>soon</delay></trace>"));
+        assertTrue(badDelay.contains("TAPAAL could not read the trace (NumberFormatException"), badDelay);
+        assertTrue(t.refused("importTrace", Map.of()).contains("Give either text"));
+        assertTrue(t.refused("importTrace", args("path", "trace.trc")).contains("is not absolute"));
+        assertTrue(t.refused("importTrace", args("path", dir.resolve("missing.trc").toString())).contains("There is no file"));
+        assertEquals(before, t.history(), "a refused import changes nothing");
+        assertTrue(TestTabs.onEdt(() -> other.getAnimator().getTrace() == null));
+        t.ok("stopSimulation", Map.of());
+
+        // a step that cannot happen in the net: without its firing of T0, the intro example's T1 has no token to consume
+        Tools back = new Tools(intro, null);
+        back.ok("startSimulation", Map.of());
+        String withoutT0 = introTrace.replaceFirst("(?s)<transition id=\"[^\"]*\">.*?</transition>", "");
+        String misfit = back.refused("importTrace", args("text", withoutT0));
+        assertTrue(misfit.contains("The trace does not fit the net: step 3 fails"), misfit);
+        assertEquals(List.of(), back.history());
+        back.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aTraceFileIsOnlyRead(@TempDir Path dir) throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        simulateIntroExample(t);
+        String text = traceText(t.ok("exportTrace", Map.of()));
+        t.ok("stopSimulation", Map.of());
+        Path file = dir.resolve("intro.trc");
+        Files.writeString(file, text, StandardCharsets.UTF_8);
+        long modified = Files.getLastModifiedTime(file).toMillis();
+
+        t.ok("startSimulation", Map.of());
+        String imported = t.ok("importTrace", args("path", file.toString()));
+        assertTrue(imported.contains("Imported a trace of 8 steps from " + file + "."), imported);
+        assertEquals(text, Files.readString(file, StandardCharsets.UTF_8));
+        assertEquals(modified, Files.getLastModifiedTime(file).toMillis());
+        try (var listing = Files.list(dir)) {
+            assertEquals(List.of(file), listing.toList(), "nothing is written next to it");
+        }
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aVerificationTraceIsExportedWithoutSimulating() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        TimedTAPNNetworkTrace trace = TestTabs.onEdt(() -> {
+            TimedTransition t0 = tab.network().activeTemplates().get(0).getTransitionByName("T0");
+            TimedPlace start = t0.getInputArcs().get(0).source();
+            TimedTAPNNetworkTrace tr = new TimedTAPNNetworkTrace(-1);
+            tr.setTraceType(TraceType.NOT_EG);
+            tr.add(new TAPNNetworkTimeDelayStep(new BigDecimal(2)));
+            tr.add(new TAPNNetworkTimedTransitionStep(t0, List.of(new TimedToken(start, new BigDecimal(2), ColorType.COLORTYPE_DOT.getFirstColor()))));
+            tr.add(new TAPNNetworkTimeDelayStep(new BigDecimal(3)));
+            return tr;
+        });
+        QueryOutcome outcome = TestTabs.onEdt(() -> new QueryOutcome("r1", q, "Target Reachable", QueryOutcome.Status.FINISHED, "satisfied",
+            10, null, trace, tab.network(), tab.network().marking(), false, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String queryUid) { return queryUid.equals(q) ? Optional.of(outcome) : Optional.empty(); }
+            @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return runId.equals("r1") ? latestFor(queryUid) : Optional.empty(); }
+        };
+        Tools t = new Tools(tab, source);
+        assertTrue(t.refused("exportTrace", args("runId", "r1")).contains("runId needs query"));
+        assertTrue(t.refused("exportTrace", args("query", q, "runId", "r7")).contains(q + " was not part of run r7"));
+        String exported = t.ok("exportTrace", args("query", q));
+        assertTrue(exported.contains("The trace of " + q + " \"Target Reachable\" (run r1, satisfied; 3 steps) in TAPAAL's trace format"), exported);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode), "exporting a verification trace does not simulate");
+
+        t.ok("startSimulation", Map.of());
+        String imported = t.ok("importTrace", args("text", traceText(exported)));
+        assertTrue(imported.contains("Imported a trace of 3 steps from the text."), imported);
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void theCatalogOffersTheTraceFileTools() {
+        var registry = ToolCatalog.build(TestTabs.workspace(null));
+        assertEquals(SimulatingTools.GROUP, registry.get("exportTrace").group());
+        assertEquals(SimulatingTools.GROUP, registry.get("importTrace").group());
+        assertTrue(ToolCatalog.instructions().contains("exportTrace") && ToolCatalog.instructions().contains("importTrace"));
+    }
+}

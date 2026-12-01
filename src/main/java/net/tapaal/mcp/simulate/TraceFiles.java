@@ -1,0 +1,257 @@
+package net.tapaal.mcp.simulate;
+
+import dk.aau.cs.Messenger;
+import dk.aau.cs.io.NamePurifier;
+import dk.aau.cs.io.TraceImportExport;
+import dk.aau.cs.model.tapn.NetworkMarking;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTraceStep;
+import dk.aau.cs.model.tapn.simulation.TimedArcPetriNetTrace;
+import dk.aau.cs.util.Tuple;
+import dk.aau.cs.verification.TAPNComposer;
+import dk.aau.cs.verification.VerifyTAPN.VerifyTAPNTraceParser;
+import net.tapaal.mcp.model.NetDocument;
+import net.tapaal.mcp.server.McpServer;
+import net.tapaal.mcp.tools.ReadFile;
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.ExportTool;
+import net.tapaal.mcp.tools.reading.ReadingTools;
+import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.verify.QueryOutcome;
+import net.tapaal.mcp.verify.TraceSource;
+import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.animation.Animator;
+
+import java.io.BufferedReader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * exportTrace and importTrace: the simulator's Export trace and Import trace, in TAPAAL's trace file format (the XML of
+ * the verification engines' traces), made and read by TAPAAL's own {@link TraceImportExport}. The export is the
+ * tool's answer and is never written to a file; the import reads text or a file the agent names, refuses what TAPAAL
+ * would answer with an error dialog, and loads the trace into the simulator, where goToStep and fire follow it.
+ */
+public final class TraceFiles {
+    private TraceFiles() {}
+
+    public static List<Tool> all(Workspace workspace, Supplier<TraceSource> traces) {
+        return List.of(
+            new Tool("exportTrace", SimulatingTools.GROUP,
+                "Answers with a trace in TAPAAL's trace file format (.trc: the XML of the verification engines' traces), made "
+                    + "by TAPAAL's Export trace: without query, the simulator's current trace (its whole history, or the loaded "
+                    + "traces), as the simulator's Export trace writes it; with query (and runId), the trace getTrace shows for "
+                    + "that query or workflow analysis, on the net as it is now. The text is NOT saved anywhere: the user can "
+                    + "save it, and importTrace loads it back into the simulator. An export longer than "
+                    + ExportTool.MAX_CHARACTERS + " characters is refused with its size.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"query\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name whose verification trace "
+                    + "to export (for a workflow analysis run, the trace's name); default: the simulator's trace.\"}, "
+                    + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) of the query's trace; default its latest finished run.\"}}, "
+                    + "\"additionalProperties\": false}",
+                ThreadMark.EDT, args -> {
+                    PetriNetTab tab = workspace.selectedTab();
+                    String header = header(tab);
+                    try {
+                        return ToolResult.ok(header + exportTrace(tab, traces.get(), (String) args.get("query"), (String) args.get("runId"),
+                            ExportTool.MAX_CHARACTERS));
+                    } catch (ToolException e) {
+                        throw new ToolException(header + e.getMessage());
+                    }
+                }),
+            new Tool("importTrace", SimulatingTools.GROUP,
+                "Loads a trace in TAPAAL's trace file format into the simulator, as the simulator's Import trace does: give the "
+                    + "file's text as text (e.g. from exportTrace), or path (an absolute path of a .trc file; it is only read, at "
+                    + "most " + ReadFile.MAX_BYTES + " bytes). Needs simulation mode (startSimulation). A trace that does not "
+                    + "parse or does not fit the net (a transition or place it does not have, a step that cannot happen) is "
+                    + "refused with the reason, and nothing changes. The trace replaces the simulation's history, which TAPAAL's "
+                    + "Import trace asks the user about: ask the user before replacing a run they made. Then goToStep follows "
+                    + "the trace. Answers with the trace's length and the state.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"text\": {\"type\": \"string\", \"description\": \"The trace file's text: <trace> (or <trace-list>) with "
+                    + "<transition> and <delay> steps.\"}, "
+                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a trace file to read instead.\"}}, "
+                    + "\"additionalProperties\": false}",
+                ThreadMark.EDT, args -> {
+                    PetriNetTab tab = workspace.selectedTab();
+                    String header = header(tab);
+                    try {
+                        return ToolResult.ok(header + importTrace(tab, (String) args.get("text"), (String) args.get("path")));
+                    } catch (ToolException e) {
+                        throw new ToolException(header + e.getMessage());
+                    }
+                })
+        );
+    }
+
+    private static String header(PetriNetTab tab) {
+        return ReadingTools.header(NetDocument.fromTab(tab));
+    }
+
+    // ---- exportTrace ----
+
+    static String exportTrace(PetriNetTab tab, TraceSource source, String query, String runId, int maxCharacters) throws ToolException {
+        Animator animator = tab.getAnimator();
+        Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
+        TAPNNetworkTrace loaded;
+        NetworkMarking initial;
+        String what;
+        int steps;
+        if (query == null) {
+            if (runId != null) throw new ToolException("runId needs query: the query whose trace to export.");
+            if (!tab.isInAnimationMode()) {
+                throw new ToolException("The net is not in simulation mode, so there is no simulator trace; call startSimulation "
+                    + "first, or give query to export a verification trace.");
+            }
+            // As TAPAAL's Export trace: the loaded traces by name, else the history.
+            if (animator.getTraceMap() != null) {
+                traces.putAll(animator.getTraceMap());
+            } else {
+                traces.put("T1", animator.getActionHistory());
+            }
+            loaded = animator.getTrace();
+            initial = animator.getInitialMarking();
+            steps = animator.getActionHistory().size();
+            what = "The simulator's trace (" + steps + (steps == 1 ? " step" : " steps")
+                + (traces.size() > 1 ? "; " + traces.size() + " traces: " + String.join(", ", traces.keySet()) : "") + ")";
+        } else {
+            QueryOutcome outcome = SimulatingTools.outcome(tab, source, query, runId);
+            // In simulation mode the net's marking is the simulated one; the trace starts from the initial marking.
+            initial = tab.isInAnimationMode() ? animator.getInitialMarking() : tab.network().marking();
+            loaded = SimulatingTools.userTrace(tab, outcome, initial);
+            traces.put("T1", loaded);
+            steps = 0;
+            for (TAPNNetworkTraceStep ignored : loaded) steps++;
+            what = "The trace of " + outcome.queryUid() + " \"" + outcome.queryName() + "\" (run " + outcome.runId()
+                + (outcome.result() == null ? "" : ", " + outcome.result()) + "; " + steps + (steps == 1 ? " step" : " steps") + ")";
+        }
+
+        List<String> notes = new ArrayList<>();
+        String text;
+        try {
+            text = TraceImportExport.prepareTraceStream(tab, ExportTool.collecting(notes), traces, loaded, initial)
+                .toString(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new ToolException("TAPAAL could not export the trace: " + e);
+        }
+        if (text.length() > maxCharacters) {
+            throw new ToolException(what + " is " + text.length() + " characters in TAPAAL's trace format, more than the "
+                + maxCharacters + " exportTrace answers with; read it with getSimulationState or getTrace instead.");
+        }
+        StringBuilder out = new StringBuilder();
+        long lines = text.lines().count();
+        out.append(what).append(" in TAPAAL's trace format: ").append(text.length()).append(" characters, ").append(lines)
+            .append(lines == 1 ? " line" : " lines").append(". Not saved anywhere; the user can save it, and importTrace loads it.\n");
+        for (String note : notes) out.append("Note: ").append(note).append('\n');
+        out.append('\n').append(text);
+        if (!text.endsWith("\n")) out.append('\n');
+        return out.toString();
+    }
+
+    // ---- importTrace ----
+
+    static String importTrace(PetriNetTab tab, String text, String path) throws ToolException {
+        if ((text == null) == (path == null)) throw new ToolException("Give either text (the trace file's text) or path (an absolute file path).");
+        if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.NOT_SIMULATING);
+        String dialog = McpServer.visibleModalDialogTitle();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        Animator animator = tab.getAnimator();
+        if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
+        if (path != null) {
+            text = new String(ReadFile.read(path, "trace file"), StandardCharsets.UTF_8);
+        } else if (text.length() > ReadFile.MAX_BYTES) {
+            throw new ToolException("text is " + text.length() + " characters, more than the " + ReadFile.MAX_BYTES + " this tool reads.");
+        }
+        String source = path != null ? path.strip() : "the text";
+
+        List<String> notes = new ArrayList<>();
+        Messenger messenger = ExportTool.collecting(notes);
+        checkParsable(tab, messenger, text);
+        Tuple<TAPNNetworkTrace, Map<String, TAPNNetworkTrace>> parsed;
+        try {
+            parsed = TraceImportExport.parseTraces(tab, messenger, new BufferedReader(new StringReader(text)));
+        } catch (RuntimeException e) {
+            throw new ToolException("TAPAAL could not import the trace (" + e.getClass().getSimpleName()
+                + (e.getMessage() == null ? "" : ": " + e.getMessage()) + "). Does the trace belong to this net?");
+        }
+        NetworkMarking initial = animator.getInitialMarking();
+        Map<String, TAPNNetworkTrace> all = parsed.value2();
+        for (Map.Entry<String, TAPNNetworkTrace> e : all.entrySet()) {
+            SimulatingTools.Misfit misfit = SimulatingTools.misfit(tab, e.getValue(), initial);
+            if (misfit != null) {
+                throw new ToolException("The trace" + (all.size() > 1 ? " " + e.getKey() : "") + " does not fit the net: step "
+                    + misfit.step() + " fails" + (misfit.reason() == null || misfit.reason().isBlank() ? "" : " (" + misfit.reason() + ")")
+                    + ". Does the trace belong to this net?");
+            }
+        }
+
+        int replaced = animator.getActionHistory().size();
+        animator.reset(true);
+        if (all.size() > 1) {
+            animator.setTrace(parsed.value1(), all);
+        } else {
+            animator.setTrace(parsed.value1());
+        }
+        if (!tab.isInAnimationMode() || animator.getTrace() == null) {
+            throw new ToolException("TAPAAL could not load the trace into the simulator.");
+        }
+        int n = animator.getActionHistory().size();
+        StringBuilder out = new StringBuilder("Imported a trace of " + n + (n == 1 ? " step" : " steps") + " from " + source);
+        if (all.size() > 1) out.append(" (the first of its ").append(all.size()).append(" traces: ").append(String.join(", ", all.keySet())).append(")");
+        out.append(replaced > 0 ? "; it replaced the history of " + replaced + (replaced == 1 ? " step" : " steps") + "." : ".")
+            .append(" goToStep follows it.\n");
+        for (String note : notes) out.append("Note: ").append(note.strip().replaceAll("\\s+", " ")).append('\n');
+        return out.append(new SimulationText(tab).state()).toString();
+    }
+
+    private static final Pattern TRANSITION_ID = Pattern.compile("<transition\\s[^>]*?\\bid=\"([^\"]*)\"");
+    private static final Pattern TOKEN_PLACE = Pattern.compile("<token\\s[^>]*?\\bplace=\"([^\"]*)\"");
+
+    /**
+     * Refuses, with the reason, a text TAPAAL's trace parser finds no trace in, or whose steps name transitions or places
+     * the net does not have; TAPAAL itself then fails with "Does the trace belong to this model?".
+     */
+    private static void checkParsable(PetriNetTab tab, Messenger messenger, String text) throws ToolException {
+        Map<String, TimedArcPetriNetTrace> composed;
+        try {
+            TAPNComposer composer = new TAPNComposer(messenger, tab.getGuiModels(), tab.getLens(), false, true);
+            TimedArcPetriNet model = composer.transformModel(tab.network()).value1();
+            // The names as the parser looks them up (EngineNameResolver), to say which one the net does not have.
+            Matcher t = TRANSITION_ID.matcher(text);
+            while (t.find()) {
+                String id = t.group(1);
+                if (model.getTransitionByName(id) == null && model.getTransitionByName(NamePurifier.purify(id)) == null) {
+                    throw new ToolException("The trace does not belong to this net: it fires transition " + id + ", which the net "
+                        + "does not have (a trace file names a transition by component and name, as exportTrace writes it).");
+                }
+            }
+            Matcher p = TOKEN_PLACE.matcher(text);
+            while (p.find()) {
+                String id = p.group(1);
+                if (model.getPlaceByName(id) == null && model.getPlaceByName(NamePurifier.purify(id)) == null) {
+                    throw new ToolException("The trace does not belong to this net: it consumes a token from place " + id
+                        + ", which the net does not have (a trace file names a place by component and name, as exportTrace writes it).");
+                }
+            }
+            composed = new VerifyTAPNTraceParser(model, tab.getLens().isColored()).parseTraces(new BufferedReader(new StringReader(text)));
+        } catch (RuntimeException e) {
+            throw new ToolException("TAPAAL could not read the trace (" + e.getClass().getSimpleName()
+                + (e.getMessage() == null ? "" : ": " + e.getMessage()) + "). Does the trace belong to this net?");
+        }
+        if (composed == null || composed.isEmpty()) {
+            throw new ToolException("TAPAAL finds no trace in the text: a trace file has a <trace> element (or a <trace-list> of "
+                + "them) with <transition> and <delay> steps, as exportTrace gives it.");
+        }
+    }
+}

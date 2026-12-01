@@ -30,6 +30,7 @@ import org.w3c.dom.DOMException;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
+import dk.aau.cs.Messenger;
 import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
@@ -95,6 +96,23 @@ public class TraceImportExport {
     }
 
     private static ByteArrayOutputStream prepareTraceStream(PetriNetTab tab) throws IOException, ParserConfigurationException, DOMException, TransformerException {
+        Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
+        if (tab.getAnimator().getTraceMap() != null) {
+            traces.putAll(tab.getAnimator().getTraceMap());
+        } else {
+            traces.put("T1", tab.getAnimator().getActionHistory());
+        }
+        return prepareTraceStream(tab, new pipe.gui.MessengerImpl(), traces, tab.getAnimator().getTrace(), tab.network().marking());
+    }
+
+    /**
+     * The trace file of {@code traces} (steps of the net in {@code tab}), as Export trace writes it.
+     *
+     * @param loadedTrace    the loaded trace, whose type says whether it delays forever; may be null
+     * @param initialMarking the marking a colored trace starts from
+     */
+    public static ByteArrayOutputStream prepareTraceStream(PetriNetTab tab, Messenger messenger, Map<String, Iterable<TAPNNetworkTraceStep>> traces,
+                                                           TAPNNetworkTrace loadedTrace, NetworkMarking initialMarking) throws ParserConfigurationException, DOMException, TransformerException {
         Document document;
         Transformer transformer;
         ByteArrayOutputStream os = new ByteArrayOutputStream();
@@ -103,13 +121,6 @@ public class TraceImportExport {
         DocumentBuilderFactory builderFactory = DocumentBuilderFactory.newInstance();
         DocumentBuilder builder = builderFactory.newDocumentBuilder();
         document = builder.newDocument();
-
-        Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
-        if (tab.getAnimator().getTraceMap() != null) {
-            traces.putAll(tab.getAnimator().getTraceMap());
-        } else {
-            traces.put("T1", tab.getAnimator().getActionHistory());
-        }
 
         boolean hasMultipleTraces = traces.size() > 1; 
         
@@ -124,7 +135,7 @@ public class TraceImportExport {
             document.appendChild(traceRootNode);
         }
 
-        TAPNComposer composer = new TAPNComposer(new pipe.gui.MessengerImpl(), tab.getGuiModels(), tab.getLens(), false, true);
+        TAPNComposer composer = new TAPNComposer(messenger, tab.getGuiModels(), tab.getLens(), false, true);
         
         for (Map.Entry<String, Iterable<TAPNNetworkTraceStep>> trace : traces.entrySet()) {
             if (hasMultipleTraces) {
@@ -137,7 +148,6 @@ public class TraceImportExport {
                     trace.getValue().spliterator(), false)
                     .anyMatch(step -> step instanceof TAPNNetworkColoredTransitionStep);
             if (isColoredTrace) {
-                NetworkMarking initialMarking = tab.network().marking();
                 Element initialMarkingElement = initialMarking.toXmlElement(document, composer);
                 traceRootNode.appendChild(initialMarkingElement);
             }
@@ -201,9 +211,8 @@ public class TraceImportExport {
             }
         }
 
-        TAPNNetworkTrace trace = tab.getAnimator().getTrace();
-        boolean isTimedTrace = trace instanceof TimedTAPNNetworkTrace;
-        if (tab.getAnimator().getTrace() != null && isTimedTrace && ((TimedTAPNNetworkTrace)trace).getTraceType() == EG_DELAY_FOREVER) {
+        boolean isTimedTrace = loadedTrace instanceof TimedTAPNNetworkTrace;
+        if (loadedTrace != null && isTimedTrace && ((TimedTAPNNetworkTrace)loadedTrace).getTraceType() == EG_DELAY_FOREVER) {
             Element delayForeverElement = document.createElement("delay");
             traceRootNode.appendChild(delayForeverElement);
             delayForeverElement.setTextContent("forever");
@@ -245,23 +254,13 @@ public class TraceImportExport {
         try {
             BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f)));
 
-            TAPNComposer composer = new TAPNComposer(new pipe.gui.MessengerImpl(), tab.getGuiModels(), tab.getLens(), false, true);
-            Tuple<TimedArcPetriNet, NameMapping> model = composer.transformModel(tab.network());
-            VerifyTAPNTraceParser traceParser = new VerifyTAPNTraceParser(model.value1(), tab.getLens().isColored());
-            Map<String, TimedArcPetriNetTrace> tracesComposed = traceParser.parseTraces(br);
-            TimedArcPetriNetTrace traceComposed = tracesComposed.values().iterator().next();
-            TAPNTraceDecomposer decomposer = new TAPNTraceDecomposer(traceComposed, tab.network(), model.value2());
-
-            Map<String, TAPNNetworkTrace> traces = new LinkedHashMap<>();
-            for (Map.Entry<String, TimedArcPetriNetTrace> entry : tracesComposed.entrySet()) {
-                var entryDecomposer = new TAPNTraceDecomposer(entry.getValue(), tab.network(), model.value2());
-                traces.put(entry.getKey(), entryDecomposer.decompose());
-            }
+            Tuple<TAPNNetworkTrace, Map<String, TAPNNetworkTrace>> parsed = parseTraces(tab, new pipe.gui.MessengerImpl(), br);
+            Map<String, TAPNNetworkTrace> traces = parsed.value2();
 
             if (traces.size() > 1) {
-                animator.setTrace(decomposer.decompose(), traces);
+                animator.setTrace(parsed.value1(), traces);
             } else {
-                animator.setTrace(decomposer.decompose());
+                animator.setTrace(parsed.value1());
             }
         } catch (FileNotFoundException e) {
             // Will never happen
@@ -270,5 +269,25 @@ public class TraceImportExport {
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "Error importing trace. Does the trace belong to this model?", "Error", JOptionPane.ERROR_MESSAGE);
         }
 
+    }
+
+    /**
+     * The traces of a trace file of the net in {@code tab}, as Import trace reads them: the first trace, and all traces by
+     * name. Throws when the file does not parse or does not fit the net.
+     */
+    public static Tuple<TAPNNetworkTrace, Map<String, TAPNNetworkTrace>> parseTraces(PetriNetTab tab, Messenger messenger, BufferedReader br) {
+        TAPNComposer composer = new TAPNComposer(messenger, tab.getGuiModels(), tab.getLens(), false, true);
+        Tuple<TimedArcPetriNet, NameMapping> model = composer.transformModel(tab.network());
+        VerifyTAPNTraceParser traceParser = new VerifyTAPNTraceParser(model.value1(), tab.getLens().isColored());
+        Map<String, TimedArcPetriNetTrace> tracesComposed = traceParser.parseTraces(br);
+        TimedArcPetriNetTrace traceComposed = tracesComposed.values().iterator().next();
+        TAPNTraceDecomposer decomposer = new TAPNTraceDecomposer(traceComposed, tab.network(), model.value2());
+
+        Map<String, TAPNNetworkTrace> traces = new LinkedHashMap<>();
+        for (Map.Entry<String, TimedArcPetriNetTrace> entry : tracesComposed.entrySet()) {
+            var entryDecomposer = new TAPNTraceDecomposer(entry.getValue(), tab.network(), model.value2());
+            traces.put(entry.getKey(), entryDecomposer.decompose());
+        }
+        return new Tuple<>(decomposer.decompose(), traces);
     }
 }

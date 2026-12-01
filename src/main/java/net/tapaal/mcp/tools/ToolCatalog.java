@@ -10,6 +10,7 @@ import net.tapaal.mcp.explain.HighlightTools;
 import net.tapaal.mcp.explain.Highlights;
 import net.tapaal.mcp.explain.ViewTool;
 import net.tapaal.mcp.simulate.SimulatingTools;
+import net.tapaal.mcp.simulate.TraceFiles;
 import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.ExportTool;
@@ -64,6 +65,7 @@ public final class ToolCatalog {
         registry.register(GetTraceTool.tool(workspace, traces));
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
+        for (Tool tool : TraceFiles.all(workspace, traces)) registry.register(tool);
         for (Tool tool : HighlightTools.all(workspace)) registry.register(tool);
         registry.register(ViewTool.tool(workspace));
         return registry;
@@ -94,7 +96,7 @@ public final class ToolCatalog {
             + "net as it was when it "
             + "started, and edits are refused while it runs. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
             + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
-            + "stopSimulation. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
+            + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
             + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
             + "the window or bring an element into view. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "

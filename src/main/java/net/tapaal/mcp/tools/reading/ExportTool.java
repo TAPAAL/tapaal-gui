@@ -26,12 +26,12 @@ import java.util.List;
  * The exportNet tool: TAPAAL's text exports of File > Export (TikZ, PNML, XML Queries), made by the same exporters, as
  * the tool's answer instead of a file. Nothing is written anywhere. It refuses what the GUI refuses (a net too big to be
  * exported, an empty component for TikZ, a net without queries for XML Queries) and gives the GUI's warnings as text.
- * PNG and PostScript (pictures), the simulator's trace export and the batch export are not offered.
+ * PNG and PostScript (pictures) and the batch export are not offered; the simulator's trace export is exportTrace.
  */
 public final class ExportTool {
     static final String TOO_BIG = "The net is too big and cannot be saved or exported.";
     /** The longest text exportNet answers with; a longer export is refused with its size. */
-    static final int MAX_CHARACTERS = 200_000;
+    public static final int MAX_CHARACTERS = 200_000;
     static final String PNML_WARNING = "In the saved PNML all timing information will be lost and the components in the net will be merged into one big net.";
 
     private ExportTool() {}
@@ -181,7 +181,7 @@ public final class ExportTool {
     }
 
     /** A messenger that keeps TAPAAL's messages as notes instead of showing dialogs. */
-    private static Messenger collecting(List<String> notes) {
+    public static Messenger collecting(List<String> notes) {
         return new Messenger() {
             @Override public void displayInfoMessage(String message) { add(message); }
             @Override public void displayInfoMessage(String message, String title) { add(message); }
