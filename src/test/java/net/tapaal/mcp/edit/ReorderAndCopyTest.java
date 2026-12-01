@@ -99,6 +99,9 @@ class ReorderAndCopyTest {
             ok(tab, "[{\"op\": \"delete\", \"target\": \"Receiver\", \"alsoDeleteQueries\": true}]");
             tab.getUndoManager().undo();
             assertEquals(before, order(tab));
+            // the restored component is the one selected in the panel and shown on the canvas
+            assertEquals("Receiver", tab.getTemplateExplorer().getJList().getSelectedValue().model().name());
+            assertEquals("Receiver", tab.currentTemplate().model().name());
             assertTrue(order(tab).startsWith("Sender Receiver MediumNonLossy MediumLossy | Sender Receiver MediumNonLossy MediumLossy |"), order(tab));
             ok(tab, "[{\"op\": \"update\", \"target\": \"MediumLossy\", \"position\": 2}]");
             assertTrue(order(tab).startsWith("Sender MediumLossy Receiver MediumNonLossy | Sender MediumLossy Receiver MediumNonLossy |"), order(tab));

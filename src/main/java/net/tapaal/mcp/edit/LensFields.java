@@ -303,7 +303,7 @@ final class LensFields {
     }
 
     /** "[2,5) for red, [0,3] for (a, 1)", or "none". */
-    private static String intervalsText(List<ColoredTimeInterval> ctis) {
+    static String intervalsText(List<ColoredTimeInterval> ctis) {
         List<String> parts = new ArrayList<>();
         for (ColoredTimeInterval cti : ctis) parts.add(cti.getInterval(true) + " for " + cti.getColor());
         return parts.isEmpty() ? "none" : String.join(", ", parts);

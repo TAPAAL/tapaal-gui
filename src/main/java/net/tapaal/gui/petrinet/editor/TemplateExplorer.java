@@ -699,6 +699,8 @@ public class TemplateExplorer extends JPanel implements SidePane {
 			order.add(index, template.model());
 			parent.network().undoSort(order.toArray(new TimedArcPetriNet[0]));
 			updateTemplateList();
+			// the restored component stays the selected and shown one
+			templateList.setSelectedIndex(index);
 		}
 	}
 

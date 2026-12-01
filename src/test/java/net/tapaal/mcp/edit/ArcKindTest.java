@@ -252,6 +252,21 @@ class ArcKindTest {
     }
 
     @Test
+    void anAddedArcsLineKeepsItsColorIntervalsAfterAKindChange() throws Exception {
+        PetriNetTab tab = TestTabs.load("referendum-timed-colored.tapn");
+        TestTabs.runOnEdt(() -> {
+            String answer = ok(tab, "[{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"voted_no\", \"to\": \"no\", \"as\": \"late\", "
+                + "\"colorIntervals\": [{\"color\": \"Voters4\", \"interval\": \"[1,4)\"}]}, "
+                + "{\"op\": \"update\", \"target\": \"late\", \"kind\": \"transport\", \"to\": \"voted_yes\"}]");
+            TransportArc t = null;
+            for (TransportArc x : tab.allTemplates().iterator().next().model().transportArcs()) t = x;
+            assertNotNull(t);
+            assertTrue(answer.matches("(?s).*\nAdded transport arc " + uid(tab, t) + " \\(voted_no -> no -> voted_yes\\) color intervals [^\n]*for Voters4\\.\n.*"),
+                answer);
+        });
+    }
+
+    @Test
     void anUrgentTransitionsTransportArcCannotEndAtAPlaceWithAnInvariant() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
