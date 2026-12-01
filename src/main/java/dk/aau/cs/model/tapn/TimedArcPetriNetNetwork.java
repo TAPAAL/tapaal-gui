@@ -315,9 +315,19 @@ public class TimedArcPetriNetNetwork {
 
 	public void remove(TimedArcPetriNet tapn) {
 		if (tapn != null) {
+			LocalTimedMarking marking = currentMarking.getMarkingFor(tapn);
 			tapn.setParentNetwork(null);
 			tapns.remove(tapn);
 			currentMarking.removeMarkingFor(tapn);
+			// the component keeps its tokens, so adding it again (undo of a delete, redo of an add) brings them back;
+			// shared places stay in the network's marking
+			if (marking != null) {
+				marking.setNetworkMarking(currentMarking);
+				tapn.setMarking(marking);
+				for (TimedPlace p : tapn.places()) {
+					if (p.isShared()) p.setCurrentMarking(currentMarking);
+				}
+			}
 		}
 	}
 	

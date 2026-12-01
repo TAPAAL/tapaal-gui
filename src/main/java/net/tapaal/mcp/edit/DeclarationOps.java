@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -166,12 +167,19 @@ final class DeclarationOps {
         String name = EditNet.required(op, "name");
         String newName = EditNet.string(op, "newName");
         Object value = op.get("value");
-        if (newName == null && value == null) throw new ToolException("nothing to update; give value or newName.");
+        if (newName == null && value == null && op.get("position") == null) throw new ToolException("nothing to update; give value, newName or position.");
         Constant constant = network.getConstant(name);
         RealConstant real = network.getRealConstant(name);
         if (constant == null && real == null) throw new ToolException("there is no constant `" + name + "`. The constants are " + constantNames() + ".");
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "constant", constant != null ? constant : real);
+        String moved = constant != null
+            ? moveTo(op, "constant", name, new ArrayList<>(network.constants()), constant, c -> false, network::swapConstants,
+                () -> tx.tab().getConstantsPane().showConstants())
+            : moveTo(op, "real constant", name, new ArrayList<>(network.realConstants()), real, c -> false, network::swapRealConstants,
+                () -> tx.tab().getConstantsPane().showConstants());
+        if (moved != null) line(moved);
+        if (onlyPosition(op, "value", "newName")) return;
 
         if (constant != null) {
             LinkedHashSet<Integer> values;
@@ -287,6 +295,45 @@ final class DeclarationOps {
         return false;
     }
 
+    // ---------------------------------------------------------------- order
+
+    /**
+     * Moves {@code element} to `position` (1-based, among the entries of {@code all} not {@code hidden}, as getModel lists
+     * them) with the swaps of the constants panel's up and down buttons, as one undoable command; returns the answer line,
+     * or null when `position` is not given or the element is already there.
+     */
+    private <T> String moveTo(Map<?, ?> op, String kind, String name, List<T> all, T element, Predicate<T> hidden,
+                              MoveInListCommand.Swap swap, Runnable refresh) throws ToolException {
+        Object value = op.get("position");
+        if (value == null) return null;
+        List<Integer> shown = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            if (!hidden.test(all.get(i))) shown.add(i);
+        }
+        if (!(value instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < 1 || n.intValue() > shown.size()) {
+            throw new ToolException("`position` must be a whole number from 1 to " + shown.size() + " (the " + kind + "s in the order getModel lists them), not " + value + ".");
+        }
+        int from = all.indexOf(element);
+        int to = shown.get(n.intValue() - 1);
+        if (from == to) return null;
+        List<T> now = new ArrayList<>(all);
+        now.add(to, now.remove(from));
+        execute(new MoveInListCommand(swap, refresh, from, to));
+        List<String> order = new ArrayList<>();
+        for (T each : now) {
+            if (!hidden.test(each)) order.add(each instanceof ColorType ct ? ct.getName() : each instanceof Variable v ? v.getName()
+                : each instanceof Constant c ? c.name() : ((RealConstant) each).name());
+        }
+        return "Moved " + kind + " " + name + " to position " + n.intValue() + "; the " + kind + "s are now " + String.join(", ", order) + ".";
+    }
+
+    private static boolean onlyPosition(Map<?, ?> op, String... others) {
+        for (String field : others) {
+            if (op.get(field) != null) return false;
+        }
+        return true;
+    }
+
     // ---------------------------------------------------------------- color types
 
     private ConstantsPane.ColorTypesListModel colorTypesList() {
@@ -373,9 +420,14 @@ final class DeclarationOps {
         String newName = EditNet.string(op, "newName");
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "color type", old);
+        // TAPAAL's panel moves any color type up or down; a product type before its parts is fine, as TAPAAL loads them after the others
+        String moved = moveTo(op, "color type", name, network.colorTypes(), old, ct -> ct.equals(ColorType.COLORTYPE_DOT), network::swapColorTypes,
+            () -> colorTypesList().updateName());
+        if (moved != null) line(moved);
+        if (op.get("position") != null && onlyPosition(op, "newName", "colors", "range", "product")) return;
         ColorType updated = buildColorType(op, finalName, old);
         if (updated == null) {
-            if (newName == null) throw new ToolException("nothing to update; give newName, colors, range or product.");
+            if (newName == null) throw new ToolException("nothing to update; give newName, colors, range, product or position.");
             updated = copyAs(old, finalName);
         }
         if (!updated.isProductColorType() && updated.getColorByName(finalName) != null) {
@@ -494,9 +546,12 @@ final class DeclarationOps {
         Variable v = variable(name);
         String newName = EditNet.string(op, "newName");
         String typeName = EditNet.string(op, "type");
-        if (newName == null && typeName == null) throw new ToolException("nothing to update; give newName or type.");
+        if (newName == null && typeName == null && op.get("position") == null) throw new ToolException("nothing to update; give newName, type or position.");
         String finalName = newName != null ? newName : name;
         if (!finalName.equals(name)) checkFree(finalName, "variable", v);
+        String moved = moveTo(op, "variable", name, network.variables(), v, x -> false, network::swapVariables, () -> variablesList().updateName());
+        if (moved != null) line(moved);
+        if (onlyPosition(op, "newName", "type")) return;
         ColorType ct = typeName != null ? variableType(typeName) : v.getColorType();
         if (ct != v.getColorType()) {
             List<String> problems = new ArrayList<>();

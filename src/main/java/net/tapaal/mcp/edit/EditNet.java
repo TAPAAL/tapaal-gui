@@ -58,6 +58,8 @@ import net.tapaal.gui.petrinet.undo.MakePlaceNewSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakePlaceSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakeTransitionNewSharedCommand;
 import net.tapaal.gui.petrinet.undo.MakeTransitionSharedCommand;
+import net.tapaal.gui.petrinet.undo.MoveElementDownCommand;
+import net.tapaal.gui.petrinet.undo.MoveElementUpCommand;
 import net.tapaal.gui.petrinet.undo.RemoveTemplateCommand;
 import net.tapaal.gui.petrinet.undo.RenameSharedPlaceCommand;
 import net.tapaal.gui.petrinet.undo.RenameSharedTransitionCommand;
@@ -138,25 +140,26 @@ public final class EditNet {
 
     static {
         FIELDS.put("addComponent", List.of("name", "as"));
+        FIELDS.put("copyComponent", List.of("target", "name", "as"));
         FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "colorInvariants", "near", "x", "y"));
         FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "near", "x", "y"));
         FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "colorIntervals", "weight", "expression", "as"));
         FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
             "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
-            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to"));
+            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to", "position"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("removeOrphans", List.of("only", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
         FIELDS.put("unshare", List.of("target", "name"));
         FIELDS.put("addConstant", List.of("name", "value", "real"));
-        FIELDS.put("updateConstant", List.of("name", "value", "newName"));
+        FIELDS.put("updateConstant", List.of("name", "value", "newName", "position"));
         FIELDS.put("deleteConstant", List.of("name"));
         FIELDS.put("addColorType", List.of("name", "colors", "range", "product"));
-        FIELDS.put("updateColorType", List.of("name", "newName", "colors", "range", "product"));
+        FIELDS.put("updateColorType", List.of("name", "newName", "colors", "range", "product", "position"));
         FIELDS.put("deleteColorType", List.of("name"));
         FIELDS.put("addVariable", List.of("name", "type"));
-        FIELDS.put("updateVariable", List.of("name", "newName", "type"));
+        FIELDS.put("updateVariable", List.of("name", "newName", "type", "position"));
         FIELDS.put("deleteVariable", List.of("name"));
     }
 
@@ -183,11 +186,15 @@ public final class EditNet {
         + "and names what it removed; share {target, "
         + "sharedName?} makes a place or transition shared (joining an existing shared one of that name); unshare {target, "
         + "name?}; addConstant {name, value: an integer; a real number (or real: true) makes a real constant, stochastic "
-        + "nets only}, updateConstant {name, value?, newName?}, deleteConstant {name} (refused while used). The "
+        + "nets only}, updateConstant {name, value?, newName?, position?}, deleteConstant {name} (refused while used). position (1 = first, "
+        + "in the order getModel lists them) moves a component (update), constant, color type or variable (update*) in its list, "
+        + "as the up and down buttons of TAPAAL's side panels; copyComponent {target, name?, as?} copies a component with all it "
+        + "draws, as the Components panel's Copy (default name: the old name + Copy; TAPAAL has no copy of constants, color "
+        + "types or variables; add them again instead). The "
         + "following lens fields go in addPlace/addTransition/addArc and update. Colored nets only: "
         + "addColorType {name, colors: [\"red\", \"blue\"] | range: [1, 5] | product: [\"Type1\", \"Type2\"]}, "
-        + "updateColorType {name, newName?, colors|range|product?}, deleteColorType {name}, addVariable {name, type}, "
-        + "updateVariable {name, newName?, type?}, deleteVariable {name} (deletes are refused while used); places take type "
+        + "updateColorType {name, newName?, colors|range|product?, position?}, deleteColorType {name}, addVariable {name, type}, "
+        + "updateVariable {name, newName?, type?, position?}, deleteVariable {name} (deletes are refused while used); places take type "
         + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2\" gives an age, a whole number), transitions guard like \"x = red "
         + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"). "
         + "Timed colored nets also take per-color time constraints that override invariant/interval for those colors, each "
@@ -225,7 +232,7 @@ public final class EditNet {
 
     static final String SCHEMA = "{\"type\": \"object\", \"properties\": {\"operations\": {\"type\": \"array\", \"minItems\": 1, "
         + "\"description\": \"The operations, run in order.\", \"items\": {\"type\": \"object\", \"properties\": {"
-        + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"addNote\", \"update\", "
+        + "\"op\": {\"type\": \"string\", \"enum\": [\"addComponent\", \"copyComponent\", \"addPlace\", \"addTransition\", \"addArc\", \"addNote\", \"update\", "
         + "\"delete\", \"removeOrphans\", \"share\", \"unshare\", \"addConstant\", \"updateConstant\", \"deleteConstant\", \"addColorType\", "
         + "\"updateColorType\", \"deleteColorType\", \"addVariable\", \"updateVariable\", \"deleteVariable\"]}, "
         + "\"name\": {\"type\": \"string\", \"description\": \"Name of a new element or declaration, the new name in update and "
@@ -277,6 +284,8 @@ public final class EditNet {
         + "transition weight (stochastic nets): a number > 0, \\\"inf\\\" or a constant name.\"}, "
         + "\"target\": {\"type\": \"string\", \"description\": \"The element to update, delete, share or unshare.\"}, "
         + "\"active\": {\"type\": \"boolean\", \"description\": \"Whether a component is active.\"}, "
+        + "\"position\": {\"type\": \"integer\", \"minimum\": 1, \"description\": \"New place (1 = first) of a component (update), "
+        + "constant, color type or variable (update*) in its list, in the order getModel lists them.\"}, "
         + "\"alsoDeleteQueries\": {\"type\": \"boolean\"}, "
         + "\"only\": {\"type\": \"string\", \"enum\": [\"places\", \"transitions\"], \"description\": \"removeOrphans: remove only "
         + "orphan places or only orphan transitions (default both).\"}, "
@@ -361,6 +370,7 @@ public final class EditNet {
                 lensFields.checkLens(name, op);
                 switch (name) {
                     case "addComponent" -> addComponent(op);
+                    case "copyComponent" -> copyComponent(op);
                     case "addPlace" -> addPlace(op);
                     case "addTransition" -> addTransition(op);
                     case "addArc" -> addArc(op);
@@ -997,6 +1007,38 @@ public final class EditNet {
         report(() -> "Added component " + uid(c) + " " + c.name() + ".", "Added component " + uid(c) + " " + c.name() + " (deleted again later in this call).");
     }
 
+    /** As the Components panel's Copy: Template.copy, named like it (Name + "Copy", then a number) unless a name is given. */
+    private void copyComponent(Map<?, ?> op) throws ToolException {
+        Node node = node(required(op, "target"), ElementResolver.Kind.ELEMENT);
+        if (!(node.element() instanceof TimedArcPetriNet source)) {
+            throw new ToolException("copyComponent copies a component, and `" + string(op, "target") + "` is " + describe(node.element()) + ".");
+        }
+        Template template = template(source).copy();
+        String name = string(op, "name");
+        if (name != null) {
+            if (!COMPONENT_NAME.matcher(name).matches()) {
+                throw new ToolException("`" + name + "` is not a valid component name; names are letters, digits and _, starting with a letter.");
+            }
+            if (network.hasTAPNCalled(name)) throw new ToolException("there is already a component named `" + name + "`.");
+            template.model().setName(name);
+        } else if (network.hasTAPNCalled(template.model().name())) {
+            String base = template.model().name();
+            int i = 2;
+            while (network.hasTAPNCalled(base + i)) i++;
+            template.model().setName(base + i);
+        }
+        TemplateExplorer explorer = tab.getTemplateExplorer();
+        execute(new AddTemplateCommand(explorer, template, tx.document().components().size()));
+        tab.getNameGenerator().add(template.model());
+        tab.getNameGenerator().updateTemplateIndex(template.model().name());
+        TimedArcPetriNet c = template.model();
+        String from = describe(source);
+        defineAs(op, c, null, c.name());
+        report(() -> "Copied " + from + " as component " + uid(c) + " " + c.name() + " (" + c.places().size() + " places, "
+                + c.transitions().size() + " transitions).",
+            "Copied " + from + " as component " + c.name() + " (deleted again later in this call).");
+    }
+
     private void addPlace(Map<?, ?> op) throws ToolException {
         TimedArcPetriNet c = component(string(op, "component"));
         String name = string(op, "name");
@@ -1243,7 +1285,7 @@ public final class EditNet {
         else if (element instanceof TimedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "x", "y",
             "angle", "showName", "nameOffsetX", "nameOffsetY");
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
-        else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active");
+        else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active", "position");
         else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
         else valid = arcFields(element, string(op, "kind"));
         List<String> given = new ArrayList<>();
@@ -1388,6 +1430,24 @@ public final class EditNet {
             execute(new RenameTemplateCommand(tab.getTemplateExplorer(), tab, c, c.name(), name));
             tab.getNameGenerator().updateTemplateIndex(name);
             changes.add("renamed to " + name);
+        }
+        Object position = op.get("position");
+        if (position != null) {
+            List<TimedArcPetriNet> components = tx.document().components();
+            if (!(position instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < 1 || n.intValue() > components.size()) {
+                throw new ToolException("`position` must be a whole number from 1 to " + components.size() + ", not " + position + ".");
+            }
+            int from = components.indexOf(c);
+            int to = n.intValue() - 1;
+            // the Components panel's up and down buttons, one step each
+            for (int i = from; i != to; i += from < to ? 1 : -1) {
+                execute(from < to ? new MoveElementDownCommand(tab.getTemplateExplorer(), i, i + 1) : new MoveElementUpCommand(tab.getTemplateExplorer(), i, i - 1));
+            }
+            if (from != to) {
+                List<String> order = new ArrayList<>();
+                for (TimedArcPetriNet each : tx.document().components()) order.add(each.name());
+                changes.add("moved to position " + n.intValue() + "; the components are now " + String.join(", ", order));
+            }
         }
         Boolean active = bool(op, "active");
         if (active != null && active != c.isActive()) {
