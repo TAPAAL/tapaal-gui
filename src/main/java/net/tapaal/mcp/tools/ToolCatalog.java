@@ -19,6 +19,7 @@ import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.verifying.GetTraceTool;
 import net.tapaal.mcp.tools.workspace.WorkspaceTools;
+import net.tapaal.mcp.verify.BatchVerifying;
 import net.tapaal.mcp.verify.TraceSource;
 import net.tapaal.mcp.verify.VerificationRunner;
 import net.tapaal.mcp.verify.VerifyingTools;
@@ -61,7 +62,9 @@ public final class ToolCatalog {
         registry.register(ImportQueries.tool(workspace));
         registry.register(ReplaceText.tool(workspace));
         for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
-        for (Tool tool : VerifyingTools.all(workspace, new VerificationRunner(workspace))) registry.register(tool);
+        VerificationRunner verifier = new VerificationRunner(workspace);
+        for (Tool tool : VerifyingTools.all(workspace, verifier)) registry.register(tool);
+        registry.register(BatchVerifying.tool(verifier));
         registry.register(GetTraceTool.tool(workspace, traces));
         for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
         for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
@@ -94,7 +97,8 @@ public final class ToolCatalog {
             + "query's extra tokens are enough for an exact answer; analyzeWorkflow checks a workflow net for soundness, "
             + "strong soundness and its minimum and maximum duration, as TAPAAL's workflow analysis does; a run verifies the "
             + "net as it was when it "
-            + "started, and edits are refused while it runs. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
+            + "started, and edits are refused while it runs; batchVerify verifies the queries of model files as TAPAAL's batch "
+            + "processing does. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
             + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
             + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "

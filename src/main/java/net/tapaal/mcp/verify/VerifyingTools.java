@@ -81,7 +81,7 @@ public final class VerifyingTools {
     private static final String WAIT_SCHEMA = "\"waitSeconds\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_WAIT_SECONDS
         + ", \"default\": " + DEFAULT_WAIT_SECONDS + ", \"description\": \"How long to wait for results before answering with what is "
         + "done so far (0 answers at once). The run goes on either way.\"}";
-    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries, unfoldNet, checkBoundedness or analyzeWorkflow.";
+    private static final String RUN_SCHEMA = "\"runId\": {\"type\": \"string\", \"description\": \"The run, e.g. r3, as named by verifyQueries, unfoldNet, checkBoundedness, analyzeWorkflow or batchVerify.";
 
     private VerifyingTools() {}
 
@@ -122,7 +122,8 @@ public final class VerifyingTools {
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
-                    onEdt(workspace::selected); // like every tool: says so when no net is open
+                    // like every tool: says so when no net is open, unless the run is a batch, which needs no net
+                    if (!isBatch(VerificationRunner.latest(), (String) args.get("runId"))) onEdt(workspace::selected);
                     return ToolResult.ok(waitAndRender(withHeader(workspace, () -> findRun((String) args.get("runId"))), waitMillis(args), null));
                 }),
             new Tool("stopVerification", GROUP,
@@ -133,7 +134,7 @@ public final class VerifyingTools {
                 ThreadMark.ENGINE,
                 args -> {
                     String id = (String) args.get("runId");
-                    onEdt(workspace::selected);
+                    if (!isBatch(VerificationRunner.active(), id)) onEdt(workspace::selected);
                     VerificationRunner.Run run = withHeader(workspace, () -> id == null
                         ? VerificationRunner.active().orElseThrow(() -> new ToolException(noRunGoing()))
                         : findRun(id));
@@ -368,6 +369,12 @@ public final class VerifyingTools {
         }
     }
 
+    /** Whether the run {@code id} (or, without id, {@code fallback}) is a batch processing run. */
+    private static boolean isBatch(java.util.Optional<VerificationRunner.Run> fallback, String id) {
+        java.util.Optional<VerificationRunner.Run> run = id == null || id.isBlank() ? fallback : VerificationRunner.run(id.strip());
+        return run.map(VerificationRunner.Run::isBatch).orElse(false);
+    }
+
     private static String noRunGoing() {
         return VerificationRunner.latest().map(r -> "No verification is running; the latest run, " + r.id() + ", has finished. "
             + "Read its results with getVerificationResults " + r.id() + ".").orElse("No verification is running.");
@@ -429,6 +436,7 @@ public final class VerifyingTools {
 
     /** The answer for a run, as in the class comment. Call on the EDT. */
     static String render(VerificationRunner.Run run, String firstLine) throws ToolException {
+        if (run.isBatch()) return BatchVerifying.render(run, firstLine);
         if (run.isUnfolding()) return renderUnfolding(run, firstLine);
         if (run.isBoundednessCheck()) return renderBoundedness(run, firstLine);
         if (run.isWorkflowAnalysis()) return renderWorkflow(run, firstLine);
@@ -664,12 +672,12 @@ public final class VerifyingTools {
     }
 
     @FunctionalInterface
-    private interface EdtCall<T> {
+    interface EdtCall<T> {
         T call() throws ToolException;
     }
 
     /** Runs {@code call} on the EDT and returns its result; its ToolException is rethrown here. */
-    private static <T> T onEdt(EdtCall<T> call) throws ToolException {
+    static <T> T onEdt(EdtCall<T> call) throws ToolException {
         if (SwingUtilities.isEventDispatchThread()) return call.call();
         AtomicReference<T> result = new AtomicReference<>();
         AtomicReference<ToolException> failure = new AtomicReference<>();
