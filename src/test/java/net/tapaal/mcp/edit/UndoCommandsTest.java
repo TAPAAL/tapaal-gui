@@ -139,7 +139,7 @@ class UndoCommandsTest {
             TimedPlaceComponent mediumA = place(sender, "MediumA");
             SharedPlace sharedMediumA = (SharedPlace) mediumA.underlyingPlace();
             LocalTimedPlace local = new LocalTimedPlace(tab.getNameGenerator().getNewPlaceName(net));
-            assertOneUndoableStep(tab, () -> apply(tab, new UnsharePlaceCommand(net, sharedMediumA, local, mediumA)));
+            assertOneUndoableStep(tab, () -> apply(tab, new UnsharePlaceCommand(net, sharedMediumA, local, mediumA, tab.queries())));
             assertFalse(mediumA.underlyingPlace().isShared());
 
             assertOneUndoableStep(tab, () -> apply(tab, new MakePlaceSharedCommand(net, sharedMediumA, local, mediumA, tab)));

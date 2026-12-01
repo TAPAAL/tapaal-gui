@@ -31,6 +31,7 @@ public class MakePlaceNewSharedCommand implements Command {
 	private final Hashtable<TAPNQuery, TAPNQuery> newQueryToOldQueryMapping;
 	private final List<TimedToken> oldTokens;
 	private final PetriNetTab currentTab;
+	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
 	private final SharedPlacesAndTransitionsPanel sharedPanel;
 	private SharedPlace sharedPlace;
 	private final boolean multiShare;
@@ -79,6 +80,7 @@ public class MakePlaceNewSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(sharedPlace);
 		
 		updateQueries(place, sharedPlace);
+		inclusion.apply(currentTab.queries(), place, sharedPlace);
 	}
 
 	@Override
@@ -93,6 +95,7 @@ public class MakePlaceNewSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(place);
 		
 		undoQueryChanges(sharedPlace, place);
+		inclusion.restore();
 	}
 
 	private void updateArcs(TimedPlace toReplace, TimedPlace replacement) {

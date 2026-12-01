@@ -1794,7 +1794,7 @@ public final class EditNet {
             if (element instanceof SharedPlace shared && node.component() == null) {
                 int arcs = 0;
                 for (TimedArcPetriNet c : componentsUsing(shared)) arcs += deleteNode(placeObject(shared, c), template(c));
-                execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
+                execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel(), tab.queries()));
                 line = "Deleted " + what + " from every component" + arcsText(arcs) + ".";
             } else if (element instanceof TimedPlace place) {
                 TimedArcPetriNet c = componentOf(node);
@@ -2124,8 +2124,8 @@ public final class EditNet {
         LocalTimedPlace local = new LocalTimedPlace(temporary, shared.getColorType());
         List<TimedToken> tokens = onlyHere ? new ArrayList<>(shared.tokens()) : List.of();
         ArcExpression marking = shared.getTokensAsExpression();
-        execute(new UnsharePlaceCommand(c, shared, local, object));
-        if (onlyHere) execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel()));
+        execute(new UnsharePlaceCommand(c, shared, local, object, tab.queries()));
+        if (onlyHere) execute(new DeleteSharedPlaceCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedPlacesListModel(), tab.queries()));
         // the local place keeps the shared place's invariants, and its tokens if the shared place is gone
         carryOver(object, tokens, marking, shared.getCtiList(), shared.invariant());
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;

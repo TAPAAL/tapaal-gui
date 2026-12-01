@@ -10,6 +10,7 @@ import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.util.Require;
+import net.tapaal.gui.petrinet.verification.TAPNQuery;
 
 public class UnsharePlaceCommand implements Command {
 	private final SharedPlace sharedPlace;
@@ -19,8 +20,15 @@ public class UnsharePlaceCommand implements Command {
 	private String placeUid;
 	private String sharedUid;
 	private String sharedNewUid;
-		
-	public UnsharePlaceCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent){
+	private final Iterable<TAPNQuery> queries;
+	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
+
+	/**
+	 * {@code queries} are the queries of the tab: when the shared place is used only in this component, the local place
+	 * takes its place in their lists of inclusion places (as it takes over its uid); otherwise the shared place, still
+	 * in the net, stays in them.
+	 */
+	public UnsharePlaceCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, Iterable<TAPNQuery> queries){
 		Require.that(tapn != null, "tapn cannot be null");
 		Require.that(sharedPlace != null, "sharedPlace cannot be null");
 		Require.that(place != null, "timedPlace cannot be null");
@@ -30,10 +38,14 @@ public class UnsharePlaceCommand implements Command {
 		this.sharedPlace = sharedPlace;
 		this.place = place;
 		this.placeComponent = placeComponent;
+		this.queries = queries;
 	}
 	
 	@Override
 	public void redo() {
+		if (onlyHere()) {
+			inclusion.apply(queries, sharedPlace, place);
+		}
 		takeOverUid();
 		updateArcs(sharedPlace, place);
 		
@@ -53,6 +65,17 @@ public class UnsharePlaceCommand implements Command {
 			place.setUid(placeUid);
 			sharedPlace.setUid(sharedUid);
 		}
+		inclusion.restore();
+	}
+
+	/** Whether no other component uses the shared place. */
+	private boolean onlyHere() {
+		TimedArcPetriNetNetwork network = tapn.parentNetwork();
+		if (network == null) return true;
+		for (TimedArcPetriNet other : network.allTemplates()) {
+			if (other != tapn && other.places().contains(sharedPlace)) return false;
+		}
+		return true;
 	}
 
 	/**

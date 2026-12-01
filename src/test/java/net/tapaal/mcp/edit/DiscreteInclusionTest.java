@@ -2,6 +2,7 @@ package net.tapaal.mcp.edit;
 
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.TapnXmlLoader;
+import dk.aau.cs.model.tapn.LocalTimedPlace;
 import dk.aau.cs.model.tapn.TimedPlace;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
@@ -205,7 +206,7 @@ class DiscreteInclusionTest {
     }
 
     @Test
-    void aSharedOrUnsharedInclusionPlaceIsShownAsNoLongerInTheNet() throws Exception {
+    void aSharedOrUnsharedInclusionPlaceFollowsTheChange() throws Exception {
         PetriNetTab tab = TestTabs.load(NET);
         TestTabs.runOnEdt(() -> {
             UndoManager undo = tab.getUndoManager();
@@ -216,32 +217,29 @@ class DiscreteInclusionTest {
             String listed = "[" + uid(tab, senderB) + " Sender.Sender_B, " + uid(tab, senderD) + " Sender.Sender_D]";
             assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + listed), options(tab));
 
-            // sharing the place leaves the local place in TAPAAL's list
+            // sharing the place puts the shared place in its stead
             edit(tab, "{\"op\": \"share\", \"target\": \"Sender.Sender_B\", \"sharedName\": \"Buffer\"}");
-            // EditNet renames the place to the shared name before sharing it
-            String stale = "[former local place Buffer (no longer in the net), " + uid(tab, senderD) + " Sender.Sender_D]";
-            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + stale), options(tab));
-            String other = set(tab, "{\"symmetry\": \"off\"}");
-            assertTrue(other.contains("symmetry on → off"), other);
-            assertEquals(2, q.inclusionPlaces().inclusionPlaces().size()); // other options keep the list as it is
-            undo.undo();
+            TimedPlace buffer = tab.network().getSharedPlaceByName("Buffer");
+            String shared = "[" + uid(tab, buffer) + " Buffer, " + uid(tab, senderD) + " Sender.Sender_D]";
+            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + shared), options(tab));
+            assertSame(buffer, q.inclusionPlaces().inclusionPlaces().get(0));
+
+            // unsharing its only use puts the local place back in its stead
+            edit(tab, "{\"op\": \"unshare\", \"target\": \"Sender.Buffer\"}");
+            assertNull(tab.network().getSharedPlaceByName("Buffer"));
+            TimedPlace local = q.inclusionPlaces().inclusionPlaces().get(0);
+            assertSame(tab.network().getTAPNByName("Sender").getPlaceByName(local.name()), local);
+            assertFalse(line(options(tab), "inclusionPlaces").contains("no longer in the net"), options(tab));
+            undo.undo(); // the unshare
+            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + shared), options(tab));
             undo.undo(); // the share
             assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: " + listed), options(tab));
 
-            // a shared place deleted by unsharing its only use stays in the list too
-            edit(tab, "{\"op\": \"share\", \"target\": \"Sender.Sender_B\", \"sharedName\": \"Buffer\"}");
-            set(tab, "{\"inclusionPlaces\": [\"Buffer\"]}");
-            TimedPlace buffer = tab.network().getSharedPlaceByName("Buffer");
-            String bufferId = uid(tab, buffer);
-            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: [" + bufferId + " Buffer]"), options(tab));
-            edit(tab, "{\"op\": \"unshare\", \"target\": \"Sender.Buffer\"}");
-            assertNull(tab.network().getSharedPlaceByName("Buffer"));
-            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: [Buffer (no longer in the net)]"), options(tab));
+            // a place no longer in the net (as older TAPAAL versions left them) is still shown by name
+            q.inclusionPlaces().inclusionPlaces().add(new LocalTimedPlace("Gone"));
+            assertTrue(line(options(tab), "inclusionPlaces").contains("Gone (no longer in the net)"), options(tab));
             String all = set(tab, "{\"inclusionPlaces\": \"all\"}");
-            assertTrue(all.contains("inclusionPlaces [Buffer (no longer in the net)] → all"), all);
-            undo.undo();
-            undo.undo(); // the unshare
-            assertTrue(line(options(tab), "inclusionPlaces").startsWith("inclusionPlaces: [" + bufferId + " Buffer]"), options(tab));
+            assertTrue(all.contains("(no longer in the net)] → all"), all);
         });
     }
 

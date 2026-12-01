@@ -773,9 +773,9 @@ public final class QueryOptionsTools {
         + "inactive components are left out, as TAPAAL's dialog does, with a note)";
 
     /**
-     * "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. TAPAAL
-     * leaves a place in the list when it is shared, unshared or deleted as a shared place; such a place is shown by name
-     * as no longer in the net.
+     * "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. A place
+     * the list names that is not in the net (left there by older TAPAAL versions, which did not update the list when a
+     * place was shared, unshared or deleted as a shared place) is shown by name as no longer in the net.
      */
     private static String inclusionPlaces(SetQueriesCommand.Inclusion inclusion, Ctx c) {
         if (inclusion.all()) return "all";
