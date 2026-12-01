@@ -260,6 +260,9 @@ class ExportToolTest {
 
     @Test
     void anExportLongerThanTheCapIsRefusedWithItsSize() throws Exception {
+        assertEquals(200_000, ExportTool.MAX_CHARACTERS); // about 50k tokens
+        Tool tool = ToolCatalog.build(TestTabs.workspace(null)).get("exportNet");
+        assertTrue(tool.description().contains("An export longer than 200000 characters is refused with its size"), tool.description());
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
             NetDocument doc = NetDocument.fromTab(tab);
