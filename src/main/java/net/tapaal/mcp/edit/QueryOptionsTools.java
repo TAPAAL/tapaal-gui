@@ -63,7 +63,7 @@ public final class QueryOptionsTools {
     };
     /** Keys whose change makes others change or (un)available: applied first, in this order. */
     private static final List<String> FIRST = List.of("raw", "rawOptions", "trace", "engine", "approximation", "explicit",
-        "tarjan", "timeDarts", "smc.type", "smc.maxGranularity");
+        "tarjan", "timeDarts", "smc.type", "smc.maxGranularity", "discreteInclusion");
 
     static final String GET_DESCRIPTION = "Shows the verification options of one query of the selected net, as TAPAAL's "
         + "query dialog (advanced view) offers them for this net type, query and engine: only the options that apply, one per "
@@ -748,12 +748,30 @@ public final class QueryOptionsTools {
     private static final String INCLUSION_RANGE = "all (every place, TAPAAL's \"Use all places for inclusion checking\"), none, or "
         + "an array of places (ids like p3, names, or Component.Name): the shared places and the places of active components";
 
-    /** "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. */
+    /**
+     * "all", "none" or "[p3 Sender.P0, p9 Medium]": the inclusion places with their ids, in the dialog's order. TAPAAL
+     * leaves a place in the list when it is shared, unshared or deleted as a shared place; such a place is shown by name
+     * as no longer in the net.
+     */
     private static String inclusionPlaces(SetQueriesCommand.Inclusion inclusion, Ctx c) {
         if (inclusion.all()) return "all";
         if (inclusion.places().isEmpty()) return "none";
         List<String> places = new ArrayList<>();
-        for (TimedPlace p : inclusion.places()) places.add(p == null ? "?" : c.ids.of(p) + " " + p);
+        for (TimedPlace p : inclusion.places()) {
+            if (p == null) {
+                places.add("? (no longer in the net)");
+                continue;
+            }
+            String uid;
+            try {
+                uid = c.ids.of(p);
+            } catch (IllegalArgumentException e) { // not a place of the net any more
+                uid = null;
+            }
+            // a local place taken out of its component (shared, deleted) has no component any more
+            String former = p instanceof LocalTimedPlace local && local.model() == null ? "former local place " : "";
+            places.add(uid == null ? former + p + " (no longer in the net)" : uid + " " + p);
+        }
         return "[" + String.join(", ", places) + "]";
     }
 
