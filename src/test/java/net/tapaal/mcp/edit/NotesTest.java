@@ -242,7 +242,7 @@ class NotesTest {
             assertEquals(n, uid(tab, note));
 
             assertTrue(assertRefused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + n + "\", \"tokens\": 2}]}")
-                .contains("a note has no field `tokens` to update; its fields are text, x, y, width, height, border."));
+                .contains("a note has no field `tokens` to update; its fields are text, x, y, width, height, border, background."));
         });
     }
 

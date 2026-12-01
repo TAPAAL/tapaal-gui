@@ -144,10 +144,10 @@ public final class EditNet {
         FIELDS.put("addPlace", List.of("component", "name", "as", "tokens", "invariant", "type", "marking", "colorInvariants", "near", "x", "y"));
         FIELDS.put("addTransition", List.of("component", "name", "as", "urgent", "guard", "distribution", "weight", "firingMode", "controllable", "near", "x", "y"));
         FIELDS.put("addArc", List.of("kind", "from", "to", "via", "interval", "colorIntervals", "weight", "expression", "as"));
-        FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "as"));
+        FIELDS.put("addNote", List.of("component", "text", "x", "y", "width", "height", "border", "background", "as"));
         FIELDS.put("update", List.of("target", "name", "tokens", "invariant", "type", "marking", "colorInvariants", "interval", "colorIntervals",
             "weight", "expression", "urgent", "guard", "distribution", "firingMode", "controllable", "active", "text", "width", "height", "border", "x", "y",
-            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to", "position"));
+            "angle", "showName", "nameOffsetX", "nameOffsetY", "bends", "curvedEnd", "half", "kind", "to", "position", "background"));
         FIELDS.put("delete", List.of("target", "alsoDeleteQueries"));
         FIELDS.put("removeOrphans", List.of("only", "alsoDeleteQueries"));
         FIELDS.put("share", List.of("target", "sharedName"));
@@ -175,11 +175,12 @@ public final class EditNet {
         + "inhibitor arc has no interval), input -> transport with to = the place the tokens move to (an output arc from the "
         + "transition to that place becomes the transport arc's second half; timed nets only), transport -> input splits it into "
         + "an input arc and an output arc (new id, in the answer); output arcs go the other way, so they cannot change kind; "
-        + "the other fields of the same update apply to the new arc (to the input arc after a split); addNote {component?, text, x?, y?, width?, height?, border? (default true)} "
+        + "the other fields of the same update apply to the new arc (to the input arc after a split); addNote {component?, text, x?, y?, width?, height?, border? (default true), background?} "
         + "adds an annotation note (a text box on the canvas; without x and y it goes below the component's drawing; width and height are its "
         + "text area, and the drawn box reaches " + NetSummary.NOTE_FRAME + " further, to (x + width + " + NetSummary.NOTE_FRAME + ", y + height + "
         + NetSummary.NOTE_FRAME + "), shown as \"box to\" in summaries, so place other things past that); update "
-        + "a note (n4) with text, x, y, width, height, border; delete {target, alsoDeleteQueries?} (a place or transition takes its "
+        + "a note (n4) with text, x, y, width, height, border, background (\"solid\", the default, or \"transparent\", as the "
+        + "note's menu; TAPAAL does not keep it when the net is saved); delete {target, alsoDeleteQueries?} (a place or transition takes its "
         + "arcs with it; deleting an element a query or an observation uses is refused unless alsoDeleteQueries is true); "
         + "removeOrphans {only?: \"places\" | \"transitions\", alsoDeleteQueries?} removes the places and transitions without any arcs in every "
         + "component, as the Remove orphan places/transitions buttons of Tools > Net statistics (getModel format statistics counts them), "
@@ -263,6 +264,8 @@ public final class EditNet {
         + "\"width\": {\"type\": \"integer\", \"minimum\": " + Constants.ANNOTATION_MIN_WIDTH + ", \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note width; default fits the text.\"}, "
         + "\"height\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_COORDINATE + ", \"description\": \"Note height; at least what the text needs.\"}, "
         + "\"border\": {\"type\": \"boolean\", \"description\": \"Whether a note has a border.\"}, "
+        + "\"background\": {\"type\": \"string\", \"enum\": [\"solid\", \"transparent\"], \"description\": \"A note's background, "
+        + "as its Solid Background / Transparent menu item (default solid; TAPAAL does not save it in the file).\"}, "
         + "\"tokens\": {\"oneOf\": [{\"type\": \"integer\", \"minimum\": 0, \"maximum\": " + MAX_TOKENS + ", \"description\": \"Number of tokens (age 0).\"}, "
         + "{\"type\": \"array\", \"maxItems\": " + MAX_TOKENS + ", \"items\": {\"type\": \"integer\", \"minimum\": 0}, "
         + "\"description\": \"Token ages as whole numbers, one per token, e.g. [0, 1, 3] (timed nets without colors); each must keep to the place's invariant.\"}]}, "
@@ -1217,10 +1220,12 @@ public final class EditNet {
         new NoteEditCommand.State(text, position.x, position.y, w, h, border).applyTo(note);
         tab.guiModelManager.addAnnotationNote(template(c).guiModel(), note);
         if (at == null) notesToPlace.add(note);
+        // a new note: setting the background directly is undone with the note
+        if (!noteBackground(op, true)) note.changeBackground();
 
         defineAs(op, note, c, null);
         String shortText = NetSummary.noteText(text);
-        report(() -> "Added note " + uid(note) + " \"" + shortText + "\"" + where(c) + " " + NetSummary.noteBox(note) + ".",
+        report(() -> "Added note " + uid(note) + " \"" + shortText + "\"" + where(c) + " " + NetSummary.noteBox(note) + (note.isFilled() ? "" : ", transparent") + ".",
             "Added note \"" + shortText + "\"" + where(c) + " (deleted again later in this call).");
     }
 
@@ -1250,6 +1255,15 @@ public final class EditNet {
         return onGrid(new Point(x != null ? x : current.getOriginalX(), y != null ? y : current.getOriginalY()));
     }
 
+    /** The background given as `background` ("solid" or "transparent") as filled or not, or {@code current} when not given. */
+    private static boolean noteBackground(Map<?, ?> op, boolean current) throws ToolException {
+        Object value = op.get("background");
+        if (value == null) return current;
+        if ("solid".equals(value)) return true;
+        if ("transparent".equals(value)) return false;
+        throw new ToolException("`background` must be \"solid\" or \"transparent\", not `" + value + "`.");
+    }
+
     private void updateNote(Map<?, ?> op, AnnotationNote note, List<String> changes) throws ToolException {
         NoteEditCommand.State old = NoteEditCommand.State.of(note);
         String text = op.get("text") != null ? noteText(op) : old.text();
@@ -1264,6 +1278,11 @@ public final class EditNet {
         else h = old.height();
         NoteEditCommand.State next = new NoteEditCommand.State(text, at != null ? at.x : old.x(), at != null ? at.y : old.y(), w, h,
             border != null ? border : old.border());
+        boolean filled = noteBackground(op, note.isFilled());
+        if (filled != note.isFilled()) {
+            changes.add("background " + (note.isFilled() ? "solid" : "transparent") + " -> " + (filled ? "solid" : "transparent"));
+            execute(new NoteBackgroundCommand(note, filled));
+        }
         if (next.equals(old)) return;
         execute(new NoteEditCommand(note, next));
         if (!next.text().equals(old.text())) changes.add("text -> \"" + NetSummary.noteText(next.text()) + "\"");
@@ -1286,7 +1305,7 @@ public final class EditNet {
             "angle", "showName", "nameOffsetX", "nameOffsetY");
         else if (element instanceof SharedTransition) valid = List.of("name", "urgent", "guard", "distribution", "weight", "firingMode", "controllable");
         else if (element instanceof TimedArcPetriNet) valid = List.of("name", "active", "position");
-        else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border");
+        else if (element instanceof AnnotationNote) valid = List.of("text", "x", "y", "width", "height", "border", "background");
         else valid = arcFields(element, string(op, "kind"));
         List<String> given = new ArrayList<>();
         for (String field : FIELDS.get("update")) {

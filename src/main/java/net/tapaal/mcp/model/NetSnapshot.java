@@ -146,6 +146,7 @@ public final class NetSnapshot {
                 f.put("text", "\"" + NetSummary.noteText(n.getText()) + "\"");
                 f.put("size", n.getNoteWidth() + "x" + n.getNoteHeight());
                 f.put("border", yesNo(n.isShowingBorder()));
+                f.put("background", n.isFilled() ? "solid" : "transparent");
                 s.add(new Entry("note", uid, cid, "\"" + NetSummary.noteText(n.getText()) + "\"", List.of(), f));
                 s.positions.put(uid + "@" + cid, n.getOriginalX() + "," + n.getOriginalY());
             }

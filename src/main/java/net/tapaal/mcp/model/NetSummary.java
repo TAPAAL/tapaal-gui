@@ -335,7 +335,10 @@ public final class NetSummary {
         List<AnnotationNote> notes = notes(c);
         if (!notes.isEmpty()) {
             out.append("Notes (").append(notes.size()).append("):\n");
-            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
+            for (AnnotationNote n : notes) {
+                out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n))
+                    .append(n.isFilled() ? "" : ", transparent").append("\n");
+            }
         }
         return out.toString();
     }
@@ -379,7 +382,10 @@ public final class NetSummary {
         List<AnnotationNote> notes = notes(c);
         if (!notes.isEmpty()) {
             out.append("Notes (").append(notes.size()).append("):\n");
-            for (AnnotationNote n : notes) out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n)).append("\n");
+            for (AnnotationNote n : notes) {
+                out.append("  ").append(ids.of(n)).append(" \"").append(noteText(n.getText())).append("\" ").append(noteBox(n))
+                    .append(n.isFilled() ? "" : ", transparent").append("\n");
+            }
         }
         return out.toString();
     }
