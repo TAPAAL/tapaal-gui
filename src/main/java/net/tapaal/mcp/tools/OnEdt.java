@@ -28,7 +28,10 @@ public final class OnEdt {
             this.after = after;
         }
 
-        /** Whether an EDT part ran them; otherwise the server runs them itself after the tool. */
+        /**
+         * Whether an EDT part ran them and no hook-free part ({@link #callStep}) came after it; otherwise the server
+         * runs {@code after} itself when the tool has returned.
+         */
         public boolean used() {
             return used;
         }
@@ -77,6 +80,18 @@ public final class OnEdt {
      */
     public static <T> T callEvenWithDialog(Call<T> call) throws ToolException {
         return call(call, false);
+    }
+
+    /**
+     * As {@link #callEvenWithDialog}, but without the change-tracking hooks: for the many small parts of a long run
+     * (randomSteps' steps), where a snapshot per part would cost too much. A call cancelled while queued still never
+     * runs. The server then takes its snapshot (its {@code after}) once the tool has returned, so the parts' changes are
+     * the agent's.
+     */
+    public static <T> T callStep(Call<T> call) throws ToolException {
+        Hooks hooks = HOOKS.get();
+        if (hooks != null) hooks.used = false; // the server's after runs at the end
+        return run(call);
     }
 
     private static <T> T call(Call<T> call, boolean refuseWithDialog) throws ToolException {

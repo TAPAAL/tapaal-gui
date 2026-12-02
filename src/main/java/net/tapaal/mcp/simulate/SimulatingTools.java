@@ -215,10 +215,10 @@ public final class SimulatingTools {
         });
         if (needsEngine) {
             // Running the engine to check its version takes a moment; not on the EDT.
-            boolean timed = onEdt(() -> selected.get().getLens().isTimed());
+            boolean timed = onEdtEvenWithDialog(() -> selected.get().getLens().isTimed());
             String problem = VerificationRunner.interactiveEngineProblem(timed);
             if (problem != null) {
-                String h = onEdt(() -> header(selected.get()));
+                String h = onEdtEvenWithDialog(() -> header(selected.get()));
                 throw new ToolException(h + "TAPAAL simulates a colored net with its engine " + (timed ? "verifydtapn" : "verifypn")
                     + ", which cannot be used: " + problem);
             }
@@ -1054,7 +1054,12 @@ public final class SimulatingTools {
             // the step is checked against the trace to show before switching, so a refused step changes nothing
             Map<String, TAPNNetworkTrace> map = tab.getAnimator().getTraceMap();
             TAPNNetworkTrace target = map == null ? null : map.get(name.strip());
-            if (target != null) checkStep(target, target.length(), ((Number) step).intValue());
+            if (target != null) {
+                // switching keeps the current step, and a trace that goes on (loop, delay forever) is extended to it
+                int total = continuesForever(target) ? Math.max(target.length(), tab.getAnimator().getCurrentMarkingIndex())
+                    : target.length();
+                checkStep(target, total, ((Number) step).intValue());
+            }
         }
         String switched = selectTrace(tab, name.strip());
         if (step == null) return switched + new SimulationText(tab).state();
@@ -1209,12 +1214,13 @@ public final class SimulatingTools {
                 // The endpoint was restarted (port or token changed), which cancels the call: no step after it.
                 throw new ToolException("The call was cancelled: TAPAAL's agent endpoint restarted. getSimulationState shows the steps taken.");
             }
-            onEdtEvenWithDialog(() -> {
+            // without the change-tracking hooks: a snapshot per step would cost too much; the server snapshots at the end
+            OnEdt.callStep(() -> {
                 randomStep(workspace, run, maxDelay);
                 return null;
             });
         }
-        return onEdtEvenWithDialog(() -> ToolResult.ok(header(run.tab) + randomStepsAnswer(run)));
+        return OnEdt.callStep(() -> ToolResult.ok(header(run.tab) + randomStepsAnswer(run)));
     }
 
     /** Why the run cannot go on from the live state, or null. */
@@ -1410,7 +1416,7 @@ public final class SimulatingTools {
         return OnEdt.call(call::call);
     }
 
-    /** As {@link #onEdt}, also while TAPAAL shows a modal dialog: the steps of a randomSteps run that has begun. */
+    /** As {@link #onEdt}, also while TAPAAL shows a modal dialog: for parts that only read, so a dialog hides no refusal. */
     private static <T> T onEdtEvenWithDialog(EdtCall<T> call) throws ToolException {
         return OnEdt.callEvenWithDialog(call::call);
     }
