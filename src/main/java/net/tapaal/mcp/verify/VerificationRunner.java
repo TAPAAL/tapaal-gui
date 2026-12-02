@@ -18,11 +18,9 @@ import dk.aau.cs.util.MemoryMonitor;
 import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.BoundednessAnalysisResult;
-import dk.aau.cs.verification.Boundedness;
 import dk.aau.cs.verification.ModelChecker;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.QueryResult;
-import dk.aau.cs.verification.QueryType;
 import dk.aau.cs.verification.Stats;
 import dk.aau.cs.verification.TAPNComposer;
 import dk.aau.cs.verification.VerificationResult;
@@ -33,11 +31,13 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTACPNExporter;
 import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
+import dk.aau.cs.verification.VerifyTAPN.VerifyTAPNIconSelector;
 import dk.aau.cs.util.NameTransformer;
 import net.tapaal.Preferences;
 import net.tapaal.gui.petrinet.TAPNLens;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.resourcemanager.ResourceManager;
 import net.tapaal.gui.petrinet.verification.Verifier;
 import net.tapaal.gui.petrinet.widgets.QueryPane;
 import net.tapaal.mcp.edit.EditTransaction;
@@ -140,8 +140,8 @@ public final class VerificationRunner implements TraceSource {
         private final String id;
         private final WeakReference<PetriNetTab> tab;
         private final String netName;
-        /** The net and queries as TAPAAL saves them, when the run started. */
-        private final String xml;
+        /** The net and queries as TAPAAL saves them, when the run started; null once the run ended. */
+        private String xml;
         private final TAPNLens tabLens;
         private final List<TAPNQuery> userQueries;
         private final QueryOutcome[] outcomes;
@@ -181,6 +181,18 @@ public final class VerificationRunner implements TraceSource {
             this.bound = bound;
             this.workflow = workflow;
             this.batch = batch;
+        }
+
+        /**
+         * Lets go of what only the verification needed (the net as saved, its copy and drawings, the converted
+         * queries), once the run ended: finished runs are kept for their outcomes, which hold their own traces and the
+         * networks those belong to. Called on the run's thread.
+         */
+        private void release() {
+            xml = null;
+            network = null;
+            guiModels.clear();
+            queries.clear();
         }
 
         public String id() { return id; }
@@ -708,6 +720,7 @@ public final class VerificationRunner implements TraceSource {
 
     /** Ends {@code run}: no longer the active run, finished, and its summary in the status bar. */
     private static void end(Run run) {
+        run.release();
         synchronized (LOCK) {
             if (active == run) active = null;
         }
@@ -839,7 +852,7 @@ public final class VerificationRunner implements TraceSource {
         if (traces != null && traceNetwork == run.network) {
             for (TAPNNetworkTrace t : traces.values()) if (t != trace) addColoredMarkings(run, t, initial);
         }
-        return new QueryOutcome(run.id, uid, name, QueryOutcome.Status.FINISHED, describe(result), result.verificationTime(),
+        return new QueryOutcome(run.id, uid, name, QueryOutcome.Status.FINISHED, describe(result, query), result.verificationTime(),
             stats(result, engine), trace, traceNetwork, initial, trace != null && traceNetwork != run.network, null, traces);
     }
 
@@ -923,28 +936,38 @@ public final class VerificationRunner implements TraceSource {
                 run.interactive = null;
             }
             if (engine != null) engine.stopInteractiveMode();
-            if (exported != null) new File(exported.modelFile()).delete();
+            if (exported != null) {
+                File model = new File(exported.modelFile());
+                if (!model.delete() && model.exists()) model.deleteOnExit();
+            }
         }
     }
 
-    /** The answer in a few words: "satisfied", "not satisfied", "probability 0.42 ± 0.01", ... */
-    static String describe(VerificationResult<TAPNNetworkTrace> result) {
+    /**
+     * The answer in a few words: "satisfied", "not satisfied", "probability 0.42 ± 0.01", "simulation finished (3
+     * runs)", ... Whether a qualitative answer is conclusive is decided by TAPAAL's own VerifyTAPNIconSelector, which
+     * picks the icon of TAPAAL's result dialog, so the agent hears inconclusive exactly when the user would see it.
+     */
+    static String describe(VerificationResult<TAPNNetworkTrace> result, TAPNQuery query) {
         QueryResult q = result.getQueryResult();
         if (q == null) return "finished without an answer";
         if (q.isApproximationInconclusive()) return "inconclusive (the approximation could not decide it)";
+        if (query != null && query.getCategory() == TAPNQuery.QueryCategory.SMC && query.isSimulate()) {
+            int runs = result.getTraceMap() != null ? result.getTraceMap().size() : result.getTrace() != null ? 1 : 0;
+            return "simulation finished (" + runs + (runs == 1 ? " run" : " runs")
+                + (runs > 1 && result.getTrace() != null ? "; the first run's trace is kept" : "") + ")";
+        }
         if (q.isQuantitative()) return q.getProbabilityString().replaceFirst("^P = ", "probability ");
         String answer = q.isQuerySatisfied() ? "satisfied" : "not satisfied";
         BoundednessAnalysisResult bounds = q.boundednessAnalysis();
-        if (bounds != null && bounds.boundednessResult() == Boundedness.NotBounded && q.getQuery() != null) {
-            QueryType type = q.queryType();
-            boolean doubtful = type == QueryType.EF && !q.isQuerySatisfied() || type == QueryType.AG && q.isQuerySatisfied();
-            if (doubtful && q.isDiscreteIncludion()) {
-                return "inconclusive: disable discrete inclusion or add extra tokens and verify again";
-            }
-            if (doubtful) {
-                return answer + " for markings with at most " + bounds.totalTokens() + " tokens (" + bounds.usedTokens()
-                    + " were needed): inconclusive; raise the extra tokens and verify again";
-            }
+        if (bounds == null || q.getQuery() == null) return answer;
+        javax.swing.ImageIcon icon = new VerifyTAPNIconSelector().getIconFor(result);
+        if (icon != null && icon == ResourceManager.rerunIcon()) {
+            return "inconclusive: disable discrete inclusion or add extra tokens and verify again";
+        }
+        if (icon != null && icon == ResourceManager.inconclusiveIcon()) {
+            return answer + " for markings with at most " + bounds.totalTokens() + " tokens (" + bounds.usedTokens()
+                + " were needed): inconclusive; raise the extra tokens and verify again";
         }
         return answer;
     }

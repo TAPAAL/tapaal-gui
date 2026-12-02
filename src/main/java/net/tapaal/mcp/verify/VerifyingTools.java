@@ -8,6 +8,7 @@ import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.model.ProblemCollector;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
@@ -18,11 +19,9 @@ import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import pipe.gui.petrinet.PetriNetTab;
 
 import javax.swing.SwingUtilities;
-import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * verifyQueries, getVerificationResults, stopVerification, unfoldNet, checkBoundedness and analyzeWorkflow. They run on the server
@@ -681,29 +680,11 @@ public final class VerifyingTools {
         T call() throws ToolException;
     }
 
-    /** Runs {@code call} on the EDT and returns its result; its ToolException is rethrown here. */
+    /**
+     * Runs {@code call} on the EDT and returns its result; its ToolException is rethrown here. A call cancelled while it
+     * is still queued never runs (OnEdt), so a cancelled startVerification cannot start a run nobody waits for.
+     */
     static <T> T onEdt(EdtCall<T> call) throws ToolException {
-        if (SwingUtilities.isEventDispatchThread()) return call.call();
-        AtomicReference<T> result = new AtomicReference<>();
-        AtomicReference<ToolException> failure = new AtomicReference<>();
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                try {
-                    result.set(call.call());
-                } catch (ToolException e) {
-                    failure.set(e);
-                }
-            });
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ToolException("The call was interrupted.");
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException r) throw r;
-            if (cause instanceof Error err) throw err;
-            throw new IllegalStateException(cause);
-        }
-        if (failure.get() != null) throw failure.get();
-        return result.get();
+        return OnEdt.callEvenWithDialog(call::call);
     }
 }

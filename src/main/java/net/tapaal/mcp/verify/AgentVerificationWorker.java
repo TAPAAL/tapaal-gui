@@ -57,6 +57,8 @@ final class AgentVerificationWorker extends RunVerificationBase {
     protected void done() {
         if (isCancelled()) {
             modelChecker.kill();
+            // stopped before doInBackground began: the files the options made are deleted here (else it deletes them)
+            TempFiles.delete(tempFiles);
             result.completeExceptionally(new CancellationException());
             return;
         }

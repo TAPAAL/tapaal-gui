@@ -198,7 +198,10 @@ final class AgentBoundedness {
             w.execute(options, network, query, settings, lens);
             return w;
         });
-        if (started == null) return; // stopped first
+        if (started == null) { // stopped first
+            dk.aau.cs.util.TempFiles.delete(tempFiles);
+            return;
+        }
 
         VerificationResult<TAPNNetworkTrace> result;
         try {

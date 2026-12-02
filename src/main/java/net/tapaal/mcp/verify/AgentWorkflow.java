@@ -346,7 +346,10 @@ final class AgentWorkflow {
                 query, null);
             return w;
         });
-        if (started == null) return null; // stopped first
+        if (started == null) { // stopped first
+            dk.aau.cs.util.TempFiles.delete(tempFiles);
+            return null;
+        }
         VerificationResult<TAPNNetworkTrace> result;
         try {
             result = started.result.get();
