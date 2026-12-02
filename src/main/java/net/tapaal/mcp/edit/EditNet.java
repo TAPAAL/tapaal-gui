@@ -367,6 +367,8 @@ public final class EditNet {
 
     private void apply(List<?> operations) throws ToolException {
         if (operations.isEmpty()) throw new ToolException("operations is empty; give at least one operation.");
+        Map<TAPNQuery, List<String>> queriesBefore = new LinkedHashMap<>();
+        for (TAPNQuery q : tab.queries()) queriesBefore.put(q, queryText(q));
         for (int i = 0; i < operations.size(); i++) {
             Map<?, ?> op = (Map<?, ?>) operations.get(i);
             String name = String.valueOf(op.get("op"));
@@ -406,6 +408,7 @@ public final class EditNet {
             }
         }
         placeNewElements();
+        reportRewrittenQueries(queriesBefore);
         IdSource ids = tx.ids();
         for (Supplier<String> line : report) {
             try {
@@ -421,6 +424,35 @@ public final class EditNet {
             } catch (IllegalArgumentException deletedAgain) {
                 // added and deleted again in the same call
             }
+        }
+    }
+
+    /** The SMC observations of a query, to see whether an operation rewrote them. */
+    private static String observationsText(TAPNQuery q) {
+        if (q.getSmcSettings() == null) return "";
+        StringBuilder text = new StringBuilder();
+        for (Observation obs : q.getSmcSettings().getObservations()) text.append(obs).append('\n');
+        return text.toString();
+    }
+
+    private static List<String> queryText(TAPNQuery q) {
+        return List.of(String.valueOf(q.getProperty()), observationsText(q));
+    }
+
+    /**
+     * TAPAAL rewrites the queries when a place is renamed, shared or unshared (Sender.P becomes P when P is shared);
+     * says so, so the agent does not have to look.
+     */
+    private void reportRewrittenQueries(Map<TAPNQuery, List<String>> before) {
+        for (TAPNQuery q : tab.queries()) {
+            List<String> old = before.get(q);
+            if (old == null) continue;
+            List<String> now = queryText(q);
+            boolean formula = !old.get(0).equals(now.get(0));
+            boolean observations = !old.get(1).equals(now.get(1));
+            if (!formula && !observations) continue;
+            report.add(() -> "Query " + ids().ofQuery(q) + " \"" + q.getName() + "\" was rewritten to follow the change"
+                + (formula ? ": " + q.getProperty() + (observations ? "; its SMC observations too" : "") : ": its SMC observations") + ".");
         }
     }
 

@@ -244,6 +244,13 @@ public final class BatchVerifying {
                     .append(" | ").append(table.getValueAt(r, 4)).append(" | ").append(table.getValueAt(r, 5)).append('\n');
             }
             if (rows > MAX_ROWS) out.append("(the first ").append(MAX_ROWS).append(" of ").append(rows).append(" results)\n");
+            for (int r = 0; r < rows; r++) {
+                String verdict = String.valueOf(table.getValueAt(r, 3));
+                if ("N/A".equals(String.valueOf(table.getValueAt(r, 5))) && !verdict.startsWith("Error") && !verdict.startsWith("Skipped")) {
+                    out.append("Memory Usage N/A: TAPAAL samples the engine's memory while it runs, and that run ended before it was measured.\n");
+                    break;
+                }
+            }
         }
         if (b.status() != AgentBatch.Status.RUNNING) {
             // TAPAAL's batch lists nothing for a file it cannot read as a net, or one without queries

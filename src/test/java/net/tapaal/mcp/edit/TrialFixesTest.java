@@ -159,6 +159,25 @@ class TrialFixesTest {
     }
 
     @Test
+    void shareUnshareAndRenameSayThatTheyRewroteTheQuery() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        String shared = ok(tab, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"Sender.Sender_C\"}]}").text();
+        assertTrue(shared.contains("\"Violation of Behaviour\" was rewritten to follow the change: "), shared);
+        String formula = tab.queries().iterator().next().getProperty().toString();
+        assertTrue(formula.contains("Sender_C") && !formula.contains("Sender.Sender_C"), formula);
+        assertTrue(shared.contains(formula), shared);
+
+        String unshared = ok(tab, "editNet", "{\"operations\": [{\"op\": \"unshare\", \"target\": \"Sender_C\"}]}").text();
+        assertTrue(unshared.contains("was rewritten to follow the change") && unshared.contains("Sender.Sender_C"), unshared);
+
+        String renamed = ok(tab, "editNet", "{\"operations\": [{\"op\": \"update\", \"target\": \"Sender.Sender_C\", \"name\": \"Waiting\"}]}").text();
+        assertTrue(renamed.contains("was rewritten to follow the change") && renamed.contains("Sender.Waiting"), renamed);
+
+        String untouched = ok(tab, "editNet", "{\"operations\": [{\"op\": \"update\", \"target\": \"Sender.Sender_B\", \"tokens\": 2}]}").text();
+        assertFalse(untouched.contains("rewritten"), untouched);
+    }
+
+    @Test
     void shareAndUnshareKeepTheInvariantAndTokens() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {
