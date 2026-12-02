@@ -18,7 +18,8 @@ class AgentTerminalTest {
     @Test
     void macOsRunsTheAgentInATerminalInstanceOfItsOwn() {
         File script = new File("/tmp/tapaal-agent-1.command");
-        assertEquals(List.of("open", "-n", "-a", "Terminal", script.getAbsolutePath()),
+        assertEquals(List.of("open", "-n", "-a", "Terminal", script.getAbsolutePath(),
+                "--args", "-ApplePersistenceIgnoreState", "YES"),
             AgentTerminal.command("Mac OS X", DIR, "claude", p -> false, script));
         String text = AgentTerminal.macScript(DIR.getAbsolutePath(), "claude");
         assertTrue(text.startsWith("#!/bin/sh\n"), text);

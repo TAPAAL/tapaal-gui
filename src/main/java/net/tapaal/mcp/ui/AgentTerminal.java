@@ -115,8 +115,11 @@ public final class AgentTerminal {
         String dir = folder.getAbsolutePath();
         if (name.contains("mac")) {
             // A Terminal instance of its own (open -n), so that only its window comes forward and TAPAAL stays right
-            // under it; activating the usual instance brings all its windows forward, above TAPAAL.
-            return List.of("open", "-n", "-a", "Terminal", macScript.getAbsolutePath());
+            // under it; activating the usual instance brings all its windows forward, above TAPAAL. The instance
+            // ignores the saved window state, which it would otherwise share with the usual instance and so reopen
+            // copies of the usual instance's windows above TAPAAL.
+            return List.of("open", "-n", "-a", "Terminal", macScript.getAbsolutePath(),
+                "--args", "-ApplePersistenceIgnoreState", "YES");
         }
         if (name.contains("win")) {
             List<String> cmd = new ArrayList<>();
