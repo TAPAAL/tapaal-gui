@@ -149,14 +149,13 @@ final class AgentChatPanel extends JPanel {
             }
         }
     };
-    private final JButton sendButton = new JButton("Send");
     private final JButton stopButton = new JButton("Stop");
     private final JButton dockButton = new JButton();
     /** The header (the agent, its state, Stop, Float or Dock, Close) and the row under the input; they wrap when narrow. */
     final JPanel header = new JPanel();
     final JPanel buttonRow = new JPanel();
     /** Stop, Float or Dock, and Close: one group, never split. */
-    final JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+    final JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
     /** What Close (and Escape, Ctrl+D, exit) does: hides the chat. Set by {@link AgentChat}; tests have no host. */
     Runnable onClose = this::hideWindow;
     /** What Float and Dock do: move the chat to its own window, or back into TAPAAL's window. */
@@ -198,8 +197,10 @@ final class AgentChatPanel extends JPanel {
         headerButtons.add(stopButton);
         headerButtons.add(dockButton);
         headerButtons.add(closeButton);
+        // Room around the buttons, so Close does not touch the panel's edge.
+        headerButtons.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 4));
         header.add(headerButtons);
-        for (JButton b : List.of(stopButton, dockButton, closeButton, copyButton, newButton, sendButton)) {
+        for (JButton b : List.of(stopButton, dockButton, closeButton, copyButton, newButton)) {
             b.putClientProperty("JComponent.sizeVariant", "small"); // smaller on macOS; other looks ignore it
             b.setMargin(new java.awt.Insets(2, 8, 2, 8)); // narrower in the other looks, so the rows fit a narrow chat
         }
@@ -230,7 +231,6 @@ final class AgentChatPanel extends JPanel {
             }
         });
         JScrollPane inputScroll = new JScrollPane(input);
-        sendButton.setToolTipText("Send (Enter); Shift+Enter starts a new line");
         stopButton.setToolTipText("Stop the agent's turn");
 
         closeButton.setToolTipText("Close the chat (also Escape, or typing exit); the agent and the conversation stay until you open it again");
@@ -252,13 +252,11 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        // Under the input, in one row: Copy all and New at the left, Send at the right.
-        JPanel conversation = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        conversation.add(copyButton);
-        conversation.add(newButton);
-        buttonRow.setLayout(new BorderLayout(6, 0));
-        buttonRow.add(conversation, BorderLayout.WEST);
-        buttonRow.add(sendButton, BorderLayout.EAST);
+        input.setToolTipText("Enter sends; Shift+Enter starts a new line");
+        // Under the input: Copy all and New. There is no Send button: Enter sends, as the input's placeholder says.
+        buttonRow.setLayout(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        buttonRow.add(copyButton);
+        buttonRow.add(newButton);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         inputPanel.add(inputScroll, BorderLayout.CENTER);
@@ -271,7 +269,6 @@ final class AgentChatPanel extends JPanel {
         add(scroll, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
 
-        sendButton.addActionListener(e -> send());
         stopButton.addActionListener(e -> session.cancel());
         newButton.addActionListener(e -> newConversation());
         model.addListener(this::scheduleRefresh);
@@ -475,7 +472,6 @@ final class AgentChatPanel extends JPanel {
             default -> UIManager.getColor("Label.foreground");
         });
         boolean running = session.isTurnRunning();
-        sendButton.setEnabled(!running);
         stopButton.setEnabled(running);
 
         List<ChatModel.PlanEntry> plan = model.plan();

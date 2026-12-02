@@ -395,13 +395,13 @@ class AgentChatDockTest {
             panel.setSize(900, 700);
             layOut(panel);
             int wideHeader = panel.header.getHeight();
-            JButton send = button(panel.buttonRow, "Send");
-            assertEquals(panel.buttonRow.getWidth() - panel.buttonRow.getInsets().right, send.getX() + send.getWidth(),
-                "Send at the far right");
+            assertTrue(java.util.Arrays.stream(panel.buttonRow.getComponents())
+                .noneMatch(c -> c instanceof JButton b && b.getText().equals("Send")), "no Send button: Enter sends");
             assertEquals(panel.header.getWidth() - panel.header.getInsets().right,
                 panel.headerButtons.getX() + panel.headerButtons.getWidth(), "Stop, Float and Close at the right");
+            assertTrue(panel.headerButtons.getInsets().right > 0, "Close keeps some room from the edge");
 
-            int narrow = AgentSideArea.MIN_WIDTH - 5; // the area's narrowest, less its drag edge
+            int narrow = AgentSideArea.MIN_WIDTH - 8; // the area's narrowest, less its drag edge
             int needed = panel.buttonRow.getPreferredSize().width;
             for (Component c : panel.header.getComponents()) needed = Math.max(needed, c.getPreferredSize().width);
             Assumptions.assumeTrue(needed <= narrow - 20, "the fonts here make the buttons wider than the narrowest chat: " + needed);
@@ -417,7 +417,6 @@ class AgentChatDockTest {
                 }
             }
             assertEquals(panel.buttonRow.getPreferredSize().height, panel.buttonRow.getHeight(), "the row under the input: one line");
-            assertEquals(panel.buttonRow.getWidth() - panel.buttonRow.getInsets().right, send.getX() + send.getWidth());
             assertEquals(panel.headerButtons.getPreferredSize().width, panel.headerButtons.getWidth(), "the group is never split");
             if (panel.header.getHeight() > wideHeader) {
                 assertTrue(panel.headerButtons.getY() > 0, "the group on a line of its own");

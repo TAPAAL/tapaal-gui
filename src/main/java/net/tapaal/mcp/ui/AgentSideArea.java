@@ -179,16 +179,46 @@ public final class AgentSideArea extends JPanel {
         return (index == 0 ? chatTab : highlightsTab).getText();
     }
 
-    /** The left edge, which the user drags to change the area's width. */
+    /**
+     * The left edge, which the user drags to change the area's width: a divider line along the whole height with grip
+     * dots in the middle, as split panes show, darker while the mouse is over it.
+     */
     private final class Grip extends JComponent {
         private int pressedX;
         private int pressedWidth;
+        private boolean hover;
+
+        @Override
+        protected void paintComponent(java.awt.Graphics g) {
+            java.awt.Color line = javax.swing.UIManager.getColor("Separator.foreground");
+            if (line == null) line = java.awt.Color.GRAY;
+            java.awt.Color dots = hover ? line.darker().darker() : line.darker();
+            int x = getWidth() / 2;
+            g.setColor(hover ? line.darker() : line);
+            g.drawLine(x, 0, x, getHeight());
+            g.setColor(dots);
+            int middle = getHeight() / 2;
+            for (int i = -2; i <= 2; i++) g.fillRect(x - 2, middle + i * 5 - 1, 2, 2);
+            for (int i = -2; i <= 2; i++) g.fillRect(x + 1, middle + i * 5 - 1, 2, 2);
+        }
 
         Grip() {
-            setPreferredSize(new Dimension(5, 0));
+            setPreferredSize(new Dimension(8, 0));
             setCursor(Cursor.getPredefinedCursor(Cursor.W_RESIZE_CURSOR));
             setToolTipText("Drag to make the panel wider or narrower");
             MouseAdapter drag = new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hover = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hover = false;
+                    repaint();
+                }
+
                 @Override
                 public void mousePressed(MouseEvent e) {
                     pressedX = e.getXOnScreen();
