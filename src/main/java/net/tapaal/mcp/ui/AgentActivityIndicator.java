@@ -190,7 +190,10 @@ public final class AgentActivityIndicator {
         JMenuItem stop = new JMenuItem("Stop agent");
         stop.setToolTipText("Every further tool call tells the agent you stopped it; a call already running finishes");
         stop.setEnabled(!a.isStopped());
-        stop.addActionListener(ev -> a.stopAgent());
+        stop.addActionListener(ev -> {
+            a.stopAgent();
+            AgentChatWindow.cancelRunningTurn();
+        });
         menu.add(stop);
         JMenuItem resume = new JMenuItem("Let the agent continue");
         resume.setEnabled(a.isStopped());

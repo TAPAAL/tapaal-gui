@@ -72,6 +72,8 @@ public final class AgentActivityWindow extends JDialog {
     /** Stop agent, or Let the agent continue once it is stopped. */
     private final JButton stopButton = new JButton("Let the agent continue");
     private final CallsModel model = new CallsModel();
+    /** Open AI agent; its tooltip says whether it opens a terminal or the chat panel. */
+    private JButton terminalButton;
 
     /** Shows the window, creating it on first use. */
     public static void showWindow() {
@@ -111,12 +113,11 @@ public final class AgentActivityWindow extends JDialog {
         c.weightx = 0;
         c.anchor = GridBagConstraints.EAST;
         JPanel stopButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JButton terminalButton = new JButton("Open terminal with AI agent");
-        terminalButton.setToolTipText("Open a terminal and start the agent chosen in Connect an AI agent (Tools > Open agent terminal, "
-            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
+        JButton terminalButton = new JButton(AgentLauncher.TITLE);
         terminalButton.addActionListener(e -> {
-            AgentTerminal.open(this);
+            AgentLauncher.open(this);
         });
+        this.terminalButton = terminalButton;
         // As wide as its longer text, so the row does not shift when it toggles.
         stopButton.setPreferredSize(stopButton.getPreferredSize());
         stopButton.setText("Stop agent");
@@ -195,7 +196,12 @@ public final class AgentActivityWindow extends JDialog {
         getRootPane().setDefaultButton(closeButton);
 
         stopButton.addActionListener(e -> {
-            if (activity.isStopped()) activity.letContinue(); else activity.stopAgent();
+            if (activity.isStopped()) {
+                activity.letContinue();
+            } else {
+                activity.stopAgent();
+                AgentChatWindow.cancelRunningTurn();
+            }
         });
         clearButton.addActionListener(e -> activity.clear());
         closeButton.addActionListener(e -> setVisible(false));
@@ -230,6 +236,8 @@ public final class AgentActivityWindow extends JDialog {
         stopButton.setToolTipText(stopped ? "Let the agent's tool calls through again"
             : "Refuse the agent's further tool calls and end its running verification; a call already running finishes");
         model.set(activity.recent());
+        terminalButton.setToolTipText(AgentLauncher.describe() + " (Tools > " + AgentLauncher.TITLE + ", "
+            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
     }
 
     /** A wrapped, muted explanation. */

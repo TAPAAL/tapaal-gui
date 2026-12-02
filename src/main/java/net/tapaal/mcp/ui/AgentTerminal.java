@@ -23,7 +23,7 @@ import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
 
 /**
- * Open terminal (Tools &gt; Open agent terminal, {@link #shortcut()}, and a button in Connect an AI agent): opens the system's terminal in the open net's folder (else the home folder) and starts
+ * Open AI agent in a terminal (Tools &gt; Open AI agent, {@link #shortcut()}, with Run the agent: In a terminal): opens the system's terminal in the open net's folder (else the home folder) and starts
  * the agent chosen in Tools &gt; Connect an AI agent there ({@link AgentSetup#terminalCommand()}), or only the terminal for
  * an agent that does not run in one. The agent must have been connected once with the dialog's setup; no token is put on
  * the command line. On macOS a short launch script is written to the temporary folder; it deletes itself when it runs.
@@ -34,7 +34,7 @@ public final class AgentTerminal {
 
     private AgentTerminal() {}
 
-    /** The shortcut of Open agent terminal: Shift with the menu key (⌘ on macOS, Ctrl elsewhere) and T. */
+    /** The shortcut of Open AI agent: Shift with the menu key (⌘ on macOS, Ctrl elsewhere) and T. */
     public static KeyStroke shortcut() {
         int menuKey;
         try {
@@ -63,7 +63,7 @@ public final class AgentTerminal {
         if (!McpServerController.getInstance().isRunning()) {
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The agent endpoint is off, so an agent started now could not "
                 + "connect to TAPAAL.\nTurn on \"Let AI agents connect\" in Connect an AI agent, then open the terminal again.",
-                "Open agent terminal", JOptionPane.INFORMATION_MESSAGE);
+                AgentLauncher.TITLE, JOptionPane.INFORMATION_MESSAGE);
             ConnectAgentDialog.showDialog();
             return false;
         }

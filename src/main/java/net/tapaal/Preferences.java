@@ -369,6 +369,38 @@ public class Preferences {
 		agentPref.put("agentEndpoint.client", client);
 	}
 
+	/** Whether Open AI agent runs the agent in TAPAAL's chat panel (true) or in a terminal (false, the default). */
+	public boolean getAgentRunsInChat() {
+		return "chat".equals(agentPref.get("agentChat.runIn", "terminal"));
+	}
+
+	public void setAgentRunsInChat(boolean chat) {
+		agentPref.put("agentChat.runIn", chat ? "chat" : "terminal");
+	}
+
+	/** The ACP command the user set for the agent {@code client} (an AgentSetup name), or "" for its default. */
+	public String getAgentAcpCommand(String client) {
+		return agentPref.get("agentChat.command." + client, "");
+	}
+
+	/** Saves the ACP command for {@code client}; "" (or null) goes back to its default. */
+	public void setAgentAcpCommand(String client, String command) {
+		if (command == null || command.isBlank()) {
+			agentPref.remove("agentChat.command." + client);
+		} else {
+			agentPref.put("agentChat.command." + client, command.strip());
+		}
+	}
+
+	/** Whether the chat panel refuses the agent's requests to change files or run commands (default on). */
+	public boolean getAgentRefusesChanges() {
+		return agentPref.getBoolean("agentChat.refuseChanges", true);
+	}
+
+	public void setAgentRefusesChanges(boolean refuse) {
+		agentPref.putBoolean("agentChat.refuseChanges", refuse);
+	}
+
 	/** The bearer token agents must send. Created and saved on first use. */
 	public synchronized String getAgentToken() {
 		String token = agentPref.get("agentEndpoint.token", "");

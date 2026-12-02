@@ -11,6 +11,8 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
@@ -22,6 +24,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -30,6 +33,7 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JRadioButton;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
@@ -45,7 +49,8 @@ import pipe.gui.TAPAALGUI;
 /**
  * Tools &gt; Connect an AI agent: turns the agent endpoint on or off, sets its port, shows how to connect the chosen MCP
  * client ({@link AgentSetup}: Claude Code, Codex CLI, Gemini CLI, Cursor, VS Code or any other; token masked unless Show
- * is on; Copy copies the real one), makes a new token, and tests the connection.
+ * is on; Copy copies the real one), makes a new token, and tests the connection. Run the agent: in a terminal or in
+ * TAPAAL's chat panel (with the agent's ACP command and whether to refuse file changes and commands), and Open AI agent.
  * Non-modal.
  */
 public final class ConnectAgentDialog extends JDialog {
@@ -71,8 +76,15 @@ public final class ConnectAgentDialog extends JDialog {
     private final JLabel statusLabel = new JLabel();
     private final JComboBox<AgentSetup> agentBox = new JComboBox<>(AgentSetup.values());
     private final JLabel instructionsLabel = new JLabel();
-    /** What Open terminal starts, and its shortcut. */
+    /** What Open AI agent does, and its shortcut. */
     private final JLabel terminalHint = new JLabel();
+    private final JRadioButton terminalMode = new JRadioButton("In a terminal");
+    private final JRadioButton chatMode = new JRadioButton("In TAPAAL's chat panel");
+    /** The chat panel's settings, shown while Run the agent is In TAPAAL's chat panel. */
+    private final JPanel chatSettings = new JPanel(new GridBagLayout());
+    private final JTextField acpField = new JTextField(34);
+    private final JLabel acpHint = new JLabel();
+    private final JCheckBox refuseBox = new JCheckBox("Refuse file changes and shell commands");
     private final JTextArea commandField = new JTextArea(2, 60);
     private final JCheckBox showTokenBox = new JCheckBox("Show token");
     private final JLabel testLabel = new JLabel(" ");
@@ -248,10 +260,50 @@ public final class ConnectAgentDialog extends JDialog {
         c.gridy = 5;
         c.fill = GridBagConstraints.NONE;
         c.insets = new Insets(8, 4, 3, 4);
+        JPanel modeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        modeRow.add(new JLabel("Run the agent:"));
+        ButtonGroup modes = new ButtonGroup();
+        modes.add(terminalMode);
+        modes.add(chatMode);
+        terminalMode.setToolTipText("Open AI agent opens a terminal and starts the agent there");
+        chatMode.setToolTipText("Open AI agent opens a chat window in TAPAAL and runs the agent there (Agent Client Protocol)");
+        modeRow.add(terminalMode);
+        modeRow.add(chatMode);
+        claude.add(modeRow, c);
+
+        c.gridy = 6;
+        c.insets = new Insets(0, 4, 3, 4);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        GridBagConstraints cc = new GridBagConstraints();
+        cc.insets = new Insets(2, 22, 2, 4);
+        cc.anchor = GridBagConstraints.WEST;
+        cc.weightx = 1;
+        cc.gridy = 0;
+        JPanel acpRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        acpRow.add(new JLabel("ACP command:"));
+        acpField.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIManager.getFont("Label.font").getSize()));
+        acpField.setToolTipText("The command that starts the agent as an Agent Client Protocol agent, run through your login shell");
+        acpRow.add(acpField);
+        JButton defaultButton = new JButton("Default");
+        defaultButton.setToolTipText("Use the agent's default ACP command");
+        acpRow.add(defaultButton);
+        chatSettings.add(acpRow, cc);
+        cc.gridy = 1;
+        chatSettings.add(acpHint, cc);
+        cc.gridy = 2;
+        refuseBox.setToolTipText("The agent's requests to edit, delete or move files or to run commands are refused at once; "
+            + "TAPAAL's own tools (undoable edits of the open net) are not affected");
+        chatSettings.add(refuseBox, cc);
+        claude.add(chatSettings, c);
+
+        c.gridy = 7;
+        c.fill = GridBagConstraints.NONE;
+        c.insets = new Insets(6, 4, 3, 4);
         JPanel terminalRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JButton terminalButton = new JButton("Open terminal with AI agent");
+        JButton terminalButton = new JButton(AgentLauncher.TITLE);
         terminalButton.addActionListener(e -> {
-            AgentTerminal.open(this); // the setup is done; the agent runs in the terminal
+            saveAcpCommand();
+            AgentLauncher.open(this); // the setup is done; the agent runs in the terminal or the chat panel
         });
         terminalRow.add(terminalButton);
         terminalRow.add(terminalHint);
@@ -296,6 +348,25 @@ public final class ConnectAgentDialog extends JDialog {
             chosen = (AgentSetup) agentBox.getSelectedItem();
             Preferences.getInstance().setAgentClient(chosen.name());
             refresh();
+            AgentChatWindow.settingsChanged();
+        });
+        terminalMode.addActionListener(e -> setRunsInChat(false));
+        chatMode.addActionListener(e -> setRunsInChat(true));
+        acpField.addActionListener(e -> saveAcpCommand());
+        acpField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                saveAcpCommand();
+            }
+        });
+        defaultButton.addActionListener(e -> {
+            Preferences.getInstance().setAgentAcpCommand(chosen.name(), "");
+            refresh();
+            AgentChatWindow.settingsChanged();
+        });
+        refuseBox.addActionListener(e -> {
+            Preferences.getInstance().setAgentRefusesChanges(refuseBox.isSelected());
+            AgentChatWindow.settingsChanged();
         });
         copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
             .setContents(new StringSelection(chosen.snippet(currentPort(), Preferences.getInstance().getAgentToken())), null));
@@ -312,6 +383,23 @@ public final class ConnectAgentDialog extends JDialog {
         portField.setText(String.valueOf(Preferences.getInstance().getAgentPort()));
         pack();
         setLocationRelativeTo(owner);
+    }
+
+    private void setRunsInChat(boolean chat) {
+        Preferences.getInstance().setAgentRunsInChat(chat);
+        refresh();
+    }
+
+    /** Saves the ACP command field for the chosen agent; the default (or nothing) is saved as "use the default". */
+    private void saveAcpCommand() {
+        if (!chosen.runsInChat()) return;
+        String typed = acpField.getText().strip();
+        String saved = Preferences.getInstance().getAgentAcpCommand(chosen.name());
+        String def = chosen.defaultAcpCommand();
+        String value = typed.equals(def) ? "" : typed;
+        if (value.equals(saved)) return;
+        Preferences.getInstance().setAgentAcpCommand(chosen.name(), value);
+        AgentChatWindow.settingsChanged();
     }
 
     /** {@code text} as HTML wrapped to the dialog's text width, so a long message does not widen the dialog. */
@@ -346,6 +434,7 @@ public final class ConnectAgentDialog extends JDialog {
             prefs.setAgentEndpointEnabled(false);
         }
         refresh();
+        AgentChatWindow.settingsChanged();
     }
 
     /** Saves the port and restarts a running endpoint on it. */
@@ -364,6 +453,7 @@ public final class ConnectAgentDialog extends JDialog {
             if (currentPort() != old) showReconnectNotice();
         }
         refresh();
+        AgentChatWindow.settingsChanged();
     }
 
     private void startFromPreferences() {
@@ -393,6 +483,7 @@ public final class ConnectAgentDialog extends JDialog {
         testLabel.setText(" ");
         showReconnectNotice();
         refresh();
+        AgentChatWindow.settingsChanged();
     }
 
     /** Shows {@link #RECONNECT_NOTICE} until the dialog is closed. */
@@ -444,10 +535,22 @@ public final class ConnectAgentDialog extends JDialog {
         String snippet = showTokenBox.isSelected() ? chosen.snippet(port, Preferences.getInstance().getAgentToken()) : chosen.masked(port);
         instructionsLabel.setText(wrapped(chosen.instructions()));
         String shortcut = AgentTerminal.shortcutText(System.getProperty("os.name", ""));
-        terminalHint.setText(wrapped((chosen.terminalCommand() == null
-            ? "Opens a terminal in the open net's folder (" + chosen + " does not run in one)"
-            : "Starts " + chosen.terminalCommand() + " in a terminal in the open net's folder, once it is connected as above")
-            + ". Also Tools > Open agent terminal, " + shortcut + "."));
+        boolean chat = Preferences.getInstance().getAgentRunsInChat();
+        terminalMode.setSelected(!chat);
+        chatMode.setSelected(chat);
+        chatSettings.setVisible(chat);
+        if (!acpField.isFocusOwner()) acpField.setText(chosen.acpCommand());
+        acpField.setEnabled(chosen.runsInChat());
+        String def = chosen.defaultAcpCommand();
+        acpHint.setText(wrapped(!chosen.runsInChat()
+            ? chosen + " is not an Agent Client Protocol agent, so it cannot run in the chat panel; it works In a terminal."
+            : def == null ? "Type the command that starts your agent as an Agent Client Protocol agent."
+            : "Run through your login shell in the open net's folder; the agent gets TAPAAL's endpoint from the chat panel. "
+                + "Default: " + def));
+        refuseBox.setSelected(Preferences.getInstance().getAgentRefusesChanges());
+        String what = AgentLauncher.describe(chosen, chat);
+        if (!chat && chosen.terminalCommand() != null) what += ", once it is connected as above";
+        terminalHint.setText(wrapped(what + ". Also Tools > " + AgentLauncher.TITLE + ", " + shortcut + "."));
         commandField.setText(snippet);
         commandField.setRows(Math.max(2, (int) snippet.lines().count()));
         pack();

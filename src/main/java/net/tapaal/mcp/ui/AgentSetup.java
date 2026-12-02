@@ -1,5 +1,10 @@
 package net.tapaal.mcp.ui;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
+
 /**
  * How to connect each kind of MCP client to TAPAAL's agent endpoint, as shown in the Connect an AI agent dialog: what to
  * do and the command or configuration snippet, for the endpoint's port and token. The endpoint is any MCP client's: an
@@ -93,6 +98,59 @@ public enum AgentSetup {
     /** The command that starts this agent in a terminal ("claude"), or null for one that does not run in a terminal. */
     public String terminalCommand() {
         return command;
+    }
+
+    /** Whether this agent can run in TAPAAL's chat panel (as an Agent Client Protocol agent); Cursor and VS Code cannot. */
+    public boolean runsInChat() {
+        return this != CURSOR && this != VS_CODE;
+    }
+
+    /**
+     * The command that starts this agent as an Agent Client Protocol agent, by default: the ACP adapter when it is
+     * installed, else the adapter through npx. Null for an agent with no default (Cursor, VS Code, Other MCP client).
+     *
+     * @param installed whether a program is installed (on the PATH)
+     */
+    public String defaultAcpCommand(Predicate<String> installed) {
+        return switch (this) {
+            case CLAUDE_CODE -> installed.test("claude-agent-acp") ? "claude-agent-acp" : "npx -y @agentclientprotocol/claude-agent-acp";
+            case CODEX -> installed.test("codex-acp") ? "codex-acp" : "npx -y @agentclientprotocol/codex-acp";
+            case GEMINI_CLI -> "gemini --acp";
+            default -> null;
+        };
+    }
+
+    /** {@link #defaultAcpCommand(Predicate)} for the programs installed on this computer. */
+    public String defaultAcpCommand() {
+        return defaultAcpCommand(AgentSetup::installed);
+    }
+
+    /** The ACP command the chat panel starts this agent with: the user's, else the default; "" when there is none. */
+    public String acpCommand() {
+        String saved = net.tapaal.Preferences.getInstance().getAgentAcpCommand(name());
+        if (!saved.isBlank()) return saved;
+        String def = defaultAcpCommand();
+        return def == null ? "" : def;
+    }
+
+    /** Common folders of installed command line programs, which TAPAAL's own PATH may lack (started from the Dock). */
+    private static final List<String> USUAL_BIN = List.of("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin",
+        "~/.npm-global/bin", "~/.volta/bin", "~/.bun/bin");
+
+    /** Whether {@code program} is on the PATH or in one of the usual folders of installed programs. */
+    static boolean installed(String program) {
+        List<String> dirs = new ArrayList<>();
+        String path = System.getenv("PATH");
+        if (path != null) dirs.addAll(List.of(path.split(File.pathSeparator)));
+        String home = System.getProperty("user.home", "");
+        for (String dir : USUAL_BIN) dirs.add(dir.replace("~", home));
+        for (String dir : dirs) {
+            if (dir.isEmpty()) continue;
+            for (String suffix : List.of("", ".cmd", ".exe")) {
+                if (new File(dir, program + suffix).canExecute()) return true;
+            }
+        }
+        return false;
     }
 
     /** The agent chosen in the dialog (saved in the preferences); Claude Code until one is chosen. */

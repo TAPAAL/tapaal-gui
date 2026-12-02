@@ -1,0 +1,613 @@
+package net.tapaal.mcp.ui;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JEditorPane;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollBar;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.Scrollable;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import javax.swing.event.HyperlinkEvent;
+
+import net.tapaal.Preferences;
+import net.tapaal.mcp.acp.AcpSession;
+import net.tapaal.mcp.acp.ChatFormat;
+import net.tapaal.mcp.acp.ChatModel;
+import net.tapaal.mcp.acp.ChatModel.Item;
+import net.tapaal.mcp.explain.ViewTool;
+import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.tools.reading.GuiWorkspace;
+
+/**
+ * The AI agent chat panel's content: the agent and its state, the transcript, the plan and the input, over a
+ * {@link ChatModel} and its {@link AcpSession}. Shown by {@link AgentChatWindow}. Call on the EDT.
+ */
+final class AgentChatPanel extends JPanel {
+    private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
+    private static final Color REFUSED_COLOR = new Color(0xB2, 0x5E, 0x00);
+    private static final Color READY_COLOR = new Color(0x1B, 0x7A, 0x2E);
+    private static final Color WORKING_COLOR = new Color(0x15, 0x65, 0xC0);
+    private static final Color ACCENT = new Color(0x15, 0x65, 0xC0);
+
+    private final ChatModel model;
+    private final AcpSession session;
+    /** What the running agent was started for (agent, command, endpoint); a change restarts it. */
+    private String startedFor;
+    private String lastProblem;
+    private boolean refreshPending;
+
+    private final JLabel nameLabel = new JLabel();
+    private final JLabel stateLabel = new JLabel();
+    private final Transcript transcript = new Transcript();
+    private final JScrollPane scroll = new JScrollPane(transcript);
+    private final List<View> views = new ArrayList<>();
+    private final JTextArea planArea = textArea("", null);
+    private final JPanel planPanel = new JPanel(new BorderLayout());
+    private final JTextArea input = new JTextArea(3, 40);
+    private final JButton sendButton = new JButton("Send");
+    private final JButton stopButton = new JButton("Stop");
+    /** The ids the transcript links, per refresh (looked up once each). */
+    private Predicate<String> isId = id -> false;
+
+    AgentChatPanel(ChatModel model, AcpSession session) {
+        super(new BorderLayout());
+        this.model = model;
+        this.session = session;
+
+        // Header: the agent and its state, and New conversation.
+        JPanel header = new JPanel(new BorderLayout(8, 0));
+        header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
+        nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
+        nameLabel.putClientProperty("html.disable", Boolean.TRUE);
+        JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        title.add(nameLabel);
+        title.add(stateLabel);
+        JButton newButton = new JButton("New conversation");
+        newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
+        header.add(title, BorderLayout.CENTER);
+        header.add(newButton, BorderLayout.EAST);
+
+        scroll.setBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, Color.LIGHT_GRAY));
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+
+        // The plan, when the agent has one, above the input.
+        JLabel planTitle = new JLabel("Plan");
+        planTitle.setFont(planTitle.getFont().deriveFont(Font.BOLD));
+        planPanel.setBorder(BorderFactory.createEmptyBorder(4, 10, 0, 10));
+        planPanel.add(planTitle, BorderLayout.NORTH);
+        planPanel.add(planArea, BorderLayout.CENTER);
+        planPanel.setVisible(false);
+
+        // Input: Enter sends, Shift+Enter a new line.
+        input.setLineWrap(true);
+        input.setWrapStyleWord(true);
+        input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "tapaal-send");
+        input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break");
+        input.getActionMap().put("tapaal-send", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                send();
+            }
+        });
+        JScrollPane inputScroll = new JScrollPane(input);
+        sendButton.setToolTipText("Send the message (Enter); Shift+Enter starts a new line");
+        stopButton.setToolTipText("Stop the agent's turn");
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        actions.add(stopButton);
+        actions.add(sendButton);
+        JLabel hint = new JLabel("Ids like p6 or t3 show the element in the net. The conversation is not saved.");
+        hint.setFont(hint.getFont().deriveFont(hint.getFont().getSize2D() - 1f));
+        Color muted = UIManager.getColor("Label.disabledForeground");
+        if (muted != null) hint.setForeground(muted.darker());
+        JPanel below = new JPanel(new BorderLayout(6, 0));
+        below.add(hint, BorderLayout.CENTER);
+        below.add(actions, BorderLayout.EAST);
+        JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
+        inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
+        inputPanel.add(inputScroll, BorderLayout.CENTER);
+        inputPanel.add(below, BorderLayout.SOUTH);
+        JPanel south = new JPanel(new BorderLayout());
+        south.add(planPanel, BorderLayout.NORTH);
+        south.add(inputPanel, BorderLayout.CENTER);
+
+        add(header, BorderLayout.NORTH);
+        add(scroll, BorderLayout.CENTER);
+        add(south, BorderLayout.SOUTH);
+
+        sendButton.addActionListener(e -> send());
+        stopButton.addActionListener(e -> session.cancel());
+        newButton.addActionListener(e -> newConversation());
+        model.addListener(this::scheduleRefresh);
+        refresh();
+    }
+
+    /** Focuses the input. */
+    void focusInput() {
+        input.requestFocusInWindow();
+    }
+
+    /**
+     * The settings changed: a running agent started with another agent, command, port or token ends (and starts again
+     * when {@code restart}); the refusal setting applies at once.
+     */
+    void settingsChanged(boolean restart) {
+        session.setRefuseChanges(Preferences.getInstance().getAgentRefusesChanges());
+        if (session.isAlive() && !settingsKey().equals(startedFor)) {
+            session.close();
+            model.addNote(ChatModel.Note.Level.INFO, "The agent's settings changed, so it was stopped.", null);
+            if (restart) startIfNeeded(false);
+        }
+    }
+
+    /** The settings the agent runs with, compared to tell when it must start again. Never shown. */
+    private String settingsKey() {
+        AgentSetup agent = AgentSetup.chosen();
+        McpServerController controller = McpServerController.getInstance();
+        return agent.name() + "\n" + agent.acpCommand() + "\n" + controller.url() + "\n" + Preferences.getInstance().getAgentToken();
+    }
+
+    /**
+     * Starts the agent unless it runs. Without {@code evenAfterError} an agent that failed is not started again (the
+     * user sends a message or starts a new conversation for that).
+     */
+    void startIfNeeded(boolean evenAfterError) {
+        if (session.isAlive()) return;
+        if (!evenAfterError && model.state() == ChatModel.State.ERROR) return;
+        AgentSetup agent = AgentSetup.chosen();
+        String problem = null;
+        if (!agent.runsInChat()) {
+            problem = agent + " cannot run in TAPAAL's chat panel. Choose another agent in Tools > Connect an AI agent, "
+                + "or set Run the agent to In a terminal there.";
+        } else if (agent.acpCommand().isBlank()) {
+            problem = "Type the ACP command that starts your agent in Tools > Connect an AI agent (Run the agent: In "
+                + "TAPAAL's chat panel).";
+        } else if (!McpServerController.getInstance().isRunning()) {
+            problem = "The agent endpoint is off. Turn on \"Let AI agents connect\" in Tools > Connect an AI agent.";
+        }
+        if (problem != null) {
+            if (!problem.equals(lastProblem)) model.addNote(ChatModel.Note.Level.ERROR, problem, null);
+            lastProblem = problem;
+            model.setAgentName(agent.toString());
+            model.setState(ChatModel.State.STOPPED);
+            return;
+        }
+        lastProblem = null;
+        Preferences prefs = Preferences.getInstance();
+        startedFor = settingsKey();
+        session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
+            agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges()));
+    }
+
+    private void send() {
+        String text = input.getText().strip();
+        if (text.isEmpty() || session.isTurnRunning()) return;
+        if (!session.isAlive()) startIfNeeded(true);
+        if (session.prompt(text)) input.setText("");
+    }
+
+    private void newConversation() {
+        lastProblem = null;
+        if (session.isAlive() && settingsKey().equals(startedFor)) {
+            session.newConversation();
+        } else {
+            session.close();
+            model.clear();
+            startIfNeeded(true);
+        }
+        focusInput();
+    }
+
+    private void scheduleRefresh() {
+        if (refreshPending) return;
+        refreshPending = true;
+        SwingUtilities.invokeLater(() -> {
+            refreshPending = false;
+            refresh();
+        });
+    }
+
+    void refresh() {
+        String name = model.agentName();
+        nameLabel.setText(name.isEmpty() ? AgentSetup.chosen().toString() : name);
+        ChatModel.State state = model.state();
+        stateLabel.setText(state.toString());
+        stateLabel.setForeground(switch (state) {
+            case READY -> READY_COLOR;
+            case WORKING -> WORKING_COLOR;
+            case ERROR -> ERROR_COLOR;
+            default -> UIManager.getColor("Label.foreground");
+        });
+        boolean running = session.isTurnRunning();
+        sendButton.setEnabled(!running);
+        stopButton.setEnabled(running);
+
+        List<ChatModel.PlanEntry> plan = model.plan();
+        planPanel.setVisible(!plan.isEmpty());
+        StringBuilder planText = new StringBuilder();
+        for (ChatModel.PlanEntry e : plan) {
+            if (planText.length() > 0) planText.append('\n');
+            planText.append(switch (e.status()) {
+                case "completed" -> "✓ ";
+                case "in_progress" -> "◐ ";
+                default -> "○ ";
+            }).append(model.text(e));
+        }
+        planArea.setText(planText.toString());
+
+        Map<String, Boolean> known = new HashMap<>();
+        GuiWorkspace ws = new GuiWorkspace();
+        isId = id -> known.computeIfAbsent(id, i -> ViewTool.hasId(ws, i));
+        List<Item> items = model.items();
+        if (items.size() < views.size() || !views.isEmpty() && views.get(0).item != items.get(0)) {
+            transcript.removeAll();
+            views.clear();
+        }
+        JScrollBar bar = scroll.getVerticalScrollBar();
+        boolean atBottom = bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - 24;
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            if (i < views.size()) {
+                View v = views.get(i);
+                if (v.version != item.version()) v.show();
+            } else {
+                View v = viewOf(item);
+                v.show();
+                views.add(v);
+                transcript.add(v.row);
+            }
+        }
+        transcript.revalidate();
+        transcript.repaint();
+        // Follow the conversation, unless the user scrolled up to read.
+        if (atBottom) SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum()));
+    }
+
+    // The transcript's entries.
+
+    /** The transcript's panel: as wide as the window, as tall as its entries. */
+    private static final class Transcript extends JPanel implements Scrollable {
+        Transcript() {
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return Math.max(16, visible.height - 32);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
+    }
+
+    /** One entry's row: never taller than it needs. */
+    private static final class Row extends JPanel {
+        Row() {
+            super(new BorderLayout(0, 2));
+            setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            setAlignmentX(LEFT_ALIGNMENT);
+        }
+
+        @Override
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+    }
+
+    /** The view of one item; {@link #show} draws it again from the model. */
+    private abstract class View {
+        final Item item;
+        final Row row = new Row();
+        int version = -1;
+
+        View(Item item) {
+            this.item = item;
+        }
+
+        void show() {
+            version = item.version();
+            draw();
+            row.revalidate();
+        }
+
+        abstract void draw();
+    }
+
+    private View viewOf(Item item) {
+        if (item instanceof ChatModel.UserMessage) return new MessageView(item, true);
+        if (item instanceof ChatModel.AgentMessage) return new MessageView(item, false);
+        if (item instanceof ChatModel.Thought) return new ExpandableView(item, "Thinking", true);
+        if (item instanceof ChatModel.ToolCall) return new ExpandableView(item, null, false);
+        if (item instanceof ChatModel.Note) return new NoteView(item);
+        if (item instanceof ChatModel.Permission p) return new PermissionView(p);
+        if (item instanceof ChatModel.AuthRequest a) return new AuthView(a);
+        return new NoteView(item);
+    }
+
+    /** A message: the user's (marked at the left) or the agent's, formatted, with ids as links. */
+    private final class MessageView extends View {
+        private final JEditorPane pane = new JEditorPane();
+
+        MessageView(Item item, boolean user) {
+            super(item);
+            pane.setContentType("text/html");
+            pane.setEditable(false);
+            pane.setOpaque(false);
+            pane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
+            pane.setFont(UIManager.getFont("Label.font"));
+            pane.addHyperlinkListener(e -> {
+                if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED && e.getDescription() != null
+                    && e.getDescription().startsWith(ChatFormat.LINK_PREFIX)) {
+                    ViewTool.showId(new GuiWorkspace(), e.getDescription().substring(ChatFormat.LINK_PREFIX.length()));
+                }
+            });
+            if (user) {
+                row.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0),
+                    BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0, ACCENT),
+                        BorderFactory.createEmptyBorder(0, 8, 0, 0))));
+                JLabel who = new JLabel("You");
+                who.setFont(who.getFont().deriveFont(Font.BOLD));
+                row.add(who, BorderLayout.NORTH);
+            }
+            row.add(pane, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            pane.setText("<html><body>" + ChatFormat.toHtml(model.text(item), isId) + "</body></html>");
+        }
+    }
+
+    /** A thought or a tool call: one line, which shows the rest when clicked. */
+    private final class ExpandableView extends View {
+        private final JLabel line = new JLabel();
+        private final JTextArea detail;
+        private final String prefix;
+        private final boolean thought;
+        private boolean open;
+
+        ExpandableView(Item item, String prefix, boolean thought) {
+            super(item);
+            this.prefix = prefix;
+            this.thought = thought;
+            line.putClientProperty("html.disable", Boolean.TRUE);
+            line.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            Color grey = UIManager.getColor("Label.disabledForeground");
+            if (thought && grey != null) line.setForeground(grey);
+            detail = textArea("", thought ? grey : null);
+            if (!thought) detail.setFont(new Font(Font.MONOSPACED, Font.PLAIN, line.getFont().getSize() - 1));
+            detail.setBorder(BorderFactory.createEmptyBorder(2, 18, 2, 0));
+            detail.setVisible(false);
+            line.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    open = !open;
+                    show();
+                    transcript.revalidate();
+                }
+            });
+            row.add(line, BorderLayout.NORTH);
+            row.add(detail, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            String full = thought ? model.text(item) : model.detail(item);
+            boolean more = !full.isBlank();
+            String arrow = more ? (open ? "▾ " : "▸ ") : "   ";
+            if (thought) {
+                String first = full.strip().lines().findFirst().orElse("");
+                if (first.length() > 90) first = first.substring(0, 90) + "…";
+                line.setText(arrow + prefix + (open ? "" : ": " + first));
+            } else {
+                ChatModel.ToolCall call = (ChatModel.ToolCall) item;
+                String mark = switch (call.status()) {
+                    case "completed" -> "✓";
+                    case "failed" -> "✗";
+                    case "in_progress" -> "◐";
+                    default -> "○";
+                };
+                line.setText(arrow + mark + " " + model.text(item));
+                line.setForeground("failed".equals(call.status()) ? ERROR_COLOR : UIManager.getColor("Label.foreground"));
+                line.setToolTipText(statusText(call.status()));
+            }
+            detail.setText(full);
+            detail.setVisible(open && more);
+        }
+    }
+
+    private static String statusText(String status) {
+        return switch (status) {
+            case "completed" -> "Done";
+            case "failed" -> "Failed";
+            case "in_progress" -> "Running";
+            default -> "Waiting";
+        };
+    }
+
+    /** TAPAAL's note: an error (with the agent's last output to show), a refusal or information. */
+    private final class NoteView extends View {
+        private final JTextArea text;
+        private final JTextArea detail;
+        private final JButton toggle = new JButton("Show the agent's last output");
+
+        NoteView(Item item) {
+            super(item);
+            Color color = UIManager.getColor("Label.foreground");
+            if (item instanceof ChatModel.Note n) {
+                color = switch (n.level()) {
+                    case ERROR -> ERROR_COLOR;
+                    case REFUSED -> REFUSED_COLOR;
+                    default -> UIManager.getColor("Label.disabledForeground") == null ? Color.GRAY
+                        : UIManager.getColor("Label.disabledForeground").darker();
+                };
+            }
+            text = textArea("", color);
+            detail = textArea("", null);
+            detail.setFont(new Font(Font.MONOSPACED, Font.PLAIN, text.getFont().getSize() - 1));
+            detail.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Color.GRAY),
+                BorderFactory.createEmptyBorder(4, 6, 4, 6)));
+            detail.setVisible(false);
+            toggle.addActionListener(e -> {
+                detail.setVisible(!detail.isVisible());
+                toggle.setText(detail.isVisible() ? "Hide the agent's last output" : "Show the agent's last output");
+                row.revalidate();
+                transcript.revalidate();
+            });
+            JPanel south = new JPanel(new BorderLayout(0, 4));
+            south.setOpaque(false);
+            JPanel button = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            button.add(toggle);
+            south.add(button, BorderLayout.NORTH);
+            south.add(detail, BorderLayout.CENTER);
+            row.add(text, BorderLayout.NORTH);
+            row.add(south, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            text.setText(model.text(item));
+            String more = model.detail(item);
+            detail.setText(more);
+            toggle.setVisible(!more.isBlank());
+        }
+    }
+
+    /** The agent asks to run a tool call: its options as buttons, then the answer. */
+    private final class PermissionView extends View {
+        private final ChatModel.Permission permission;
+        private final JTextArea text = textArea("", null);
+        private final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+
+        PermissionView(ChatModel.Permission permission) {
+            super(permission);
+            this.permission = permission;
+            JPanel card = new JPanel(new BorderLayout(0, 6));
+            card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ACCENT),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+            card.add(text, BorderLayout.NORTH);
+            card.add(buttons, BorderLayout.CENTER);
+            row.add(card, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            text.setText("The agent asks to run: " + model.text(permission));
+            buttons.removeAll();
+            if (permission.answer() != null) {
+                JLabel answer = new JLabel("Answered: " + permission.answer());
+                answer.putClientProperty("html.disable", Boolean.TRUE);
+                buttons.add(answer);
+            } else {
+                for (ChatModel.Option option : permission.options()) {
+                    JButton b = new JButton(option.name());
+                    b.putClientProperty("html.disable", Boolean.TRUE);
+                    b.addActionListener(e -> session.answer(permission, option));
+                    buttons.add(b);
+                }
+            }
+            buttons.revalidate();
+        }
+    }
+
+    /** The agent needs the user to log in: its own login methods as buttons, terminal ones explained. */
+    private final class AuthView extends View {
+        private final ChatModel.AuthRequest request;
+        private final JPanel content = new JPanel();
+
+        AuthView(ChatModel.AuthRequest request) {
+            super(request);
+            this.request = request;
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            content.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ACCENT),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+            row.add(content, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            content.removeAll();
+            content.add(left(textArea(request.done() ? "Logging in…" : "The agent needs you to log in first.", null)));
+            if (!request.done()) {
+                for (ChatModel.AuthMethod method : request.methods()) {
+                    if (method.terminal()) {
+                        content.add(left(textArea(method.name() + ": log in with the agent in a terminal (in Tools > "
+                            + "Connect an AI agent, set Run the agent to In a terminal and open it), then come back and start "
+                            + "a new conversation.", null)));
+                    } else {
+                        JButton b = new JButton(method.name());
+                        b.putClientProperty("html.disable", Boolean.TRUE);
+                        if (!method.description().isBlank()) b.setToolTipText(method.description());
+                        b.addActionListener(e -> session.authenticate(request, method));
+                        JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
+                        line.add(b);
+                        content.add(left(line));
+                    }
+                }
+            }
+            content.revalidate();
+        }
+    }
+
+    private static JComponent left(JComponent c) {
+        c.setAlignmentX(LEFT_ALIGNMENT);
+        return c;
+    }
+
+    /** A read-only, wrapping text (never HTML), in {@code color} or the label color. */
+    private static JTextArea textArea(String text, Color color) {
+        JTextArea area = new JTextArea(text);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setOpaque(false);
+        area.setBorder(BorderFactory.createEmptyBorder());
+        area.setFont(UIManager.getFont("Label.font"));
+        area.setForeground(color != null ? color : UIManager.getColor("Label.foreground"));
+        return area;
+    }
+}
