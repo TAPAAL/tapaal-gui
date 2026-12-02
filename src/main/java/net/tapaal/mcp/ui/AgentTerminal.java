@@ -26,7 +26,7 @@ import pipe.gui.petrinet.PetriNetTab;
  * Open terminal (Tools &gt; Open agent terminal, {@link #shortcut()}, and a button in Connect an AI agent): opens the system's terminal in the open net's folder (else the home folder) and starts
  * the agent chosen in Tools &gt; Connect an AI agent there ({@link AgentSetup#terminalCommand()}), or only the terminal for
  * an agent that does not run in one. The agent must have been connected once with the dialog's setup; no token is put on
- * the command line. Nothing is written to disk.
+ * the command line. On macOS a short launch script is written to the temporary folder; it deletes itself when it runs.
  */
 public final class AgentTerminal {
     /** Linux terminals tried in this order, each with how it runs a shell command in a folder. */
@@ -71,10 +71,11 @@ public final class AgentTerminal {
         if (TAPAALGUI.getApp() != null) TAPAALGUI.getApp().toFront();
         AgentSetup agent = AgentSetup.chosen();
         File folder = folder();
-        List<String> command = command(System.getProperty("os.name", ""), folder, agent.terminalCommand(), AgentTerminal::onPath);
+        String os = System.getProperty("os.name", "");
         Thread starter = new Thread(() -> {
             try {
-                new ProcessBuilder(command).directory(folder).start();
+                File script = os.toLowerCase(Locale.ROOT).contains("mac") ? writeMacScript(folder, agent.terminalCommand()) : null;
+                new ProcessBuilder(command(os, folder, agent.terminalCommand(), AgentTerminal::onPath, script)).directory(folder).start();
             } catch (IOException | RuntimeException e) {
                 SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
                     "TAPAAL could not open a terminal (" + e.getMessage() + ").\nOpen one yourself and run "
@@ -106,24 +107,16 @@ public final class AgentTerminal {
      * named {@code os} (the os.name property). When the agent ends normally (exit status 0) the terminal closes; when it
      * cannot start or fails, the terminal stays open with its message. Without an agent the terminal stays open.
      *
-     * @param onPath whether a program is on the PATH (to choose a Linux terminal, or Windows Terminal)
+     * @param onPath    whether a program is on the PATH (to choose a Linux terminal, or Windows Terminal)
+     * @param macScript on macOS, the file with {@link #macScript}'s text, which the new Terminal instance runs
      */
-    static List<String> command(String os, File folder, String agent, Predicate<String> onPath) {
+    static List<String> command(String os, File folder, String agent, Predicate<String> onPath, File macScript) {
         String name = os.toLowerCase(Locale.ROOT);
         String dir = folder.getAbsolutePath();
         if (name.contains("mac")) {
-            // exit ends the shell; Terminal.app then closes the window unless its profile keeps windows of ended shells
-            String shell = "cd " + shellQuoted(dir) + (agent == null ? "" : " && " + agent + " && exit");
-            // activate would bring every Terminal window forward, above TAPAAL; making Terminal frontmost through System
-            // Events brings only its front window, the new one, so TAPAAL stays right under it. Without the permission
-            // to control System Events, activate is the fallback.
-            return List.of("osascript",
-                "-e", "tell application \"Terminal\" to do script \"" + appleScriptEscaped(shell) + "\"",
-                "-e", "try",
-                "-e", "tell application \"System Events\" to set frontmost of process \"Terminal\" to true",
-                "-e", "on error",
-                "-e", "tell application \"Terminal\" to activate",
-                "-e", "end try");
+            // A Terminal instance of its own (open -n), so that only its window comes forward and TAPAAL stays right
+            // under it; activating the usual instance brings all its windows forward, above TAPAAL.
+            return List.of("open", "-n", "-a", "Terminal", macScript.getAbsolutePath());
         }
         if (name.contains("win")) {
             List<String> cmd = new ArrayList<>();
@@ -150,13 +143,41 @@ public final class AgentTerminal {
         return List.of("xterm", "-e", "sh", "-c", script);
     }
 
+    /**
+     * The script a macOS Terminal instance of its own runs: it deletes itself, goes to {@code dir} and starts
+     * {@code agent}. When the agent ends normally it ends that Terminal instance too (closing its window and its Dock
+     * icon); when the agent cannot start or fails, a shell stays with the message. Without an agent, a shell.
+     */
+    static String macScript(String dir, String agent) {
+        String shell = "exec \"${SHELL:-/bin/zsh}\" -l";
+        StringBuilder s = new StringBuilder("#!/bin/sh\n")
+            .append("# Started by TAPAAL's Open terminal with AI agent; this file deletes itself.\n")
+            .append("rm -f -- \"$0\"\n")
+            .append("cd ").append(shellQuoted(dir)).append(" || ").append(shell).append('\n');
+        if (agent == null) return s.append(shell).append('\n').toString();
+        return s.append(agent).append(" || ").append(shell).append('\n')
+            .append("# The agent ended normally: end the Terminal instance started for it.\n")
+            .append("p=$$\n")
+            .append("while [ \"${p:-1}\" -gt 1 ]; do\n")
+            .append("  case \"$(ps -o comm= -p \"$p\")\" in */Terminal) kill \"$p\"; exit 0;; esac\n")
+            .append("  p=$(ps -o ppid= -p \"$p\" | tr -d ' ')\n")
+            .append("done\n")
+            .toString();
+    }
+
+    /** Writes {@link #macScript} to an executable temporary .command file (it deletes itself when it runs). */
+    private static File writeMacScript(File folder, String agent) throws IOException {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("tapaal-agent-", ".command");
+        java.nio.file.Files.writeString(file, macScript(folder.getAbsolutePath(), agent));
+        File script = file.toFile();
+        script.deleteOnExit();
+        if (!script.setExecutable(true, true)) throw new IOException("could not make " + script + " executable");
+        return script;
+    }
+
     /** {@code s} in single quotes for sh, with its single quotes kept. */
     static String shellQuoted(String s) {
         return "'" + s.replace("'", "'\\''") + "'";
-    }
-
-    private static String appleScriptEscaped(String s) {
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static boolean onPath(String program) {

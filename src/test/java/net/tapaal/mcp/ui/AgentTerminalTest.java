@@ -16,27 +16,27 @@ class AgentTerminalTest {
     private static final File DIR = new File("/Users/me/My nets/it's here").getAbsoluteFile();
 
     @Test
-    void macOsRunsTheAgentInTerminalAppInTheNetsFolder() {
-        List<String> cmd = AgentTerminal.command("Mac OS X", DIR, "claude", p -> false);
-        String dir = DIR.getAbsolutePath();
-        String shell = "cd " + AgentTerminal.shellQuoted(dir) + " && claude && exit";
-        assertEquals(List.of("osascript", "-e", "tell application \"Terminal\" to do script \""
-            + shell.replace("\\", "\\\\").replace("\"", "\\\"") + "\"",
-            "-e", "try",
-            "-e", "tell application \"System Events\" to set frontmost of process \"Terminal\" to true",
-            "-e", "on error",
-            "-e", "tell application \"Terminal\" to activate",
-            "-e", "end try"), cmd);
+    void macOsRunsTheAgentInATerminalInstanceOfItsOwn() {
+        File script = new File("/tmp/tapaal-agent-1.command");
+        assertEquals(List.of("open", "-n", "-a", "Terminal", script.getAbsolutePath()),
+            AgentTerminal.command("Mac OS X", DIR, "claude", p -> false, script));
+        String text = AgentTerminal.macScript(DIR.getAbsolutePath(), "claude");
+        assertTrue(text.startsWith("#!/bin/sh\n"), text);
+        assertTrue(text.contains("rm -f -- \"$0\"\n"), "deletes itself: " + text);
+        assertTrue(text.contains("cd " + AgentTerminal.shellQuoted(DIR.getAbsolutePath()) + " || exec"), text);
+        assertTrue(text.contains("\nclaude || exec \"${SHELL:-/bin/zsh}\" -l\n"), "a shell stays when claude fails: " + text);
+        assertTrue(text.contains("*/Terminal) kill"), "ends its Terminal instance after a normal end: " + text);
         assertEquals("'a'\\''b'", AgentTerminal.shellQuoted("a'b"), "a quote in the folder name stays a quote");
     }
 
     @Test
     void withoutATerminalAgentOnlyTheTerminalOpens() {
-        String script = AgentTerminal.command("Mac OS X", DIR, null, p -> false).get(2);
-        assertFalse(script.contains("&&") || script.contains("exit"), script);
-        String linux = AgentTerminal.command("Linux", DIR, null, p -> false).get(4);
+        String script = AgentTerminal.macScript(DIR.getAbsolutePath(), null);
+        assertFalse(script.contains("kill"), script);
+        assertTrue(script.endsWith("exec \"${SHELL:-/bin/zsh}\" -l\n"), script);
+        String linux = AgentTerminal.command("Linux", DIR, null, p -> false, null).get(4);
         assertTrue(linux.endsWith("; exec \"${SHELL:-sh}\""), linux);
-        List<String> windows = AgentTerminal.command("Windows 11", DIR, null, p -> false);
+        List<String> windows = AgentTerminal.command("Windows 11", DIR, null, p -> false, null);
         assertFalse(windows.contains("/k"), windows.toString());
     }
 
@@ -44,9 +44,9 @@ class AgentTerminalTest {
     void windowsPrefersWindowsTerminal() {
         String dir = DIR.getAbsolutePath();
         assertEquals(List.of("wt.exe", "-d", dir, "cmd.exe", "/k", "codex && exit"),
-            AgentTerminal.command("Windows 11", DIR, "codex", p -> p.equals("wt.exe")));
+            AgentTerminal.command("Windows 11", DIR, "codex", p -> p.equals("wt.exe"), null));
         assertEquals(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe", "/k", "codex && exit"),
-            AgentTerminal.command("Windows 10", DIR, "codex", p -> false));
+            AgentTerminal.command("Windows 10", DIR, "codex", p -> false, null));
     }
 
     @Test
@@ -55,13 +55,13 @@ class AgentTerminalTest {
         // closes after gemini ends normally; keeps a shell when it cannot start or fails
         String script = "cd " + AgentTerminal.shellQuoted(dir) + " && gemini || exec \"${SHELL:-sh}\"";
         assertEquals(List.of("gnome-terminal", "--working-directory=" + dir, "--", "sh", "-c", script),
-            AgentTerminal.command("Linux", DIR, "gemini", Set.of("gnome-terminal", "xterm")::contains));
+            AgentTerminal.command("Linux", DIR, "gemini", Set.of("gnome-terminal", "xterm")::contains, null));
         assertEquals(List.of("x-terminal-emulator", "-e", "sh", "-c", script),
-            AgentTerminal.command("Linux", DIR, "gemini", p -> true));
+            AgentTerminal.command("Linux", DIR, "gemini", p -> true, null));
         assertEquals(List.of("konsole", "--workdir", dir, "-e", "sh", "-c", script),
-            AgentTerminal.command("Linux", DIR, "gemini", Set.of("konsole")::contains));
+            AgentTerminal.command("Linux", DIR, "gemini", Set.of("konsole")::contains, null));
         assertEquals(List.of("xterm", "-e", "sh", "-c", script),
-            AgentTerminal.command("Linux", DIR, "gemini", p -> false), "xterm when none is found");
+            AgentTerminal.command("Linux", DIR, "gemini", p -> false, null), "xterm when none is found");
     }
 
     @Test
