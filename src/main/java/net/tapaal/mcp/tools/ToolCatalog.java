@@ -103,7 +103,13 @@ public final class ToolCatalog {
             + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
             + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
-            + "the window or bring an element into view. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "the window or bring an element into view. When you build or lay out a net, make the drawing easy to read: "
+            + "arrange it in a logical way (the flow running left to right or top to bottom, related elements grouped, "
+            + "cycles drawn as loops, alike parts drawn alike, arcs crossing as little as possible, on the grid), and put "
+            + "every name label where it overlaps no arc and no other element (move it with nameOffsetX/nameOffsetY); "
+            + "check this from the coordinates in getComponent. Split a larger net into several components, one per "
+            + "process, resource or role, connected by shared places and transitions (share), as TAPAAL models are "
+            + "usually built. improveLayout gives a first arrangement to refine. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }

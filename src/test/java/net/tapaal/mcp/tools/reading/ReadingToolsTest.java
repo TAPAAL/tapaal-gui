@@ -80,6 +80,7 @@ class ReadingToolsTest {
         assertTrue(instructions.contains("what the user changed since your last call"));
         assertTrue(instructions.contains("editNet"));
         assertTrue(instructions.contains("Never edit a .tapn file on disk"));
+        assertTrue(instructions.contains("overlaps no arc") && instructions.contains("several components"), "layout guidance");
     }
 
     @Test
