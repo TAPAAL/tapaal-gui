@@ -115,7 +115,7 @@ public final class AgentActivityWindow extends JDialog {
         terminalButton.setToolTipText("Open a terminal and start the agent chosen in Connect an AI agent (Tools > Open agent terminal, "
             + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
         terminalButton.addActionListener(e -> {
-            if (AgentTerminal.open()) setVisible(false);
+            AgentTerminal.open(this);
         });
         stopButtons.add(terminalButton);
         // As wide as its longer text, so the row does not shift when it toggles.

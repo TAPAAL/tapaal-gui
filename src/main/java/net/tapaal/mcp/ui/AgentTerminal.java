@@ -54,9 +54,12 @@ public final class AgentTerminal {
      * Opens the terminal for the chosen agent; while the agent endpoint is off it says so and shows Connect an AI agent
      * instead, as the agent could not connect. Call on the EDT; the start itself runs on another thread.
      *
+     * @param closing the dialog to close once the terminal is being opened, or null. It is hidden, and TAPAAL's window
+     *                brought to the front, before the terminal starts, so the terminal comes up right above TAPAAL's
+     *                window (hiding the dialog after the terminal took the focus sent TAPAAL's window behind all others)
      * @return whether the terminal is being opened (false while the endpoint is off)
      */
-    public static boolean open() {
+    public static boolean open(java.awt.Window closing) {
         if (!McpServerController.getInstance().isRunning()) {
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The agent endpoint is off, so an agent started now could not "
                 + "connect to TAPAAL.\nTurn on \"Let AI agents connect\" in Connect an AI agent, then open the terminal again.",
@@ -64,6 +67,8 @@ public final class AgentTerminal {
             ConnectAgentDialog.showDialog();
             return false;
         }
+        if (closing != null) closing.setVisible(false);
+        if (TAPAALGUI.getApp() != null) TAPAALGUI.getApp().toFront();
         AgentSetup agent = AgentSetup.chosen();
         File folder = folder();
         List<String> command = command(System.getProperty("os.name", ""), folder, agent.terminalCommand(), AgentTerminal::onPath);
