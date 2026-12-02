@@ -250,7 +250,9 @@ public final class ConnectAgentDialog extends JDialog {
         c.insets = new Insets(8, 4, 3, 4);
         JPanel terminalRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         JButton terminalButton = new JButton("Open terminal");
-        terminalButton.addActionListener(e -> AgentTerminal.open());
+        terminalButton.addActionListener(e -> {
+            if (AgentTerminal.open()) setVisible(false); // the setup is done; the agent runs in the terminal
+        });
         terminalRow.add(terminalButton);
         terminalRow.add(terminalHint);
         claude.add(terminalRow, c);

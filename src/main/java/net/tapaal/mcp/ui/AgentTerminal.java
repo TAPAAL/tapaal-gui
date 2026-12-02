@@ -53,14 +53,16 @@ public final class AgentTerminal {
     /**
      * Opens the terminal for the chosen agent; while the agent endpoint is off it says so and shows Connect an AI agent
      * instead, as the agent could not connect. Call on the EDT; the start itself runs on another thread.
+     *
+     * @return whether the terminal is being opened (false while the endpoint is off)
      */
-    public static void open() {
+    public static boolean open() {
         if (!McpServerController.getInstance().isRunning()) {
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The agent endpoint is off, so an agent started now could not "
                 + "connect to TAPAAL.\nTurn on \"Let AI agents connect\" in Connect an AI agent, then open the terminal again.",
                 "Open agent terminal", JOptionPane.INFORMATION_MESSAGE);
             ConnectAgentDialog.showDialog();
-            return;
+            return false;
         }
         AgentSetup agent = AgentSetup.chosen();
         File folder = folder();
@@ -77,6 +79,7 @@ public final class AgentTerminal {
         }, "tapaal-open-terminal");
         starter.setDaemon(true);
         starter.start();
+        return true;
     }
 
     /** The selected net's folder, or the home folder for a net that was never saved. */

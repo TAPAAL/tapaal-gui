@@ -179,7 +179,12 @@ public final class AgentActivityWindow extends JDialog {
         JButton closeButton = new JButton("Close");
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.add(clearButton);
-        JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton terminalButton = new JButton("Open terminal");
+        terminalButton.setToolTipText("Open a terminal and start the agent chosen in Connect an AI agent (Tools > Open agent terminal, "
+            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
+        terminalButton.addActionListener(e -> AgentTerminal.open());
+        rightButtons.add(terminalButton);
         rightButtons.add(closeButton);
         buttons.add(left, BorderLayout.WEST);
         buttons.add(rightButtons, BorderLayout.EAST);
