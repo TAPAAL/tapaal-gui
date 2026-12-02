@@ -53,7 +53,7 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
  * of TAPAAL's window or shows it in {@link AgentChatWindow}. Call on the EDT.
  */
 final class AgentChatPanel extends JPanel {
-    private static final String COPY_LABEL = "Copy all";
+    private static final String COPY_LABEL = "Copy";
     private final JButton copyButton = new JButton(COPY_LABEL);
 
     /** Copies {@link ChatModel#asText()} to the clipboard; the button says "Copied" for a moment. */
