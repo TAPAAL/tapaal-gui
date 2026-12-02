@@ -19,6 +19,11 @@ public final class ReadFile {
 
     /** @param what what the file should hold, for the refusals, e.g. "XML queries file" */
     public static byte[] read(String path, String what) throws ToolException {
+        return read(path, what, MAX_BYTES);
+    }
+
+    /** As {@link #read(String, String)}, with a size limit of {@code maxBytes}. */
+    public static byte[] read(String path, String what, long maxBytes) throws ToolException {
         Path file;
         try {
             file = Path.of(path.strip());
@@ -31,9 +36,9 @@ public final class ReadFile {
         if (!Files.isReadable(file)) throw new ToolException("TAPAAL cannot read " + file + " (no permission).");
         try (InputStream in = Files.newInputStream(file)) {
             // at most one byte over the limit, even when the file grows while it is read
-            byte[] bytes = in.readNBytes((int) MAX_BYTES + 1);
-            if (bytes.length > MAX_BYTES) {
-                throw new ToolException(file + " is more than the " + MAX_BYTES + " bytes this tool reads.");
+            byte[] bytes = in.readNBytes((int) maxBytes + 1);
+            if (bytes.length > maxBytes) {
+                throw new ToolException(file + " is more than the " + maxBytes + " bytes this tool reads.");
             }
             return bytes;
         } catch (IOException e) {

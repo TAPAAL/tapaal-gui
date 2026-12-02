@@ -95,6 +95,17 @@ class ConvertNetTest {
     }
 
     @Test
+    void aCopyChangedWithoutAnUndoStepCannotBeClosedByTheAgent() throws Exception {
+        convert("intro-example.tapn", Map.of("timed", false));
+        PetriNetTab copy = ws.tab();
+        // as editing a query or resizing a note does: the net is marked changed, with no undo step
+        TestTabs.runOnEdt(() -> copy.setNetChanged(true));
+        assertEquals(0, copy.getUndoManager().undoableCount());
+        assertTrue(refusal("closeTab", Map.of()).contains("TAPAAL has unsaved changes in intro-example-untimed.tapn"));
+        assertTrue(ws.allTabs().contains(copy));
+    }
+
+    @Test
     void timedAddsTime() throws Exception {
         String answer = convert("home-construction.tapn", Map.of("timed", true));
         assertTrue(answer.startsWith("Net: home-construction-timed.tapn\n"), answer);

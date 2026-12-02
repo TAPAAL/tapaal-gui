@@ -358,10 +358,16 @@ public final class Json {
                 try {
                     return Long.parseLong(number);
                 } catch (NumberFormatException tooBig) {
-                    return Double.parseDouble(number);
+                    return finite(Double.parseDouble(number), start);
                 }
             }
-            return Double.parseDouble(number);
+            return finite(Double.parseDouble(number), start);
+        }
+
+        /** {@code value}, or a parse error when it is too large for a double (it could not be written back). */
+        private Double finite(double value, int start) throws ParseException {
+            if (Double.isInfinite(value)) throw error("Number too large", start);
+            return value;
         }
 
         private static boolean isDigit(char c) {

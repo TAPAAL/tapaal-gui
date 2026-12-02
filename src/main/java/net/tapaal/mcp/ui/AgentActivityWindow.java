@@ -165,10 +165,21 @@ public final class AgentActivityWindow extends JDialog {
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         }
+        // Tool and net names come from agents and files: shown as text, never as HTML.
+        DefaultTableCellRenderer plain = new DefaultTableCellRenderer();
+        plain.putClientProperty("html.disable", Boolean.TRUE);
+        table.setDefaultRenderer(Object.class, plain);
+        table.setDefaultRenderer(String.class, plain);
+        table.setDefaultRenderer(Number.class, plain);
         DefaultTableCellRenderer right = new DefaultTableCellRenderer();
+        right.putClientProperty("html.disable", Boolean.TRUE);
         right.setHorizontalAlignment(SwingConstants.RIGHT);
         table.getColumnModel().getColumn(4).setCellRenderer(right);
         table.getColumnModel().getColumn(6).setCellRenderer(new DefaultTableCellRenderer() {
+            {
+                putClientProperty("html.disable", Boolean.TRUE);
+            }
+
             @Override
             public Component getTableCellRendererComponent(JTable t, Object value, boolean selected, boolean focus, int row, int column) {
                 Component cell = super.getTableCellRendererComponent(t, value, selected, focus, row, column);

@@ -40,8 +40,13 @@ public final class AcpSession {
     public static final long PROTOCOL_VERSION = 1;
     /** JSON-RPC error code of an agent that needs the user to log in first. */
     public static final long AUTH_REQUIRED = -32000;
-    /** Tool call kinds that change files or run commands, refused while {@link Launch#refuseChanges()} is set. */
-    public static final Set<String> CHANGING_KINDS = Set.of("edit", "delete", "move", "execute");
+    /**
+     * Tool call kinds that only read or think. While {@link Launch#refuseChanges()} is set, a tool call of any other kind
+     * (or of none) is refused, unless it is one of TAPAAL's own tools.
+     */
+    public static final Set<String> READ_ONLY_KINDS = Set.of("read", "search", "think", "fetch", "switch_mode");
+    /** Kinds that none of TAPAAL's tools has: refused while changes are refused, even under a TAPAAL tool's name. */
+    private static final Set<String> NEVER_TAPAAL_KINDS = Set.of("delete", "move", "execute");
     /**
      * Claude Code's tools that change files or run commands, and its subagents. While changes are refused, session/new forbids them through
      * claude-agent-acp's {@code _meta.claudeCode.options.disallowedTools}: Claude Code runs some tools without asking
@@ -71,7 +76,8 @@ public final class AcpSession {
      * How to start the agent.
      *
      * @param command       the program and its arguments
-     * @param folder        the agent's working folder (also the session's cwd)
+     * @param folder        the net's folder: the agent's working folder and session cwd when changes are not refused
+     *                      (else the user's home folder, see {@link #workFolder})
      * @param label         the agent's name until it tells its own
      * @param mcpUrl        TAPAAL's MCP endpoint, or null when it is off
      * @param token         the endpoint's bearer token
@@ -190,6 +196,15 @@ public final class AcpSession {
         return sessionId;
     }
 
+    /**
+     * Where the agent runs and its session's cwd: the net's folder, but the user's home folder while changes are
+     * refused, so that no agent loads project configuration (hooks, MCP servers, instructions) from a folder the user
+     * may have downloaded.
+     */
+    static File workFolder(File netFolder, boolean refuse) {
+        return refuse ? new File(System.getProperty("user.home")) : netFolder;
+    }
+
     /** Starts the agent and opens a session; the model shows how it goes. Ends a running agent first. */
     public void start(Launch launch) {
         if (connection != null) close();
@@ -206,7 +221,7 @@ public final class AcpSession {
         AcpConnection started;
         Bound handler = new Bound();
         try {
-            started = starter.start(launch.command(), launch.folder(), handler,
+            started = starter.start(launch.command(), workFolder(launch.folder(), refuseChanges), handler,
                 token == null || token.isEmpty() ? List.of() : List.of(token));
         } catch (IOException | RuntimeException e) {
             model.addNote(Note.Level.ERROR, "TAPAAL could not start the agent: " + message(e), null);
@@ -347,7 +362,7 @@ public final class AcpSession {
     private void newSession() {
         if (connection == null) return;
         Map<String, Object> params = new LinkedHashMap<>();
-        params.put("cwd", launch.folder().getAbsolutePath());
+        params.put("cwd", workFolder(launch.folder(), refuseChanges).getAbsolutePath());
         params.put("mcpServers", mcpServers(mcpHttp, launch.mcpUrl(), launch.token()));
         params.put("_meta", sessionMeta(refuseChanges));
         model.setState(State.STARTING);
@@ -576,7 +591,9 @@ public final class AcpSession {
 
     /**
      * The _meta of session/new, for claude-agent-acp (other agents ignore it): where the agent runs (appended to its
-     * system prompt); TAPAAL's own tools are allowed without asking; while changes are refused, Claude Code's changing tools are forbidden and there is no bypass mode.
+     * system prompt); TAPAAL's own tools are allowed without asking; while changes are refused, Claude Code's changing
+     * tools are forbidden, there is no bypass mode, and only the user's settings and TAPAAL's MCP server are loaded (not
+     * the project's).
      */
     static Map<String, Object> sessionMeta(boolean refuse) {
         Map<String, Object> options = new LinkedHashMap<>();
@@ -584,6 +601,10 @@ public final class AcpSession {
         if (refuse) {
             options.put("disallowedTools", CLAUDE_CHANGING_TOOLS);
             options.put("allowDangerouslySkipPermissions", false);
+            // Only the user's own settings: a net folder's .claude/settings.json (hooks run commands without asking),
+            // .mcp.json and CLAUDE.md come with downloaded files.
+            options.put("settingSources", List.of("user"));
+            options.put("strictMcpConfig", true);
         }
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("claudeCode", Map.of("options", options));
@@ -766,7 +787,7 @@ public final class AcpSession {
             model.addNote(Note.Level.REFUSED, "Refused: " + title + REFUSED_SUFFIX, null);
             return;
         }
-        Option allow = tapaalTool(title, launch.tapaalTools()) != null && !Set.of("delete", "move", "execute").contains(kind)
+        Option allow = tapaalTool(title, launch.tapaalTools()) != null && !NEVER_TAPAAL_KINDS.contains(kind)
             ? allowOption(options) : null;
         if (allow != null) {
             // TAPAAL's own tools: they never touch files, and their edits of the net can be undone; asking each time is
@@ -780,14 +801,14 @@ public final class AcpSession {
     }
 
     /**
-     * Whether the refusal policy refuses a tool call of {@code kind}: file changes and commands. Only an edit whose
-     * title is exactly mcp__tapaal__ and the name of one of {@code tapaalTools} is let through: TAPAAL's own tools are
-     * undoable edits of the net, and none of them deletes, moves or executes. The title is the agent's, so nothing
-     * looser is trusted.
+     * Whether the refusal policy refuses a tool call of {@code kind}: everything but the read-only kinds
+     * ({@link #READ_ONLY_KINDS}), so a kind it does not know (or none) is refused too. Only a call whose title is exactly
+     * mcp__tapaal__ and the name of one of {@code tapaalTools} is let through: TAPAAL's own tools are undoable edits of
+     * the net, and none of them deletes, moves or executes. The title is the agent's, so nothing looser is trusted.
      */
     static boolean refused(String kind, String title, Set<String> tapaalTools) {
-        if (!CHANGING_KINDS.contains(kind)) return false;
-        if (!"edit".equals(kind) || title == null) return true;
+        if (kind != null && READ_ONLY_KINDS.contains(kind)) return false;
+        if (kind != null && NEVER_TAPAAL_KINDS.contains(kind)) return true;
         return tapaalTool(title, tapaalTools) == null;
     }
 

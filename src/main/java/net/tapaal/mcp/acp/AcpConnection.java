@@ -1,6 +1,5 @@
 package net.tapaal.mcp.acp;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -24,13 +23,16 @@ import net.tapaal.mcp.json.Json;
  * An Agent Client Protocol agent as a child process, spoken to with JSON-RPC 2.0 over its stdin and stdout: one JSON
  * message per line. Its stderr is kept as the last {@link #STDERR_LINES} lines, for error messages. Requests TAPAAL
  * sends get a future for the answer; the agent's requests and notifications go to the {@link Handler}, on the reader
- * thread. Writing is synchronized, so any thread may send.
+ * thread. Any thread may send: messages are written in order by a writer thread of their own, so a full pipe never
+ * blocks the sender (the EDT). A line from the agent over {@link #MAX_LINE_CHARS} characters is dropped.
  * <p>
  * Secrets given to {@link #addSecret} never appear in {@link #stderrTail()}: the agent might print what it was sent.
  */
 public final class AcpConnection {
     /** How many of the agent's last stderr lines are kept. */
     public static final int STDERR_LINES = 20;
+    /** The longest line read from the agent; a longer one is dropped (stdout) or cut (stderr) without being kept whole. */
+    static final int MAX_LINE_CHARS = 10 * 1024 * 1024;
     /** What a secret is replaced with in text shown to the user. */
     public static final String MASK = "••••••••";
 
@@ -94,7 +96,7 @@ public final class AcpConnection {
             message.put("jsonrpc", "2.0");
             message.put("id", id);
             message.put("result", result);
-            send(message);
+            send(message, () -> {});
             return true;
         }
 
@@ -108,7 +110,7 @@ public final class AcpConnection {
             message.put("jsonrpc", "2.0");
             message.put("id", id);
             message.put("error", error);
-            send(message);
+            send(message, () -> {});
             return true;
         }
 
@@ -126,6 +128,12 @@ public final class AcpConnection {
     private final List<String> secrets = new ArrayList<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Thread shutdownHook;
+    /** Writes the messages to the agent's stdin, one after the other. */
+    private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "tapaal-acp-agent-stdin");
+        t.setDaemon(true);
+        return t;
+    });
     private Thread stderrReader;
     private volatile int malformedLines;
 
@@ -194,10 +202,11 @@ public final class AcpConnection {
         message.put("id", id);
         message.put("method", method);
         message.put("params", params);
-        if (!send(message)) {
+        Runnable notWritten = () -> {
             pending.remove(id);
             answer.completeExceptionally(new IOException("The agent is not running."));
-        }
+        };
+        if (!send(message, notWritten)) notWritten.run();
         return answer;
     }
 
@@ -207,28 +216,40 @@ public final class AcpConnection {
         message.put("jsonrpc", "2.0");
         message.put("method", method);
         message.put("params", params);
-        return send(message);
+        return send(message, () -> {});
     }
 
-    private boolean send(Map<String, Object> message) {
+    /**
+     * Queues {@code message} for the writer thread; false when the connection is closed. {@code notWritten} runs (on the
+     * writer thread) when writing it fails because the agent ended.
+     */
+    private boolean send(Map<String, Object> message, Runnable notWritten) {
         // Json.write escapes line breaks inside strings, so a message is one line.
         byte[] line = (Json.write(message) + "\n").getBytes(StandardCharsets.UTF_8);
-        synchronized (stdin) {
-            if (closed.get()) return false;
-            try {
-                stdin.write(line);
-                stdin.flush();
-                return true;
-            } catch (IOException ended) {
-                return false;
-            }
+        if (closed.get()) return false;
+        try {
+            writer.execute(() -> {
+                try {
+                    stdin.write(line);
+                    stdin.flush();
+                } catch (IOException ended) {
+                    notWritten.run();
+                }
+            });
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException ended) {
+            return false;
         }
     }
 
     private void readStdout() {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+        try (Lines reader = new Lines(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = reader.readLine()) != null) {
+            while ((line = reader.next()) != null) {
+                if (reader.cut()) {
+                    malformedLines++;
+                    continue;
+                }
                 if (line.isBlank()) continue;
                 try {
                     dispatch(line);
@@ -248,10 +269,10 @@ public final class AcpConnection {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        // Closed first, so that no request is sent after the pending ones were failed (it would never be answered).
-        synchronized (stdin) {
-            closed.set(true);
-        }
+        // Closed first, so that no request is sent after the pending ones were failed (it would never be answered): a
+        // request is pending before it checks closed.
+        closed.set(true);
+        writer.shutdown();
         failPending(new IOException("The agent ended" + (exit == null ? "." : " (exit code " + exit + ").")));
         if (!process.isAlive()) removeShutdownHook();
         handler.closed(exit);
@@ -299,9 +320,9 @@ public final class AcpConnection {
     }
 
     private void readStderr() {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+        try (Lines reader = new Lines(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = reader.readLine()) != null) {
+            while ((line = reader.next()) != null) {
                 synchronized (stderr) {
                     // Masked before it is shortened, so a secret across the cut cannot leave a part behind.
                     String masked = redact(line);
@@ -345,21 +366,94 @@ public final class AcpConnection {
         // Taken while the agent runs: a process the login shell started is no longer the shell's descendant once
         // the shell ended, so it would be missed by a later look.
         List<ProcessHandle> before = descendants();
-        synchronized (stdin) {
-            closed.set(true);
-            try {
-                stdin.close();
-            } catch (IOException ignored) {
-                // already closed
-            }
-        }
+        closed.set(true);
+        long end = System.currentTimeMillis() + graceMillis;
         try {
-            process.waitFor(graceMillis, TimeUnit.MILLISECONDS);
+            // the messages already queued are written first, then stdin is closed
+            writer.execute(() -> {
+                try {
+                    stdin.close();
+                } catch (IOException ignored) {
+                    // already closed
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ended) {
+            // the agent ended: its stdin is of no use any more
+        }
+        writer.shutdown();
+        try {
+            writer.awaitTermination(graceMillis, TimeUnit.MILLISECONDS);
+            process.waitFor(Math.max(0, end - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        // a write blocked on a full pipe ends when the process does
         destroy(before);
+        writer.shutdownNow();
         removeShutdownHook();
+    }
+
+    /**
+     * The lines of a stream, read without ever keeping more than {@link #MAX_LINE_CHARS} characters of one: the rest of
+     * a longer line is skipped, and {@link #cut()} says so for the part returned.
+     */
+    static final class Lines implements AutoCloseable {
+        private final java.io.Reader in;
+        private final int max;
+        private final char[] buffer = new char[8192];
+        private int position;
+        private int length;
+        private boolean cut;
+
+        Lines(java.io.Reader in) {
+            this(in, MAX_LINE_CHARS);
+        }
+
+        Lines(java.io.Reader in, int max) {
+            this.in = in;
+            this.max = max;
+        }
+
+        /** The next line without its line break (\n, \r\n or \r), at most {@code max} characters of it; null at the end. */
+        String next() throws IOException {
+            StringBuilder line = new StringBuilder();
+            cut = false;
+            boolean any = false;
+            while (true) {
+                if (position == length) {
+                    length = in.read(buffer);
+                    position = 0;
+                    if (length <= 0) {
+                        length = 0;
+                        return any ? line.toString() : null;
+                    }
+                }
+                any = true;
+                char c = buffer[position++];
+                if (c == '\n') return line.toString();
+                if (c == '\r') {
+                    if (position == length) {
+                        length = in.read(buffer);
+                        position = 0;
+                        if (length <= 0) length = 0;
+                    }
+                    if (position < length && buffer[position] == '\n') position++;
+                    return line.toString();
+                }
+                if (line.length() < max) line.append(c);
+                else cut = true;
+            }
+        }
+
+        /** Whether the last line was longer than the limit (only its start was returned). */
+        boolean cut() {
+            return cut;
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
+        }
     }
 
     /** The agent's descendants now (only processes it started, directly or not). */

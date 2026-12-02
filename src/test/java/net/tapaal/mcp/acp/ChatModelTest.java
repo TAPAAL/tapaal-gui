@@ -142,6 +142,13 @@ class ChatModelTest {
         assertEquals("failed with ••", model.text(model.items().get(1)));
         assertEquals("stderr ••", model.detail(model.items().get(1)));
         assertEquals("use ••", model.text(model.plan().get(0)));
+        // what the agent names itself, its options and login methods
+        model.setAgentName("agent s3cret");
+        assertEquals("agent ••", model.agentName());
+        assertEquals("Allow ••", model.redact("Allow s3cret"));
+        model.apply(chunk("agent_message_chunk", "m9", "hi"));
+        assertTrue(model.asText().contains("agent ••:\nhi"), model.asText());
+        assertFalse(model.asText().contains("s3cret"), model.asText());
     }
 
     @Test

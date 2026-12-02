@@ -166,6 +166,14 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public void setNetChanged(boolean _netChanged) {
         netChanged = _netChanged;
+        if (_netChanged) netChanges++;
+    }
+
+    /** How many times the net was marked changed (also changes that make no undo step, such as editing a query). */
+    private int netChanges = 0;
+
+    public int netChangeCount() {
+        return netChanges;
     }
     private final NameGenerator nameGenerator = new NameGenerator();
 

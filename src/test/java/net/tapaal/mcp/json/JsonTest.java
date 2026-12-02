@@ -62,8 +62,13 @@ class JsonTest {
     }
 
     @Test
-    void rejectsNonFiniteNumbers() {
+    void rejectsNonFiniteNumbers() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> Json.write(Double.NaN));
+        // a number beyond a double is a parse error, not an Infinity that writing back would fail on
+        assertTrue(assertThrows(Json.ParseException.class, () -> Json.parse("1e400")).getMessage().startsWith("Number too large"));
+        assertTrue(assertThrows(Json.ParseException.class, () -> Json.parse("{\"x\": -1e400}")).getMessage().startsWith("Number too large"));
+        assertTrue(assertThrows(Json.ParseException.class, () -> Json.parse("1" + "0".repeat(400))).getMessage().startsWith("Number too large"));
+        assertEquals(0.0, Json.parse("1e-400"));
     }
 
     @Test

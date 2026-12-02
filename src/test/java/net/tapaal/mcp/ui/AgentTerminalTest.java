@@ -43,11 +43,19 @@ class AgentTerminalTest {
 
     @Test
     void windowsPrefersWindowsTerminal() {
-        String dir = DIR.getAbsolutePath();
-        assertEquals(List.of("wt.exe", "-d", dir, "cmd.exe", "/k", "codex && exit"),
+        // the folder is never on the command line (cmd.exe would run what follows a & in its name): the terminal opens
+        // in the folder the process is started in
+        assertEquals(List.of("wt.exe", "-d", ".", "cmd.exe", "/k", "codex && exit"),
             AgentTerminal.command("Windows 11", DIR, "codex", p -> p.equals("wt.exe"), null));
-        assertEquals(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe", "/k", "codex && exit"),
+        assertEquals(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "cmd.exe", "/k", "codex && exit"),
             AgentTerminal.command("Windows 10", DIR, "codex", p -> false, null));
+        File evil = new File("C:\\nets\\a & calc");
+        for (String part : AgentTerminal.command("Windows 11", evil, "codex", p -> p.equals("wt.exe"), null)) {
+            assertFalse(part.contains("calc"), part);
+        }
+        for (String part : AgentTerminal.command("Windows 10", evil, "codex", p -> false, null)) {
+            assertFalse(part.contains("calc"), part);
+        }
     }
 
     @Test

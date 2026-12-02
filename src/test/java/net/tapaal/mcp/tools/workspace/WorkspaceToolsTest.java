@@ -242,6 +242,34 @@ class WorkspaceToolsTest {
     }
 
     @Test
+    void aNetFileReadsNoOtherFileThroughAnEntity() throws Exception {
+        Path secret = Files.writeString(dir.resolve("secret.txt"), "TOPSECRET");
+        Path net = Files.writeString(dir.resolve("entity.tapn"), "<?xml version=\"1.0\"?>\n"
+            + "<!DOCTYPE pnml [<!ENTITY x SYSTEM \"" + secret.toUri() + "\">]>\n"
+            + "<pnml xmlns=\"http://www.informatik.hu-berlin.de/top/pnml/ptNetb\"><net active=\"true\" id=\"C&x;\" type=\"P/T net\">"
+            + "<place id=\"P&x;\" initialMarking=\"0\" invariant=\"&lt; inf\" name=\"P&x;\" nameOffsetX=\"0\" nameOffsetY=\"0\" "
+            + "positionX=\"100\" positionY=\"100\"/></net></pnml>");
+        String answer;
+        try {
+            answer = call("openNet", Map.of("path", net.toString()));
+            answer += call("getModel", Map.of());
+        } catch (ToolException e) {
+            answer = e.getMessage();
+        }
+        assertFalse(answer.contains("TOPSECRET"), answer);
+    }
+
+    @Test
+    void aNetFileOverTheLimitIsRefused() throws Exception {
+        Path big = dir.resolve("big.tapn");
+        try (var out = new java.io.RandomAccessFile(big.toFile(), "rw")) {
+            out.setLength(WorkspaceTools.MAX_NET_BYTES + 1); // sparse: nothing is written
+        }
+        assertTrue(refusal("openNet", Map.of("path", big.toString())).contains("is more than the " + WorkspaceTools.MAX_NET_BYTES + " bytes"));
+        assertTrue(ws.tabs.isEmpty());
+    }
+
+    @Test
     void namesTapaalTransformsAreANoteNotADialog() throws Exception {
         String xml = Files.readString(new File(EXAMPLES, "cpn-packet.tapn").toPath(), StandardCharsets.UTF_8)
             .replace("<variabledecl id=\"pck\"", "<namedsort id=\"extra\" name=\"extra-sort\"><cyclicenumeration>"

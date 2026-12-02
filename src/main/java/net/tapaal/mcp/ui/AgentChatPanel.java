@@ -824,12 +824,12 @@ final class AgentChatPanel extends JPanel {
             text.setText("The agent asks to run: " + model.text(permission));
             buttons.removeAll();
             if (permission.answer() != null) {
-                JLabel answer = new JLabel("Answered: " + permission.answer());
+                JLabel answer = new JLabel("Answered: " + model.redact(permission.answer()));
                 answer.putClientProperty("html.disable", Boolean.TRUE);
                 buttons.add(answer);
             } else {
                 for (ChatModel.Option option : permission.options()) {
-                    JButton b = new JButton(option.name());
+                    JButton b = new JButton(model.redact(option.name()));
                     b.putClientProperty("html.disable", Boolean.TRUE);
                     b.addActionListener(e -> session.answer(permission, option));
                     buttons.add(b);
@@ -867,13 +867,13 @@ final class AgentChatPanel extends JPanel {
             if (!request.done()) {
                 for (ChatModel.AuthMethod method : request.methods()) {
                     if (method.terminal()) {
-                        content.add(left(textArea(method.name() + ": log in with the agent in a terminal (in Tools > "
+                        content.add(left(textArea(model.redact(method.name()) + ": log in with the agent in a terminal (in Tools > "
                             + "Connect an AI agent, set Run the agent to In a terminal and open it), then come back and start "
                             + "a new conversation.", null)));
                     } else {
-                        JButton b = new JButton(method.name());
+                        JButton b = new JButton(model.redact(method.name()));
                         b.putClientProperty("html.disable", Boolean.TRUE);
-                        if (!method.description().isBlank()) b.setToolTipText(plainTip(method.description()));
+                        if (!method.description().isBlank()) b.setToolTipText(plainTip(model.redact(method.description())));
                         b.addActionListener(e -> session.authenticate(request, method));
                         JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
                         line.add(b);

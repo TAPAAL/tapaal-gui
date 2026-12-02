@@ -171,16 +171,20 @@ class AcpSessionTest {
         assertNotNull(info.get("version"));
 
         Map<String, Object> newSession = paramsOf("session/new");
-        assertEquals(dir.toFile().getAbsolutePath(), newSession.get("cwd"));
+        assertEquals(new File(System.getProperty("user.home")).getAbsolutePath(), newSession.get("cwd"),
+            "while changes are refused the agent runs in the home folder, away from the net folder's project configuration");
         assertEquals(List.of(Map.of("type", "http", "name", "tapaal", "url", URL,
                 "headers", List.of(Map.of("name", "Authorization", "value", "Bearer " + TOKEN)))),
             newSession.get("mcpServers"));
         assertEquals(Map.of("claudeCode", Map.of("options", Map.of(
                 "allowedTools", List.of("mcp__tapaal"),
                 "disallowedTools", AcpSession.CLAUDE_CHANGING_TOOLS,
-                "allowDangerouslySkipPermissions", false)),
+                "allowDangerouslySkipPermissions", false,
+                "settingSources", List.of("user"),
+                "strictMcpConfig", true)),
                 "systemPrompt", Map.of("append", AcpSession.CHAT_CONTEXT)),
-            newSession.get("_meta"), "Claude Code's file and shell tools are forbidden while changes are refused");
+            newSession.get("_meta"), "Claude Code's file and shell tools are forbidden while changes are refused, and only "
+                + "the user's settings and TAPAAL's MCP server load");
         assertTrue(AcpSession.CLAUDE_CHANGING_TOOLS.containsAll(List.of("Bash", "PowerShell", "Monitor", "Write", "Edit",
             "MultiEdit", "NotebookEdit")), AcpSession.CLAUDE_CHANGING_TOOLS.toString());
         assertEquals("Fake agent", on(model::agentName), "the agent's own title replaces the setup's name");
@@ -254,8 +258,20 @@ class AcpSessionTest {
     }
 
     @Test
-    void otherRequestsAskTheUser() throws Exception {
+    void whileChangesAreRefusedAToolCallOfAnUnknownKindIsRefused() throws Exception {
+        // "other", not one of the read-only kinds, and not one of TAPAAL's tools (none is registered here)
         start("permission-other", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Edit the net"));
+        awaitTurnEnd();
+        assertTrue(items(ChatModel.Permission.class).isEmpty(), "the user is not asked");
+        assertTrue(on(this::transcript).contains("Refused: mcp__tapaal__editNet" + AcpSession.REFUSED_SUFFIX), on(this::transcript));
+        assertTrue(on(this::transcript).contains("outcome: reject-once"), on(this::transcript));
+    }
+
+    @Test
+    void withTheRefusalOffOtherRequestsAskTheUser() throws Exception {
+        start("permission-other", false);
         await("ready", () -> model.state() == State.READY);
         on(() -> session.prompt("Edit the net"));
         await("the permission card", () -> model.openPermissions().size() == 1);
@@ -287,7 +303,7 @@ class AcpSessionTest {
 
     @Test
     void stopCancelsTheOpenPermissionRequestAndTheTurnEndsCancelled() throws Exception {
-        start("slow", true);
+        start("slow", false);
         await("ready", () -> model.state() == State.READY);
         on(() -> session.prompt("Take your time"));
         await("the permission card", () -> model.openPermissions().size() == 1);
@@ -532,6 +548,7 @@ class AcpSessionTest {
         assertEquals(Map.of("claudeCode", Map.of("options", Map.of("allowedTools", List.of("mcp__tapaal"))),
                 "systemPrompt", Map.of("append", AcpSession.CHAT_CONTEXT)),
             paramsOf("session/new").get("_meta"), "TAPAAL's tools allowed, none forbidden");
+        assertEquals(dir.toFile().getAbsolutePath(), paramsOf("session/new").get("cwd"), "without refusal the agent runs in the net's folder");
         on(() -> session.prompt("go"));
         awaitTurnEnd();
         List<Note> warnings = items(Note.class).stream().filter(n -> n.level() == Note.Level.WARNING).toList();
@@ -564,7 +581,7 @@ class AcpSessionTest {
 
     @Test
     void aPermissionRequestWithoutOptionsCanBeDismissed() throws Exception {
-        start("permission-none", true);
+        start("permission-none", false);
         await("ready", () -> model.state() == State.READY);
         on(() -> session.prompt("go"));
         await("the permission card", () -> model.openPermissions().size() == 1);
@@ -634,7 +651,16 @@ class AcpSessionTest {
         assertTrue(AcpSession.refused("move", "mv a b", tools));
         assertTrue(AcpSession.refused("execute", "rm -rf /", tools));
         assertFalse(AcpSession.refused("read", "Read a.txt", tools));
-        assertFalse(AcpSession.refused("other", "Fetch", tools));
+        assertFalse(AcpSession.refused("search", "Grep", tools));
+        assertFalse(AcpSession.refused("think", "Plan", tools));
+        assertFalse(AcpSession.refused("fetch", "Fetch", tools));
+        assertFalse(AcpSession.refused("switch_mode", "Plan mode", tools));
+        // Anything else is refused: a kind TAPAAL does not know, "other", or none.
+        assertTrue(AcpSession.refused("other", "Fetch", tools));
+        assertTrue(AcpSession.refused("copy", "cp a b", tools));
+        assertTrue(AcpSession.refused(null, "Something", tools));
+        assertFalse(AcpSession.refused("other", "mcp__tapaal__getModel", tools), "TAPAAL's own tools, whatever their kind");
+        assertFalse(AcpSession.refused(null, "mcp__tapaal__getModel", tools), "no kind counts as an unknown one");
         assertFalse(AcpSession.refused("edit", "mcp__tapaal__editNet", tools), "TAPAAL's own tools are undoable edits of the net");
         // The title is the agent's: only an exact, registered TAPAAL tool name is let through, and only as an edit.
         assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet rm -rf ~", tools), "a spoofed prefix with a space");

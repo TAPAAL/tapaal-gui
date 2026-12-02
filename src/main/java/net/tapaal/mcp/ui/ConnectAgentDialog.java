@@ -97,6 +97,7 @@ public final class ConnectAgentDialog extends JDialog {
         if (instance == null) {
             instance = new ConnectAgentDialog(TAPAALGUI.getApp());
         }
+        if (!instance.isVisible()) instance.showTokenBox.setSelected(false);
         instance.refresh();
         instance.setVisible(true);
         instance.toFront();
@@ -379,6 +380,8 @@ public final class ConnectAgentDialog extends JDialog {
             @Override
             public void componentHidden(ComponentEvent e) {
                 reconnectLabel.setVisible(false);
+                // the token is shown only until the dialog closes
+                showTokenBox.setSelected(false);
             }
         });
 
@@ -547,7 +550,8 @@ public final class ConnectAgentDialog extends JDialog {
         acpHint.setText(wrapped(!chosen.runsInChat()
             ? chosen + " is not an Agent Client Protocol agent, so it cannot run in the chat panel; it works In a terminal."
             : def == null ? "Type the command that starts your agent as an Agent Client Protocol agent."
-            : "Run through your login shell in the open net's folder; the agent gets TAPAAL's endpoint from the chat panel. "
+            : "Run through your login shell, in your home folder while file changes and commands are refused (else in the "
+                + "open net's folder); the agent gets TAPAAL's endpoint from the chat panel. "
                 + "Default: " + def));
         refuseBox.setSelected(Preferences.getInstance().getAgentRefusesChanges());
         String what = AgentLauncher.describe(chosen, chat);

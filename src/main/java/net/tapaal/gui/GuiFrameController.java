@@ -12,6 +12,7 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
 import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.ui.AgentChat;
 import net.tapaal.mcp.ui.ConnectAgentDialog;
 import net.tapaal.helpers.Reference.MutableReference;
 import net.tapaal.versioncheck.VersionChecker;
@@ -195,6 +196,8 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         // Clear persistent storage
         Preferences.getInstance().clear();
         ConnectAgentDialog.refreshFromPreferences();
+        // A running chat agent was started with the old token and settings
+        AgentChat.settingsChanged();
         // Engines reset individually to remove preferences for already setup engines
         Verifyta.reset();
         VerifyTAPN.reset();

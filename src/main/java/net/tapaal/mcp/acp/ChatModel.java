@@ -215,6 +215,11 @@ public final class ChatModel {
         return text == null ? null : redactor.apply(text.toString());
     }
 
+    /** {@code text} (from the agent: an option's or a login method's name, say) with the secrets masked. */
+    public String redact(String text) {
+        return shown(text);
+    }
+
     public List<Item> items() {
         return Collections.unmodifiableList(items);
     }
@@ -233,8 +238,9 @@ public final class ChatModel {
         changed();
     }
 
+    /** The agent's name as it tells it, with the secrets masked. */
     public String agentName() {
-        return agentName;
+        return shown(agentName);
     }
 
     public void setAgentName(String name) {
@@ -273,7 +279,7 @@ public final class ChatModel {
      */
     public String asText() {
         StringBuilder out = new StringBuilder();
-        String agent = agentName == null || agentName.isBlank() ? "Agent" : agentName;
+        String agent = agentName.isBlank() ? "Agent" : agentName();
         Item previous = null;
         for (Item item : items) {
             String text = text(item).strip();
@@ -298,7 +304,7 @@ public final class ChatModel {
                 }
             } else if (item instanceof Permission p) {
                 if (out.length() > 0) out.append('\n');
-                out.append("(Permission) ").append(text).append(p.answer == null ? "" : ": " + p.answer).append('\n');
+                out.append("(Permission) ").append(text).append(p.answer == null ? "" : ": " + shown(p.answer)).append('\n');
             } else if (item instanceof Note || item instanceof AuthRequest) {
                 if (out.length() > 0) out.append('\n');
                 out.append("(TAPAAL) ").append(text).append('\n');

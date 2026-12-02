@@ -103,7 +103,7 @@ public final class AgentTerminal {
     }
 
     /**
-     * The command that opens a terminal in {@code folder} running {@code agent} (null: only the terminal), on the system
+     * The command that opens a terminal in {@code folder} (on Windows: the folder it is started in) running {@code agent} (null: only the terminal), on the system
      * named {@code os} (the os.name property). When the agent ends normally (exit status 0) the terminal closes; when it
      * cannot start or fails, the terminal stays open with its message. Without an agent the terminal stays open.
      *
@@ -122,11 +122,13 @@ public final class AgentTerminal {
                 "--args", "-ApplePersistenceIgnoreState", "YES");
         }
         if (name.contains("win")) {
+            // The folder is not on the command line, where cmd.exe would run what follows a & or ; in its name: the
+            // process starts in it (ProcessBuilder.directory), and the terminal opens where it was started.
             List<String> cmd = new ArrayList<>();
             if (onPath.test("wt.exe") || onPath.test("wt")) {
-                cmd.addAll(List.of("wt.exe", "-d", dir, "cmd.exe"));
+                cmd.addAll(List.of("wt.exe", "-d", ".", "cmd.exe"));
             } else {
-                cmd.addAll(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe"));
+                cmd.addAll(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "cmd.exe"));
             }
             if (agent != null) cmd.addAll(List.of("/k", agent + " && exit"));
             return cmd;

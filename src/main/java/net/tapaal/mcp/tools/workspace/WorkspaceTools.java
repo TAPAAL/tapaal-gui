@@ -4,6 +4,7 @@ import dk.aau.cs.util.NameTransformer;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.model.NetSummary;
+import net.tapaal.mcp.tools.ReadFile;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
@@ -15,7 +16,6 @@ import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.swingcomponents.filebrowser.FileBrowser;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
@@ -139,6 +139,9 @@ public final class WorkspaceTools {
         return answer(ws, tab, "Opened example net " + name + " in a new tab and selected it.", notes);
     }
 
+    /** The largest net file openNet reads (TAPAAL's File > Open has no limit). */
+    static final long MAX_NET_BYTES = 64L * 1024 * 1024;
+
     static String openFile(Workspace ws, String path) throws ToolException {
         File file = new File(path.strip());
         if (!file.isAbsolute()) throw new ToolException("The path " + path + " is not absolute; give the full path of the file.");
@@ -150,6 +153,10 @@ public final class WorkspaceTools {
         boolean xml = lower.endsWith(".xml");
         if (!pnml && !xml && !lower.endsWith(".tapn")) {
             throw new ToolException("TAPAAL opens .tapn files (and .xml files of older TAPAAL versions and .pnml files); " + file.getName() + " is none of these.");
+        }
+        if (!file.isFile()) throw new ToolException(file + " is not a regular file; give the path of a net file.");
+        if (file.length() > MAX_NET_BYTES) {
+            throw new ToolException(file + " is more than the " + MAX_NET_BYTES + " bytes openNet reads; ask the user to open it in TAPAAL.");
         }
         for (PetriNetTab tab : ws.allTabs()) {
             if (tab.getFile() != null && sameFile(tab.getFile(), file)) {
@@ -166,9 +173,8 @@ public final class WorkspaceTools {
                 notes.add("Imported from PNML: saving creates a .tapn file.");
             } else {
                 String name = xml ? file.getName().substring(0, file.getName().length() - 4) + ".tapn" : file.getName();
-                try (InputStream in = new FileInputStream(file)) {
-                    tab = load(in, name, notes);
-                }
+                // read once, within the size limit, then loaded from memory
+                tab = load(new java.io.ByteArrayInputStream(ReadFile.read(file.getPath(), "net file", MAX_NET_BYTES)), name, notes);
                 if (xml) {
                     notes.add("TAPAAL now uses .tapn instead of .xml, so the tab is named " + name + " and saving creates a new file; "
                         + "the user may delete the .xml file afterwards.");

@@ -91,7 +91,7 @@ public class PNMLoader {
 
     private Document loadDocument(InputStream file) {
         try {
-            DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+            DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
             return builder.parse(file);
         } catch (ParserConfigurationException | IOException | SAXException e) {
             return null;

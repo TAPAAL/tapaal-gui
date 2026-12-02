@@ -69,7 +69,7 @@ public class XMLQueryLoader extends QueryLoader{
         ArrayList<TAPNQuery> queries = new ArrayList<TAPNQuery>();
 
         // Instantiate DOM builder components and build DOM
-        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        DocumentBuilderFactory dbf = dk.aau.cs.io.XmlUtil.safeDocumentBuilderFactory();
         DocumentBuilder db;
         Document doc;
         
