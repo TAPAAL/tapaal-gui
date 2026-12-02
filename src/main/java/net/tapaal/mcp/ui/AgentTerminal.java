@@ -98,7 +98,8 @@ public final class AgentTerminal {
 
     /**
      * The command that opens a terminal in {@code folder} running {@code agent} (null: only the terminal), on the system
-     * named {@code os} (the os.name property). After the agent ends, the terminal's shell stays open.
+     * named {@code os} (the os.name property). When the agent ends normally (exit status 0) the terminal closes; when it
+     * cannot start or fails, the terminal stays open with its message. Without an agent the terminal stays open.
      *
      * @param onPath whether a program is on the PATH (to choose a Linux terminal, or Windows Terminal)
      */
@@ -106,7 +107,8 @@ public final class AgentTerminal {
         String name = os.toLowerCase(Locale.ROOT);
         String dir = folder.getAbsolutePath();
         if (name.contains("mac")) {
-            String shell = "cd " + shellQuoted(dir) + (agent == null ? "" : " && " + agent);
+            // exit ends the shell; Terminal.app then closes the window unless its profile keeps windows of ended shells
+            String shell = "cd " + shellQuoted(dir) + (agent == null ? "" : " && " + agent + " && exit");
             return List.of("osascript",
                 "-e", "tell application \"Terminal\" to do script \"" + appleScriptEscaped(shell) + "\"",
                 "-e", "tell application \"Terminal\" to activate");
@@ -118,11 +120,12 @@ public final class AgentTerminal {
             } else {
                 cmd.addAll(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe"));
             }
-            if (agent != null) cmd.addAll(List.of("/k", agent));
+            if (agent != null) cmd.addAll(List.of("/k", agent + " && exit"));
             return cmd;
         }
         // Linux and other Unix systems: a shell in the folder that runs the agent, then stays.
-        String script = "cd " + shellQuoted(dir) + (agent == null ? "" : " && " + agent) + "; exec \"${SHELL:-sh}\"";
+        String script = "cd " + shellQuoted(dir) + (agent == null ? "; exec \"${SHELL:-sh}\""
+            : " && " + agent + " || exec \"${SHELL:-sh}\"");
         for (String terminal : LINUX_TERMINALS) {
             if (!onPath.test(terminal)) continue;
             return switch (terminal) {

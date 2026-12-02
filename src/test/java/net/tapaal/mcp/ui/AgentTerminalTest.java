@@ -19,7 +19,7 @@ class AgentTerminalTest {
     void macOsRunsTheAgentInTerminalAppInTheNetsFolder() {
         List<String> cmd = AgentTerminal.command("Mac OS X", DIR, "claude", p -> false);
         String dir = DIR.getAbsolutePath();
-        String shell = "cd " + AgentTerminal.shellQuoted(dir) + " && claude";
+        String shell = "cd " + AgentTerminal.shellQuoted(dir) + " && claude && exit";
         assertEquals(List.of("osascript", "-e", "tell application \"Terminal\" to do script \""
             + shell.replace("\\", "\\\\").replace("\"", "\\\"") + "\"", "-e", "tell application \"Terminal\" to activate"), cmd);
         assertEquals("'a'\\''b'", AgentTerminal.shellQuoted("a'b"), "a quote in the folder name stays a quote");
@@ -28,7 +28,9 @@ class AgentTerminalTest {
     @Test
     void withoutATerminalAgentOnlyTheTerminalOpens() {
         String script = AgentTerminal.command("Mac OS X", DIR, null, p -> false).get(2);
-        assertFalse(script.contains("&&"), script);
+        assertFalse(script.contains("&&") || script.contains("exit"), script);
+        String linux = AgentTerminal.command("Linux", DIR, null, p -> false).get(4);
+        assertTrue(linux.endsWith("; exec \"${SHELL:-sh}\""), linux);
         List<String> windows = AgentTerminal.command("Windows 11", DIR, null, p -> false);
         assertFalse(windows.contains("/k"), windows.toString());
     }
@@ -36,16 +38,17 @@ class AgentTerminalTest {
     @Test
     void windowsPrefersWindowsTerminal() {
         String dir = DIR.getAbsolutePath();
-        assertEquals(List.of("wt.exe", "-d", dir, "cmd.exe", "/k", "codex"),
+        assertEquals(List.of("wt.exe", "-d", dir, "cmd.exe", "/k", "codex && exit"),
             AgentTerminal.command("Windows 11", DIR, "codex", p -> p.equals("wt.exe")));
-        assertEquals(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe", "/k", "codex"),
+        assertEquals(List.of("cmd.exe", "/c", "start", "\"TAPAAL\"", "/d", dir, "cmd.exe", "/k", "codex && exit"),
             AgentTerminal.command("Windows 10", DIR, "codex", p -> false));
     }
 
     @Test
     void linuxUsesTheFirstTerminalFoundAndKeepsTheShellOpen() {
         String dir = DIR.getAbsolutePath();
-        String script = "cd " + AgentTerminal.shellQuoted(dir) + " && gemini; exec \"${SHELL:-sh}\"";
+        // closes after gemini ends normally; keeps a shell when it cannot start or fails
+        String script = "cd " + AgentTerminal.shellQuoted(dir) + " && gemini || exec \"${SHELL:-sh}\"";
         assertEquals(List.of("gnome-terminal", "--working-directory=" + dir, "--", "sh", "-c", script),
             AgentTerminal.command("Linux", DIR, "gemini", Set.of("gnome-terminal", "xterm")::contains));
         assertEquals(List.of("x-terminal-emulator", "-e", "sh", "-c", script),
