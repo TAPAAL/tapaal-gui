@@ -265,6 +265,42 @@ public final class ChatModel {
         return "";
     }
 
+    /**
+     * The conversation as plain text, to copy: each message under "You:" or the agent's name, one line per tool call
+     * with its state (✓ done, ✗ failed, … running), TAPAAL's notes and the permission requests with their answers.
+     * Thoughts and the tool calls' contents are left out. The token never appears (the redactor applies).
+     */
+    public String asText() {
+        StringBuilder out = new StringBuilder();
+        String agent = agentName == null || agentName.isBlank() ? "Agent" : agentName;
+        Item previous = null;
+        for (Item item : items) {
+            String text = text(item).strip();
+            if (item instanceof UserMessage || item instanceof AgentMessage) {
+                if (out.length() > 0) out.append('\n');
+                out.append(item instanceof UserMessage ? "You" : agent).append(":\n").append(text).append('\n');
+            } else if (item instanceof ToolCall c) {
+                if (!(previous instanceof ToolCall) && out.length() > 0) out.append('\n');
+                String mark = switch (c.status) {
+                    case "completed" -> "✓";
+                    case "failed" -> "✗";
+                    default -> "…";
+                };
+                out.append("  [").append(mark).append(' ').append(text).append("]\n");
+            } else if (item instanceof Permission p) {
+                if (out.length() > 0) out.append('\n');
+                out.append("(Permission) ").append(text).append(p.answer == null ? "" : ": " + p.answer).append('\n');
+            } else if (item instanceof Note || item instanceof AuthRequest) {
+                if (out.length() > 0) out.append('\n');
+                out.append("(TAPAAL) ").append(text).append('\n');
+            } else {
+                continue; // thoughts
+            }
+            previous = item;
+        }
+        return out.toString();
+    }
+
     /** The expandable part: a tool call's content, a note's detail (e.g. the agent's stderr); "" if none. */
     public String detail(Item item) {
         if (item instanceof ToolCall c) return shown(c.content);

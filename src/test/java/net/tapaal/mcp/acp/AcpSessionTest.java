@@ -170,6 +170,12 @@ class AcpSessionTest {
         assertEquals(List.of(Map.of("type", "http", "name", "tapaal", "url", URL,
                 "headers", List.of(Map.of("name", "Authorization", "value", "Bearer " + TOKEN)))),
             newSession.get("mcpServers"));
+        assertEquals(Map.of("claudeCode", Map.of("options", Map.of(
+                "disallowedTools", AcpSession.CLAUDE_CHANGING_TOOLS,
+                "allowDangerouslySkipPermissions", false))),
+            newSession.get("_meta"), "Claude Code's file and shell tools are forbidden while changes are refused");
+        assertTrue(AcpSession.CLAUDE_CHANGING_TOOLS.containsAll(List.of("Bash", "PowerShell", "Monitor", "Write", "Edit",
+            "MultiEdit", "NotebookEdit")), AcpSession.CLAUDE_CHANGING_TOOLS.toString());
         assertEquals("Fake agent", on(model::agentName), "the agent's own title replaces the setup's name");
         assertEquals("session-1", on(session::sessionId));
         assertTrue(on(session::isAlive));
@@ -414,9 +420,101 @@ class AcpSessionTest {
     }
 
     @Test
-    void aModeThatDoesNotAskIsWarnedAboutAndNotChanged() throws Exception {
+    void whileChangesAreRefusedTheAgentIsSwitchedToAModeThatAsks() throws Exception {
         start("modes", true);
         await("ready", () -> model.state() == State.READY);
+        List<Map<String, Object>> switches = received().stream().filter(m -> "session/set_mode".equals(m.get("method"))).toList();
+        assertEquals(1, switches.size(), "switched before the session is ready");
+        assertEquals(Map.of("sessionId", "session-1", "modeId", "default"), switches.get(0).get("params"));
+        on(() -> session.prompt("go"));
+        awaitTurnEnd();
+        assertEquals(2, received().stream().filter(m -> "session/set_mode".equals(m.get("method"))).count(),
+            "switched back when the agent moves to Accept edits during a turn");
+        List<Note> notes = items(Note.class);
+        assertEquals(2, notes.size(), on(this::transcript));
+        assertTrue(notes.stream().allMatch(n -> n.level() == Note.Level.INFO), on(this::transcript));
+        String first = on(() -> model.text(notes.get(0)));
+        assertTrue(first.contains("started in mode \"Bypass permissions\"") && first.contains("switched it to \"Always ask\""), first);
+        assertTrue(on(() -> model.text(notes.get(1))).contains("switched to mode \"Accept edits\""));
+    }
+
+    @Test
+    void anAgentThatDoesNotSwitchIsWarnedAbout() throws Exception {
+        start("modes-fixed", true);
+        await("ready", () -> model.state() == State.READY);
+        List<Note> notes = items(Note.class);
+        assertEquals(1, notes.size(), on(this::transcript));
+        assertEquals(Note.Level.WARNING, notes.get(0).level());
+        assertTrue(on(() -> model.text(notes.get(0))).contains("started in mode \"Bypass permissions\""));
+    }
+
+    @Test
+    void anAgentThatStaysInItsModeIsWarnedAboutOnceAndNotSwitchedAgain() throws Exception {
+        start("modes-sticky", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("go"));
+        awaitTurnEnd();
+        // Once from Bypass permissions at the start, once from Accept edits in the turn; never again from Bypass
+        // permissions, though the agent went back to it after each switch.
+        assertEquals(2, received().stream().filter(m -> "session/set_mode".equals(m.get("method"))).count(),
+            on(this::transcript));
+        List<Note> notes = items(Note.class);
+        assertTrue(notes.stream().noneMatch(n -> n.level() == Note.Level.INFO), "no false \"switched\" note: " + on(this::transcript));
+        assertTrue(on(() -> model.text(notes.get(0))).contains("started in mode \"Bypass permissions\""), on(this::transcript));
+    }
+
+    @Test
+    void messagesWaitUntilTheModeIsSwitched() throws Exception {
+        start("modes-slow", true);
+        awaitReceived("set_mode", m -> "session/set_mode".equals(m.get("method")));
+        assertTrue(on(() -> session.prompt("first")), "waits");
+        assertFalse(on(() -> session.prompt("second")), "only one message waits");
+        await("the turn", () -> received().stream().anyMatch(m -> "session/prompt".equals(m.get("method"))));
+        awaitTurnEnd();
+        List<Map<String, Object>> prompts = received().stream().filter(m -> "session/prompt".equals(m.get("method"))).toList();
+        assertEquals(1, prompts.size());
+        long setMode = received().stream().filter(m -> "session/set_mode".equals(m.get("method"))).count();
+        assertTrue(setMode >= 1);
+        assertTrue(Json.write(prompts.get(0)).contains("first"));
+    }
+
+    @Test
+    void aNewConversationIgnoresTheOldSessionsModeSwitch() throws Exception {
+        start("modes-slow", true);
+        awaitReceived("set_mode", m -> "session/set_mode".equals(m.get("method")));
+        on(() -> {
+            session.newConversation();
+            return session.prompt("hello");
+        });
+        await("the turn", () -> received().stream().anyMatch(m -> "session/prompt".equals(m.get("method"))));
+        awaitTurnEnd();
+        List<Map<String, Object>> prompts = received().stream().filter(m -> "session/prompt".equals(m.get("method"))).toList();
+        assertEquals(1, prompts.size());
+        assertEquals("session-2", ((Map<?, ?>) prompts.get(0).get("params")).get("sessionId"));
+        long switchedNotes = items(Note.class).stream().filter(n -> n.level() == Note.Level.INFO).count();
+        assertEquals(1, switchedNotes, "only session 2's switch is told: " + on(this::transcript));
+    }
+
+    @Test
+    void turningRefusalOnSwitchesTheModeAndSaysTheToolsNeedANewConversation() throws Exception {
+        start("modes", false);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> {
+            session.setRefuseChanges(true);
+            return null;
+        });
+        awaitReceived("set_mode", m -> "session/set_mode".equals(m.get("method")));
+        await("the switch", () -> model.items().stream().filter(Note.class::isInstance).count() == 3);
+        String text = on(this::transcript);
+        assertTrue(text.contains("Start a new conversation to also take Claude Code's file and shell tools away"), text);
+        assertTrue(text.contains("TAPAAL switched it to \"Always ask\""), text);
+    }
+
+    @Test
+    void withoutRefusalAModeThatDoesNotAskIsWarnedAboutAndNotChanged() throws Exception {
+        start("modes", false);
+        await("ready", () -> model.state() == State.READY);
+        assertNull(paramsOf("session/new").get("_meta"), "no tools forbidden");
         on(() -> session.prompt("go"));
         awaitTurnEnd();
         List<Note> warnings = items(Note.class).stream().filter(n -> n.level() == Note.Level.WARNING).toList();
@@ -540,6 +638,7 @@ class AcpSessionTest {
         assertFalse(AcpSession.doesNotAsk("plan", "Plan"));
         assertFalse(AcpSession.doesNotAsk("read-only", "Read only"));
         assertTrue(AcpSession.asks("default", "Always ask"));
+        assertTrue(AcpSession.asks("default", "Manual"), "claude-agent-acp's name for its asking mode");
         assertFalse(AcpSession.asks("plan", "Plan"));
         assertNull(AcpSession.rejectOption(List.of(new ChatModel.Option("a", "Allow", "allow_once"))));
         assertEquals("r2", AcpSession.rejectOption(List.of(new ChatModel.Option("r1", "Never", "reject_always"),

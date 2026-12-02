@@ -51,6 +51,60 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
  * {@link ChatModel} and its {@link AcpSession}. Shown by {@link AgentChatWindow}. Call on the EDT.
  */
 final class AgentChatPanel extends JPanel {
+    private final JButton copyButton = new JButton("Copy conversation");
+
+    /** Copies {@link ChatModel#asText()} to the clipboard; the button says "Copied" for a moment. */
+    private void copyConversation() {
+        copy(model.asText());
+        copyButton.setText("Copied");
+        javax.swing.Timer back = new javax.swing.Timer(1500, e -> copyButton.setText("Copy conversation"));
+        back.setRepeats(false);
+        back.start();
+    }
+
+    private static void copy(String text) {
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                .setContents(new java.awt.datatransfer.StringSelection(text), null);
+        } catch (IllegalStateException | java.awt.HeadlessException busy) {
+            // The clipboard is in use by another program, or there is none: nothing is copied.
+        }
+    }
+
+    /** A menu with Copy (the selected text) and Copy conversation, for a message's text. */
+    private void addCopyMenu(JEditorPane pane) {
+        javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+        javax.swing.JMenuItem copySelection = new javax.swing.JMenuItem("Copy");
+        copySelection.addActionListener(e -> pane.copy());
+        javax.swing.JMenuItem copyAll = new javax.swing.JMenuItem("Copy conversation");
+        copyAll.addActionListener(e -> copyConversation());
+        javax.swing.JMenuItem copyMessage = new javax.swing.JMenuItem("Copy this message");
+        menu.add(copySelection);
+        menu.add(copyMessage);
+        menu.add(copyAll);
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                copySelection.setEnabled(pane.getSelectionStart() != pane.getSelectionEnd());
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {}
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {}
+        });
+        pane.setComponentPopupMenu(menu);
+        pane.putClientProperty(COPY_MESSAGE, copyMessage);
+    }
+
+    private static final String COPY_MESSAGE = "tapaal.copyMessage";
+
+    /** The hint under the input: how to send, what the id links do, and that the conversation is not kept. */
+    static final String HINT = "Enter sends; Shift+Enter starts a new line. Click an id such as p6 or t3 to show that "
+        + "element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
+        + "saved to a file.";
+
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
     private static final Color REFUSED_COLOR = new Color(0xB2, 0x5E, 0x00);
     private static final Color READY_COLOR = new Color(0x1B, 0x7A, 0x2E);
@@ -100,8 +154,14 @@ final class AgentChatPanel extends JPanel {
         title.add(stateLabel);
         JButton newButton = new JButton("New conversation");
         newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
+        copyButton.setToolTipText("Copy the whole conversation as text (to select part of a message, drag over it and press "
+            + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
+        copyButton.addActionListener(e -> copyConversation());
+        JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        headerButtons.add(copyButton);
+        headerButtons.add(newButton);
         header.add(title, BorderLayout.CENTER);
-        header.add(newButton, BorderLayout.EAST);
+        header.add(headerButtons, BorderLayout.EAST);
 
         scroll.setBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, Color.LIGHT_GRAY));
         scroll.getVerticalScrollBar().setUnitIncrement(16);
@@ -132,11 +192,18 @@ final class AgentChatPanel extends JPanel {
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         actions.add(stopButton);
         actions.add(sendButton);
-        JLabel hint = new JLabel("Ids like p6 or t3 show the element in the net. The conversation is not saved.");
-        hint.setFont(hint.getFont().deriveFont(hint.getFont().getSize2D() - 1f));
+        // The hint wraps to the window's width instead of being cut off.
+        JTextArea hint = new JTextArea(HINT);
+        hint.setEditable(false);
+        hint.setFocusable(false);
+        hint.setOpaque(false);
+        hint.setLineWrap(true);
+        hint.setWrapStyleWord(true);
+        hint.setBorder(BorderFactory.createEmptyBorder());
+        hint.setFont(UIManager.getFont("Label.font").deriveFont(UIManager.getFont("Label.font").getSize2D() - 1f));
         Color muted = UIManager.getColor("Label.disabledForeground");
         if (muted != null) hint.setForeground(muted.darker());
-        JPanel below = new JPanel(new BorderLayout(6, 0));
+        JPanel below = new JPanel(new BorderLayout(10, 0));
         below.add(hint, BorderLayout.CENTER);
         below.add(actions, BorderLayout.EAST);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
@@ -469,6 +536,8 @@ final class AgentChatPanel extends JPanel {
                 row.add(who, BorderLayout.NORTH);
             }
             row.add(pane, BorderLayout.CENTER);
+            addCopyMenu(pane);
+            ((javax.swing.JMenuItem) pane.getClientProperty(COPY_MESSAGE)).addActionListener(e -> copy(model.text(item).strip()));
         }
 
         @Override

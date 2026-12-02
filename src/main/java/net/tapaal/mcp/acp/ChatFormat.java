@@ -1,12 +1,14 @@
 package net.tapaal.mcp.acp;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The agent's text as the HTML the chat panel shows: paragraphs, bullet and numbered lists, fenced code blocks and
- * `code` in monospace, **bold**, and element ids (p6, t12, a33, c5, q73, n4, s2) as links "id:p6" when they are
+ * The agent's text as the HTML the chat panel shows: paragraphs, bullet and numbered lists, tables ("| a | b |" rows
+ * under a "|---|---|" line, with the columns' alignment), fenced code blocks and `code` in monospace, **bold**, and element ids (p6, t12, a33, c5, q73, n4, s2) as links "id:p6" when they are
  * elements of the selected net. Everything else is escaped, so the agent's text can never add HTML of its own.
  */
 public final class ChatFormat {
@@ -14,6 +16,8 @@ public final class ChatFormat {
     private static final Pattern ID = Pattern.compile("(?<![\\w.])([ptsacqn][0-9]+)(?![\\w])");
     private static final Pattern BULLET = Pattern.compile("^\\s*[-*•]\\s+(.*)$");
     private static final Pattern NUMBERED = Pattern.compile("^\\s*[0-9]+[.)]\\s+(.*)$");
+    /** The line under a table's header: cells of dashes, each with an optional colon at either end. */
+    private static final Pattern TABLE_RULE = Pattern.compile("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$");
     private static final Pattern BOLD = Pattern.compile("\\*\\*([^*]+)\\*\\*");
     /** The link target of an element id. */
     public static final String LINK_PREFIX = "id:";
@@ -50,6 +54,28 @@ public final class ChatFormat {
                 out.append("<pre>").append(escape(code.toString())).append("</pre>");
                 continue;
             }
+            List<String> header = line.contains("|") && i + 1 < lines.length && TABLE_RULE.matcher(lines[i + 1]).matches()
+                ? cells(line) : null;
+            List<String> rules = header == null ? null : cells(lines[i + 1]);
+            // One column only when the rule line has a pipe: "`a|b`" over "---" is text under a rule, not a table.
+            if (header != null && header.size() == rules.size() && (header.size() > 1 || lines[i + 1].contains("|"))) {
+                flush(out, paragraph);
+                list = endList(out, list);
+                List<String> align = new ArrayList<>();
+                for (String rule : rules) {
+                    align.add(rule.endsWith(":") ? rule.startsWith(":") ? "center" : "right" : "left");
+                }
+                out.append("<table border=\"1\" cellspacing=\"0\" cellpadding=\"3\">");
+                row(out, header, "th", align, isId);
+                i += 2;
+                while (i < lines.length && lines[i].contains("|") && !lines[i].isBlank()) {
+                    row(out, cells(lines[i]), "td", align, isId);
+                    i++;
+                }
+                i--;
+                out.append("</table>");
+                continue;
+            }
             Matcher bullet = BULLET.matcher(line);
             Matcher numbered = NUMBERED.matcher(line);
             String kind = bullet.matches() ? "ul" : numbered.matches() ? "ol" : null;
@@ -75,6 +101,41 @@ public final class ChatFormat {
         flush(out, paragraph);
         endList(out, list);
         return out.toString();
+    }
+
+    /** One table row; a row with fewer cells than the header is filled up, extra cells are dropped. */
+    private static void row(StringBuilder out, List<String> cells, String tag, List<String> align, Predicate<String> isId) {
+        out.append("<tr>");
+        for (int c = 0; c < align.size(); c++) {
+            out.append('<').append(tag).append(" align=\"").append(align.get(c)).append("\">")
+                .append(c < cells.size() ? inline(cells.get(c), isId) : "").append("</").append(tag).append('>');
+        }
+        out.append("</tr>");
+    }
+
+    /** The cells of a table line, trimmed: split at "|" outside `code`, except "\\|"; outer pipes are optional. */
+    static List<String> cells(String line) {
+        String s = line.strip();
+        if (s.startsWith("|")) s = s.substring(1);
+        if (s.endsWith("|") && !s.endsWith("\\|")) s = s.substring(0, s.length() - 1);
+        List<String> cells = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        boolean code = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '\\' && i + 1 < s.length() && s.charAt(i + 1) == '|') {
+                cell.append('|');
+                i++;
+            } else if (ch == '|' && !code) {
+                cells.add(cell.toString().strip());
+                cell.setLength(0);
+            } else {
+                if (ch == '`') code = !code;
+                cell.append(ch);
+            }
+        }
+        cells.add(cell.toString().strip());
+        return cells;
     }
 
     private static void flush(StringBuilder out, StringBuilder paragraph) {

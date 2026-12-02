@@ -17,7 +17,7 @@ import net.tapaal.mcp.json.Json;
 /**
  * A scripted Agent Client Protocol agent for the tests, run as its own process: {@code FakeAcpAgent behaviour logFile}.
  * Every line it receives is appended to the log file. Behaviours: normal, permission-edit, permission-other, slow,
- * auth, no-http, wrong-version, crash, exit-at-start, slow-no-permission, modes, silent (never answers), permission-none
+ * auth, no-http, wrong-version, crash, exit-at-start, slow-no-permission, modes, modes-fixed (refuses session/set_mode), modes-sticky (stays in its mode), modes-slow (answers set_mode late), silent (never answers), permission-none
  * (a request without options), close-stdout (closes its output after initialize and runs on; logs {"pid": its pid}),
  * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}).
  */
@@ -110,7 +110,7 @@ public final class FakeAcpAgent {
                     token = String.valueOf(header.get("value")).replace("Bearer ", "");
                 }
                 sessionId = "session-" + (++sessions);
-                if (behaviour.equals("modes")) {
+                if (behaviour.startsWith("modes")) {
                     respond(id, Map.of("sessionId", sessionId, "modes", Map.of("currentModeId", "bypassPermissions",
                         "availableModes", List.of(
                             Map.of("id", "default", "name", "Always ask"),
@@ -120,6 +120,24 @@ public final class FakeAcpAgent {
                     return;
                 }
                 respond(id, Map.of("sessionId", sessionId));
+            }
+            case "session/set_mode" -> {
+                if (behaviour.equals("modes-fixed")) {
+                    error(id, -32602, "Mode cannot be changed");
+                } else if (behaviour.equals("modes-sticky")) {
+                    // Like claude-agent-acp when Claude Code keeps its mode: it says so, and still answers success.
+                    update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "bypassPermissions"));
+                    respond(id, Map.of());
+                } else if (behaviour.equals("modes-slow")) {
+                    try {
+                        Thread.sleep(700);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    respond(id, Map.of());
+                } else {
+                    respond(id, Map.of());
+                }
             }
             case "session/prompt" -> prompt(id);
             default -> error(id, -32601, "Method not found: " + method);
@@ -143,7 +161,7 @@ public final class FakeAcpAgent {
                         Map.of("optionId", "reject-once", "name", "Reject", "kind", "reject_once")))));
             }
             case "slow-no-permission" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
-            case "modes" -> {
+            case "modes", "modes-fixed", "modes-sticky", "modes-slow" -> {
                 update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "acceptEdits"));
                 update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "default"));
                 endTurn("end_turn");

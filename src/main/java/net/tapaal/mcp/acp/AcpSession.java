@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -41,6 +42,14 @@ public final class AcpSession {
     public static final long AUTH_REQUIRED = -32000;
     /** Tool call kinds that change files or run commands, refused while {@link Launch#refuseChanges()} is set. */
     public static final Set<String> CHANGING_KINDS = Set.of("edit", "delete", "move", "execute");
+    /**
+     * Claude Code's tools that change files or run commands. While changes are refused, session/new forbids them through
+     * claude-agent-acp's {@code _meta.claudeCode.options.disallowedTools}: Claude Code runs some tools without asking
+     * (in its auto mode, or by the user's allow rules), and a forbidden tool is never run, whatever the mode or rules.
+     * Other agents ignore this _meta.
+     */
+    public static final List<String> CLAUDE_CHANGING_TOOLS =
+        List.of("Bash", "PowerShell", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "EnterWorktree", "ExitWorktree");
     public static final String REFUSED_SUFFIX = " (TAPAAL does not let the agent change files or run commands)";
     /** How long the agent may take to start and to open a session (npx may first download the adapter). */
     public static final long STARTUP_TIMEOUT_MILLIS = 120_000;
@@ -103,6 +112,18 @@ public final class AcpSession {
     private long stillStartingMillis = STILL_STARTING_MILLIS;
     /** The names of the agent's session modes, by id, as session/new listed them. */
     private Map<String, String> modeNames = Map.of();
+    /** Whether the session is open and its mode settled, so that messages go out (before, one waits). */
+    private boolean ready;
+    /** The session's mode, as session/new and current_mode_update said; null if the agent has no modes. */
+    private String currentMode;
+    /** Whether a session/set_mode to a mode that asks is under way. */
+    private boolean switching;
+    /** A mode that did not ask, reported while {@link #switching}: the switch did not hold. */
+    private String modeDuringSwitch;
+    /** The modes TAPAAL tried to switch away from in this session (once each, so it never loops). */
+    private final Set<String> switchedFrom = new HashSet<>();
+    /** How long the agent may take to change its mode before TAPAAL warns instead. */
+    static final long SET_MODE_TIMEOUT_MILLIS = 30_000;
 
     public AcpSession(ChatModel model, Executor events) {
         this(model, events, AcpConnection::start);
@@ -128,9 +149,23 @@ public final class AcpSession {
         return connection != null && !closing && connection.isAlive();
     }
 
-    /** Changes the refusal of file changes and commands for the requests still to come. */
+    /**
+     * Changes the refusal of file changes and commands for the requests still to come. In an open session: when turned
+     * on, an agent in a mode that does not ask is switched to one that asks; the tools forbidden at the start of a
+     * conversation ({@link #CLAUDE_CHANGING_TOOLS}) change only with a new conversation, which the note says.
+     */
     public void setRefuseChanges(boolean refuse) {
+        if (refuse == refuseChanges) return;
         refuseChanges = refuse;
+        if (sessionId == null || connection == null || closing) return;
+        model.addNote(Note.Level.INFO, refuse
+            ? "TAPAAL now refuses the agent's file changes and commands that it asks about. Start a new conversation to "
+                + "also take Claude Code's file and shell tools away from it."
+            : "TAPAAL no longer refuses the agent's file changes and commands. Claude Code's file and shell tools stay "
+                + "unavailable until you start a new conversation.", null);
+        if (refuse && ready && currentMode != null && !switching && doesNotAsk(currentMode, modeNames.getOrDefault(currentMode, currentMode))) {
+            switchToAsking(currentMode, false, () -> {});
+        }
     }
 
     /** For tests: shorter waits for the agent to start (initialize, its still-starting note, and session/new). */
@@ -155,7 +190,7 @@ public final class AcpSession {
         refuseChanges = launch.refuseChanges();
         closing = false;
         initialized = false;
-        sessionId = null;
+        resetSession();
         turnRunning = false;
         String token = launch.token();
         model.setRedactor(text -> token == null || token.isEmpty() ? text : text.replace(token, AcpConnection.MASK));
@@ -307,6 +342,7 @@ public final class AcpSession {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("cwd", launch.folder().getAbsolutePath());
         params.put("mcpServers", mcpServers(mcpHttp, launch.mcpUrl(), launch.token()));
+        if (refuseChanges) params.put("_meta", refusingMeta());
         model.setState(State.STARTING);
         call(connection, "session/new", params, startupTimeoutMillis, result -> {
             Object id = result instanceof Map<?, ?> m ? m.get("sessionId") : null;
@@ -316,12 +352,11 @@ public final class AcpSession {
                 return;
             }
             sessionId = s;
-            modes(((Map<?, ?>) result).get("modes"));
-            model.setState(State.READY);
-            if (queuedPrompt != null) {
-                String text = queuedPrompt;
-                queuedPrompt = null;
-                sendPrompt(text);
+            String unasked = modes(((Map<?, ?>) result).get("modes"));
+            if (unasked != null) {
+                switchToAsking(unasked, true, this::sessionReady);
+            } else {
+                sessionReady();
             }
         }, error -> {
             if (error instanceof AcpConnection.RpcException rpc && rpc.code() == AUTH_REQUIRED) {
@@ -371,14 +406,14 @@ public final class AcpSession {
     }
 
     /**
-     * Sends the user's message. Before the session is open it waits for it (one message); while a turn runs it is
-     * not sent.
+     * Sends the user's message. Before the session is open and its mode settled it waits for it (one message); while a
+     * turn runs it is not sent.
      *
      * @return whether it was sent or queued
      */
     public boolean prompt(String text) {
         if (text == null || text.isBlank() || turnRunning || connection == null || closing) return false;
-        if (sessionId == null) {
+        if (!ready) {
             if (queuedPrompt != null) return false;
             queuedPrompt = text;
             model.addUserMessage(text);
@@ -390,6 +425,7 @@ public final class AcpSession {
     }
 
     private void sendPrompt(String text) {
+        if (sessionId == null || connection == null) return;
         Map<String, Object> block = new LinkedHashMap<>();
         block.put("type", "text");
         block.put("text", text);
@@ -475,13 +511,15 @@ public final class AcpSession {
         if (turnRunning) cancel();
         turnRunning = false;
         queuedPrompt = null;
-        sessionId = null;
+        resetSession();
         permissionRequests.clear();
         model.clear();
         if (connection != null && !closing && connection.isAlive() && initialized) {
             newSession();
         } else if (launch != null) {
-            start(launch);
+            // With the refusal as it is now, which the user may have changed since the agent was started.
+            start(new Launch(launch.command(), launch.folder(), launch.label(), launch.mcpUrl(), launch.token(),
+                refuseChanges, launch.tapaalTools()));
         }
     }
 
@@ -491,7 +529,7 @@ public final class AcpSession {
         cancelPermissions();
         closing = true;
         connection = null;
-        sessionId = null;
+        resetSession();
         turnRunning = false;
         queuedPrompt = null;
         permissionRequests.clear();
@@ -509,7 +547,18 @@ public final class AcpSession {
         if (params.get("update") instanceof Map<?, ?> update) {
             if ("current_mode_update".equals(update.get("sessionUpdate"))) {
                 Object mode = update.get("currentModeId");
-                if (mode instanceof String id) warnIfUnasked(id, "now");
+                if (mode instanceof String id) {
+                    currentMode = id;
+                    boolean unasked = doesNotAsk(id, modeNames.getOrDefault(id, id));
+                    if (switching) {
+                        // The answer to set_mode tells; a mode that does not ask now means the switch did not hold.
+                        modeDuringSwitch = unasked ? id : null;
+                    } else if (refuseChanges && unasked) {
+                        switchToAsking(id, false, () -> {});
+                    } else {
+                        warnIfUnasked(id, "now");
+                    }
+                }
                 return;
             }
             @SuppressWarnings("unchecked")
@@ -518,8 +567,39 @@ public final class AcpSession {
         }
     }
 
-    /** Keeps the names of the session's modes, and warns when it starts in a mode that does not ask. */
-    private void modes(Object modes) {
+    /** The _meta of session/new while changes are refused: Claude Code's changing tools forbidden, no bypass mode. */
+    static Map<String, Object> refusingMeta() {
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("disallowedTools", CLAUDE_CHANGING_TOOLS);
+        options.put("allowDangerouslySkipPermissions", false);
+        return Map.of("claudeCode", Map.of("options", options));
+    }
+
+    private void resetSession() {
+        sessionId = null;
+        ready = false;
+        currentMode = null;
+        switching = false;
+        modeDuringSwitch = null;
+        switchedFrom.clear();
+        modeNames = Map.of();
+    }
+
+    private void sessionReady() {
+        ready = true;
+        model.setState(turnRunning ? State.WORKING : State.READY);
+        if (queuedPrompt != null) {
+            String text = queuedPrompt;
+            queuedPrompt = null;
+            sendPrompt(text);
+        }
+    }
+
+    /**
+     * Keeps the names of the session's modes. When it starts in a mode that does not ask: returns that mode while TAPAAL
+     * refuses changes (to be switched), else warns and returns null.
+     */
+    private String modes(Object modes) {
         Map<String, String> names = new HashMap<>();
         if (modes instanceof Map<?, ?> m) {
             if (m.get("availableModes") instanceof List<?> list) {
@@ -530,15 +610,70 @@ public final class AcpSession {
                 }
             }
             modeNames = names;
-            if (m.get("currentModeId") instanceof String current) warnIfUnasked(current, "started");
+            if (m.get("currentModeId") instanceof String current) {
+                currentMode = current;
+                if (refuseChanges && doesNotAsk(current, names.getOrDefault(current, current))) return current;
+                warnIfUnasked(current, "started");
+            }
         } else {
             modeNames = names;
         }
+        return null;
+    }
+
+    /**
+     * While changes are refused, switches the agent from {@code unasked}, a mode in which it acts without asking, to one
+     * in which it asks (session/set_mode), so that TAPAAL gets to refuse its file changes and commands; says so. When the
+     * agent has no such mode or does not switch, warns instead. Then runs {@code then}.
+     */
+    private void switchToAsking(String unasked, boolean atStart, Runnable then) {
+        String from = modeNames.getOrDefault(unasked, unasked);
+        String to = askingMode();
+        // Once per mode and session: an agent that keeps going back is warned about, not switched again and again.
+        if (to == null || switching || !switchedFrom.add(unasked)) {
+            if (!switching) warnIfUnasked(unasked, atStart ? "started" : "now");
+            then.run();
+            return;
+        }
+        String toName = modeNames.getOrDefault(to, to);
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("sessionId", sessionId);
+        params.put("modeId", to);
+        switching = true;
+        modeDuringSwitch = null;
+        AcpConnection on = connection;
+        String forSession = sessionId;
+        // Not through call(): a slow answer must not stop the agent, only leave the warning.
+        on.request("session/set_mode", params).orTimeout(SET_MODE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+            .whenComplete((result, error) -> events.execute(() -> {
+                // Gone or replaced (an agent that ended is told about by onClosed, with its last output).
+                if (on != connection || closing || !forSession.equals(sessionId) || !on.isAlive()) return;
+                switching = false;
+                String stuck = modeDuringSwitch;
+                modeDuringSwitch = null;
+                if (error == null && stuck == null) {
+                    currentMode = to;
+                    model.addNote(Note.Level.INFO, "The agent " + (atStart ? "started in" : "switched to") + " mode \"" + from
+                        + "\", in which it may change files or run commands without asking. TAPAAL switched it to \""
+                        + toName + "\", so that it asks first and TAPAAL can refuse.", null);
+                } else {
+                    warnIfUnasked(stuck != null ? stuck : unasked, atStart ? "started" : "now");
+                }
+                then.run();
+            }));
+    }
+
+    /** The mode in which the agent asks: "default" if it has one, else the first that asks; null if none. */
+    private String askingMode() {
+        if (modeNames.containsKey("default") && asks("default", modeNames.get("default"))) return "default";
+        return modeNames.entrySet().stream().filter(e -> asks(e.getKey(), e.getValue())).map(Map.Entry::getKey)
+            .sorted().findFirst().orElse(null);
     }
 
     /**
      * Warns that the agent's mode lets it change files or run commands without asking, so TAPAAL's refusal (which
-     * answers only what the agent asks) does not cover it. TAPAAL does not change the mode itself.
+     * answers only what the agent asks) does not cover it. Said when changes are not refused, or when TAPAAL could not
+     * switch the agent to a mode that asks.
      */
     private void warnIfUnasked(String modeId, String when) {
         String name = modeNames.getOrDefault(modeId, modeId);
@@ -563,10 +698,10 @@ public final class AcpSession {
         return false;
     }
 
-    /** Whether a session mode is one where the agent asks: default, ask or read-only. */
+    /** Whether a session mode is one where the agent asks: default, manual, ask or read-only. */
     static boolean asks(String id, String name) {
         String k = (id + " " + name).toLowerCase(Locale.ROOT);
-        return !doesNotAsk(id, name) && (k.contains("default") || k.contains("ask") || k.contains("read-only") || k.contains("readonly"));
+        return !doesNotAsk(id, name) && (k.contains("default") || k.contains("manual") || k.contains("ask") || k.contains("read-only") || k.contains("readonly"));
     }
 
     private void onRequest(AcpConnection.Incoming request) {
@@ -654,7 +789,7 @@ public final class AcpSession {
             closer.start();
         }
         connection = null;
-        sessionId = null;
+        resetSession();
         turnRunning = false;
         queuedPrompt = null;
         model.setState(State.ERROR);

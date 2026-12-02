@@ -33,6 +33,27 @@ class ChatFormatTest {
     }
 
     @Test
+    void tablesWithAlignedColumns() {
+        String text = "Run:\n| Step | Time | What happens |\n|---|:---:|--:|\n| 1 | 0 → 2 | Wait **2** |\n| 2 | 2 | `a|b` \\| c |\nend";
+        assertEquals("<p>Run:</p><table border=\"1\" cellspacing=\"0\" cellpadding=\"3\">"
+                + "<tr><th align=\"left\">Step</th><th align=\"center\">Time</th><th align=\"right\">What happens</th></tr>"
+                + "<tr><td align=\"left\">1</td><td align=\"center\">0 → 2</td><td align=\"right\">Wait <b>2</b></td></tr>"
+                + "<tr><td align=\"left\">2</td><td align=\"center\">2</td><td align=\"right\"><code>a|b</code> | c</td></tr>"
+                + "</table><p>end</p>", ChatFormat.toHtml(text, NONE));
+        String ragged = ChatFormat.toHtml("a | b\n--- | ---\nonly one\n| x | y | z |", NONE);
+        assertEquals("<table border=\"1\" cellspacing=\"0\" cellpadding=\"3\"><tr><th align=\"left\">a</th><th align=\"left\">b</th></tr>"
+            + "</table><p>only one<br>| x | y | z |</p>", ragged, "the table ends at a line without a pipe");
+        assertEquals("<p>a | b<br>c</p>", ChatFormat.toHtml("a | b\nc", NONE), "no rule line, no table");
+        assertTrue(ChatFormat.toHtml("| <td> |\n|---|", NONE).contains("<th align=\"left\">&lt;td&gt;</th>"));
+        assertFalse(ChatFormat.toHtml("a | b\n---", NONE).contains("<table"), "a rule must have the header's columns");
+        assertFalse(ChatFormat.toHtml("The guard is `p1 | p2`\n---", NONE).contains("<table"), "a pipe in code is no column");
+        assertFalse(ChatFormat.toHtml("either a \\| b\n---", NONE).contains("<table"), "an escaped pipe is no column");
+        assertTrue(ChatFormat.toHtml("| Only |\n|---|\n| one |", NONE).contains("<td align=\"left\">one</td>"), "one column with pipes");
+        Predicate<String> net = Set.of("t3")::contains;
+        assertTrue(ChatFormat.toHtml("| T |\n|---|\n| t3 |", net).contains("<a href=\"id:t3\">t3</a>"));
+    }
+
+    @Test
     void idsOfTheNetBecomeLinks() {
         Predicate<String> net = Set.of("p6", "t12", "q73", "c5")::contains;
         assertEquals("<p>See <a href=\"id:p6\">p6</a> and <a href=\"id:t12\">t12</a>, not p7.</p>",
