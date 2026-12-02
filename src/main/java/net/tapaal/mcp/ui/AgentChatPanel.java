@@ -16,7 +16,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -76,6 +78,12 @@ final class AgentChatPanel extends JPanel {
     private Predicate<String> isId = id -> false;
     /** The net (selected tab) the links were made for. */
     private Object linkedNet;
+    /** The selected net (tab), and how its ids are looked up; replaced in tests. */
+    Supplier<Object> selectedNet = AgentChatPanel::guiSelectedNet;
+    Function<Object, Predicate<String>> idsOf = net -> {
+        GuiWorkspace ws = new GuiWorkspace();
+        return id -> ViewTool.hasId(ws, id);
+    };
 
     AgentChatPanel(ChatModel model, AcpSession session) {
         super(new BorderLayout());
@@ -271,7 +279,12 @@ final class AgentChatPanel extends JPanel {
         }
         planArea.setText(planText.toString());
 
-        linkNet();
+        // Links follow the selected net: messages drawn for another one are drawn again first.
+        if (selectedNet.get() != linkedNet) {
+            relinkIfNetChanged();
+        } else {
+            freshLookups();
+        }
         List<Item> items = model.items();
         if (items.size() < views.size() || !views.isEmpty() && views.get(0).item != items.get(0)) {
             transcript.removeAll();
@@ -299,14 +312,19 @@ final class AgentChatPanel extends JPanel {
 
     /** Looks ids up in the selected net from now on (once each), and remembers which net that is. */
     private void linkNet() {
+        linkedNet = selectedNet.get();
+        freshLookups();
+    }
+
+    /** Forgets which ids were looked up (elements may have been added or deleted since). */
+    private void freshLookups() {
         Map<String, Boolean> known = new HashMap<>();
-        GuiWorkspace ws = new GuiWorkspace();
-        isId = id -> known.computeIfAbsent(id, i -> ViewTool.hasId(ws, i));
-        linkedNet = selectedNet();
+        Predicate<String> lookup = idsOf.apply(linkedNet);
+        isId = id -> known.computeIfAbsent(id, lookup::test);
     }
 
     /** The selected tab, or null when none is open. */
-    private static Object selectedNet() {
+    private static Object guiSelectedNet() {
         try {
             return new GuiWorkspace().selectedTab();
         } catch (net.tapaal.mcp.tools.ToolException | RuntimeException none) {
@@ -320,7 +338,7 @@ final class AgentChatPanel extends JPanel {
      * transcript, before a link can be clicked.
      */
     void relinkIfNetChanged() {
-        if (selectedNet() == linkedNet) return;
+        if (selectedNet.get() == linkedNet) return;
         linkNet();
         for (View v : views) {
             if (v instanceof MessageView) v.show();
@@ -429,7 +447,7 @@ final class AgentChatPanel extends JPanel {
                 if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED && e.getDescription() != null
                     && e.getDescription().startsWith(ChatFormat.LINK_PREFIX)) {
                     // Made for another net: draw the links for the selected one instead of showing a wrong element.
-                    if (selectedNet() != linkedNet) {
+                    if (selectedNet.get() != linkedNet) {
                         relinkIfNetChanged();
                         return;
                     }

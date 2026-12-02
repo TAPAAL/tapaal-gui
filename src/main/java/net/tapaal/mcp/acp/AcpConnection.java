@@ -144,8 +144,15 @@ public final class AcpConnection {
      * @throws IOException when the program could not be started
      */
     public static AcpConnection start(List<String> command, File folder, Handler handler) throws IOException {
+        return start(command, folder, handler, List.of());
+    }
+
+    /** {@link #start}, with the secrets masked from the agent's first line of output on. */
+    public static AcpConnection start(List<String> command, File folder, Handler handler, java.util.Collection<String> secrets)
+        throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command).directory(folder);
         AcpConnection connection = new AcpConnection(builder.start(), handler);
+        for (String secret : secrets) connection.addSecret(secret);
         connection.startReaders();
         return connection;
     }

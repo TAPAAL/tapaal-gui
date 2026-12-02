@@ -430,12 +430,18 @@ class AcpSessionTest {
     @Test
     void anAgentThatDoesNotAnswerAtStartIsStoppedWithItsOutput() throws Exception {
         on(() -> {
-            session.setStartupTimeoutMillis(500);
+            session.setStartupTimeouts(2000, 200, 500);
             return null;
         });
         start("silent", true);
         await("the error", () -> model.state() == State.ERROR);
-        Note note = items(Note.class).get(0);
+        List<Note> notes = items(Note.class);
+        assertEquals(2, notes.size(), on(this::transcript));
+        assertEquals(Note.Level.INFO, notes.get(0).level());
+        assertEquals("Still starting the agent… (a first start may download it)", on(() -> model.text(notes.get(0))),
+            "said before giving up");
+        Note note = notes.get(1);
+        assertEquals(Note.Level.ERROR, note.level());
         assertTrue(on(() -> model.text(note)).contains("did not answer initialize within"), on(this::transcript));
         assertTrue(on(() -> model.detail(note)).contains("fake agent started"));
         assertFalse(on(session::isAlive));
@@ -481,11 +487,15 @@ class AcpSessionTest {
             public void closed(Integer exitCode) {
             }
         });
-        awaitReceived("the sleeper's pid", m -> m.containsKey("sleeper"));
-        long sleeper = received().stream().filter(m -> m.containsKey("sleeper")).map(m -> (Long) m.get("sleeper")).findFirst().orElseThrow();
-        // The fake agent ends on its own when its stdin closes, leaving the sleeper behind as no one's descendant.
-        connection.close(3000);
-        awaitGone(sleeper);
+        try {
+            awaitReceived("the sleeper's pid", m -> m.containsKey("sleeper"));
+            long sleeper = received().stream().filter(m -> m.containsKey("sleeper")).map(m -> (Long) m.get("sleeper")).findFirst().orElseThrow();
+            // The fake agent ends on its own when its stdin closes, leaving the sleeper behind as no one's descendant.
+            connection.close(3000);
+            awaitGone(sleeper);
+        } finally {
+            connection.close(0);
+        }
     }
 
     /** Waits until the process (one this test's agent started) is gone. */

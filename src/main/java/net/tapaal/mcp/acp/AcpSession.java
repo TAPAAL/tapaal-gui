@@ -44,6 +44,10 @@ public final class AcpSession {
     public static final String REFUSED_SUFFIX = " (TAPAAL does not let the agent change files or run commands)";
     /** How long the agent may take to start and to open a session (npx may first download the adapter). */
     public static final long STARTUP_TIMEOUT_MILLIS = 120_000;
+    /** How long the agent may take to answer initialize: a first start through npx may download the adapter. */
+    public static final long INITIALIZE_TIMEOUT_MILLIS = 300_000;
+    /** After how long without an answer to initialize the user is told the agent is still starting. */
+    public static final long STILL_STARTING_MILLIS = 15_000;
     /** The title of a tool call of TAPAAL's own MCP server, as an agent names it; group 1 is the tool's name. */
     private static final Pattern TAPAAL_TOOL = Pattern.compile("^mcp__tapaal__([A-Za-z_]+)$");
 
@@ -76,7 +80,7 @@ public final class AcpSession {
 
     /** Starts the agent; replaceable in tests. */
     public interface Starter {
-        AcpConnection start(List<String> command, File folder, AcpConnection.Handler handler) throws IOException;
+        AcpConnection start(List<String> command, File folder, AcpConnection.Handler handler, List<String> secrets) throws IOException;
     }
 
     private final ChatModel model;
@@ -95,6 +99,8 @@ public final class AcpSession {
     private int nextPermissionKey;
     private boolean refuseChanges = true;
     private long startupTimeoutMillis = STARTUP_TIMEOUT_MILLIS;
+    private long initializeTimeoutMillis = INITIALIZE_TIMEOUT_MILLIS;
+    private long stillStartingMillis = STILL_STARTING_MILLIS;
     /** The names of the agent's session modes, by id, as session/new listed them. */
     private Map<String, String> modeNames = Map.of();
 
@@ -127,9 +133,11 @@ public final class AcpSession {
         refuseChanges = refuse;
     }
 
-    /** For tests: a shorter wait for the agent to start. */
-    void setStartupTimeoutMillis(long millis) {
-        startupTimeoutMillis = millis;
+    /** For tests: shorter waits for the agent to start (initialize, its still-starting note, and session/new). */
+    void setStartupTimeouts(long initializeMillis, long stillStartingMillis, long sessionMillis) {
+        this.initializeTimeoutMillis = initializeMillis;
+        this.stillStartingMillis = stillStartingMillis;
+        this.startupTimeoutMillis = sessionMillis;
     }
 
     public boolean isTurnRunning() {
@@ -156,7 +164,8 @@ public final class AcpSession {
         AcpConnection started;
         Bound handler = new Bound();
         try {
-            started = starter.start(launch.command(), launch.folder(), handler);
+            started = starter.start(launch.command(), launch.folder(), handler,
+                token == null || token.isEmpty() ? List.of() : List.of(token));
         } catch (IOException | RuntimeException e) {
             model.addNote(Note.Level.ERROR, "TAPAAL could not start the agent: " + message(e), null);
             model.setState(State.ERROR);
@@ -174,7 +183,18 @@ public final class AcpSession {
         // No fs and no terminal: the agent must not read or write the user's files or run commands through TAPAAL.
         params.put("clientCapabilities", new LinkedHashMap<>());
         params.put("clientInfo", clientInfo);
-        call(started, "initialize", params, startupTimeoutMillis, this::initialized, e -> failed("The agent did not start", e));
+        call(started, "initialize", params, initializeTimeoutMillis, this::initialized, e -> failed("The agent did not start", e));
+        java.util.concurrent.CompletableFuture.delayedExecutor(stillStartingMillis, TimeUnit.MILLISECONDS).execute(() -> {
+            try {
+                events.execute(() -> {
+                    if (connection == started && !closing && !initialized) {
+                        model.addNote(Note.Level.INFO, "Still starting the agent… (a first start may download it)", null);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException gone) {
+                // the events executor ended (TAPAAL never ends the EDT; tests do)
+            }
+        });
     }
 
     private static String version() {

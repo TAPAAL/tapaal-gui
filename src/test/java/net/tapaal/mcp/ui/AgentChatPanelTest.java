@@ -87,6 +87,30 @@ class AgentChatPanelTest {
     }
 
     @Test
+    void linksAreDrawnAgainForTheNetSelectedNow() throws Exception {
+        onEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            Object[] selected = {"net A"};
+            panel.selectedNet = () -> selected[0];
+            panel.idsOf = net -> id -> net.equals("net A") ? id.equals("p6") : id.equals("p7");
+            model.apply(Map.of("sessionUpdate", "agent_message_chunk", "messageId", "m1",
+                "content", Map.of("type", "text", "text", "see p6 and p7")));
+            panel.refresh();
+            JEditorPane older = all(panel, JEditorPane.class).get(0);
+            assertTrue(older.getText().contains("id:p6") && !older.getText().contains("id:p7"), older.getText());
+
+            // Another tab is selected, then the transcript changes: the older message follows the new net.
+            selected[0] = "net B";
+            model.apply(Map.of("sessionUpdate", "agent_message_chunk", "messageId", "m2",
+                "content", Map.of("type", "text", "text", "p7 again")));
+            panel.refresh();
+            assertTrue(older.getText().contains("id:p7") && !older.getText().contains("id:p6"), older.getText());
+            assertTrue(all(panel, JEditorPane.class).get(1).getText().contains("id:p7"));
+        });
+    }
+
+    @Test
     void anAgentsTextInATooltipIsNeverHtml() {
         assertEquals("<html>&lt;html&gt;&lt;img src=x&gt;<br>two</html>", AgentChatPanel.plainTip("<html><img src=x>\ntwo"));
         assertEquals(null, AgentChatPanel.plainTip(null));
@@ -100,7 +124,7 @@ class AgentChatPanelTest {
             prefs.setAgentClient(AgentSetup.CURSOR.name());
             onEdt(() -> {
                 ChatModel model = new ChatModel();
-                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler) -> {
+                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler, secrets) -> {
                     throw new AssertionError("started " + command);
                 });
                 AgentChatPanel panel = new AgentChatPanel(model, session);
