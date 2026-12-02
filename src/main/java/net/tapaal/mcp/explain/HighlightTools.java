@@ -3,6 +3,7 @@ package net.tapaal.mcp.explain;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.gui.petrinet.widgets.QueryPane;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
@@ -52,7 +53,7 @@ public final class HighlightTools {
                     + "\"target\": {\"oneOf\": ["
                     + "{\"type\": \"string\", \"description\": \"Element, component or query: id or name, or Component.Name.\"}, "
                     + "{\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"Query id or name.\"}, "
-                    + "\"text\": {\"type\": \"string\", \"description\": \"A passage of the query's text, exactly as getModel shows it.\"}}, "
+                    + "\"text\": {\"type\": \"string\", \"description\": \"A passage of the query's text, exactly as getModel shows it, starting and ending at whole names (Sender.P, not just P).\"}}, "
                     + "\"required\": [\"query\", \"text\"], \"additionalProperties\": false}]}, "
                     + "\"note\": {\"type\": \"string\", \"description\": \"A short note shown under the item's name; no need to repeat the name.\"}}, "
                     + "\"required\": [\"target\"], \"additionalProperties\": false}}, "
@@ -157,9 +158,10 @@ public final class HighlightTools {
             TAPNQuery query = query(doc, ids, resolver, String.valueOf(passage.get("query")));
             String text = String.valueOf(passage.get("text"));
             if (text.isBlank()) throw new ToolException("The passage of query " + ids.ofQuery(query) + " is empty.");
-            if (!query.getQuery().contains(text)) {
+            if (!QueryPane.containsPassage(query.getQuery(), text)) {
                 throw new ToolException("Query " + ids.ofQuery(query) + " \"" + query.getName() + "\" has no passage `" + text
-                    + "`. Its text is: " + query.getQuery());
+                    + (query.getQuery().contains(text) ? "` as whole names (`" + text + "` is only part of a longer name there)" : "`")
+                    + ". Its text is: " + query.getQuery());
             }
             return new Highlights.Item(number, query, null, text, note, Highlights.describe(query, text, ids));
         }

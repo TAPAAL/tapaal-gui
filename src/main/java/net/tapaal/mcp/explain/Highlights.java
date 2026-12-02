@@ -178,6 +178,7 @@ public final class Highlights {
     /** The item as listed: "p12 Buffer", or with " (deleted)" once its object is gone. Uses the current names. */
     public String label(Item item) {
         if (!exists(item)) return item.label() + " (deleted)";
+        if (passageGone(item)) return item.label() + " (" + PASSAGE_GONE + ")";
         return describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
     }
 
@@ -197,8 +198,21 @@ public final class Highlights {
     public record Entry(int number, String title, String detail, String note, boolean deleted) {
     }
 
+    /** Shown for a passage item whose passage is no longer in its query (after an edit or an undo). */
+    public static final String PASSAGE_GONE = "passage no longer in the query";
+
+    /** Whether the item is a passage its (existing) query no longer contains. */
+    public boolean passageGone(Item item) {
+        return item.passage() != null && target(item) instanceof TAPNQuery q && exists(item)
+            && !QueryPane.containsPassage(q.getQuery(), item.passage());
+    }
+
     /** The item's entry, with the current names (or the names it had, once deleted). */
     public Entry entry(Item item) {
+        if (passageGone(item)) {
+            String uid = IdSource.forNetwork(tab.network()).ofQuery((TAPNQuery) target(item));
+            return new Entry(item.number(), "passage \"" + item.passage() + "\"", uid + " · query · " + PASSAGE_GONE, item.note(), true);
+        }
         boolean deleted = !exists(item);
         String described = deleted ? item.label() : describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
         int space = described.indexOf(' ');
@@ -249,7 +263,7 @@ public final class Highlights {
         List<String> badges = new ArrayList<>();
         List<String> passages = new ArrayList<>();
         for (Item item : items) {
-            if (target(item) != query) continue;
+            if (target(item) != query || passageGone(item)) continue;
             badges.add(String.valueOf(item.number()));
             if (item.passage() != null) passages.add(item.passage());
         }

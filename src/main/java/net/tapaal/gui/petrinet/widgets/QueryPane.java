@@ -425,11 +425,35 @@ public class QueryPane extends JPanel implements SidePane {
 	 * like TAPAAL's query tooltip (a line break at the first space after every 100 characters). The passages are found
 	 * in the raw text and overlapping ones merged, so a passage never matches the markup or splits an entity.
 	 */
+	/**
+	 * Where {@code passage} occurs in {@code query} from {@code from} on, or -1. A passage starting or ending with a name
+	 * matches only whole names: "Sender_A" is not found in "Sender.Sender_A", nor "P1" in "P10".
+	 */
+	public static int passageAt(String query, String passage, int from) {
+		if (passage == null || passage.isEmpty()) return -1;
+		for (int at = query.indexOf(passage, from); at >= 0; at = query.indexOf(passage, at + 1)) {
+			int end = at + passage.length();
+			boolean start = !isNameChar(passage.charAt(0)) || at == 0 || !isNameChar(query.charAt(at - 1));
+			boolean finish = !isNameChar(passage.charAt(passage.length() - 1)) || end == query.length() || !isNameChar(query.charAt(end));
+			if (start && finish) return at;
+		}
+		return -1;
+	}
+
+	/** Whether {@code passage} occurs in {@code query} (see {@link #passageAt}). */
+	public static boolean containsPassage(String query, String passage) {
+		return passageAt(query, passage, 0) >= 0;
+	}
+
+	private static boolean isNameChar(char c) {
+		return Character.isLetterOrDigit(c) || c == '_' || c == '.';
+	}
+
 	static String markedQueryHtml(String query, List<String> passages) {
 		boolean[] marked = new boolean[query.length()];
 		for (String passage : passages) {
 			if (passage == null || passage.isEmpty()) continue;
-			for (int at = query.indexOf(passage); at >= 0; at = query.indexOf(passage, at + 1)) {
+			for (int at = passageAt(query, passage, 0); at >= 0; at = passageAt(query, passage, at + 1)) {
 				java.util.Arrays.fill(marked, at, at + passage.length(), true);
 			}
 		}

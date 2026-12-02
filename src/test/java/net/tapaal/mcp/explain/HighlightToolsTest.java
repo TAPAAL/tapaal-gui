@@ -289,6 +289,32 @@ class HighlightToolsTest {
     }
 
     @Test
+    void aPassageTheQueryNoLongerHasLosesItsBadge() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            TAPNQuery q = tab.queries().iterator().next();
+            String qUid = IdSource.forNetwork(tab.network()).ofQuery(q);
+            // before the share, the passage is only the tail of the name Sender.Sender_A
+            String refusal = refused(registry, "{\"items\": [{\"target\": {\"query\": \"" + qUid + "\", \"text\": \"Sender_A >= 1\"}}]}");
+            assertTrue(refusal.contains("as whole names"), refusal);
+            ok(registry, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"Sender.Sender_A\"}]}");
+            ok(registry, "highlight", "{\"items\": [{\"target\": {\"query\": \"" + qUid + "\", \"text\": \"Sender_A >= 1\"}, \"note\": \"rewritten\"}]}");
+            Highlights h = Highlights.existing(tab);
+            assertNotNull(h.queryMark(q));
+            assertFalse(h.entry(h.items().get(0)).deleted());
+            tab.getUndoManager().undo(); // the query reads Sender.Sender_A again
+            Highlights.Entry entry = h.entry(h.items().get(0));
+            assertTrue(entry.deleted(), "greyed");
+            assertEquals(qUid + " · query · " + Highlights.PASSAGE_GONE, entry.detail());
+            assertNull(h.queryMark(q), "no badge on the query");
+            tab.getUndoManager().redo();
+            assertFalse(h.entry(h.items().get(0)).deleted());
+            assertNotNull(h.queryMark(q));
+        });
+    }
+
+    @Test
     void aSharedPlaceKeepsItsBadgeWhenTheUserUnsharesAndUndoes() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {

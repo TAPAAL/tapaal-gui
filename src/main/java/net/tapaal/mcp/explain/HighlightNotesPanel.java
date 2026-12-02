@@ -113,7 +113,7 @@ public final class HighlightNotesPanel extends JPanel {
         text.setOpaque(false);
         Font font = UIManager.getFont("Label.font");
         if (font == null) font = new Font(Font.SANS_SERIF, Font.PLAIN, 12);
-        String detail = entry.detail() + (entry.deleted() ? " · (deleted)" : "");
+        String detail = entry.detail() + (entry.deleted() && !entry.detail().endsWith(Highlights.PASSAGE_GONE) ? " · (deleted)" : "");
         JLabel title = new JLabel("<html><b>" + escape(entry.title()) + "</b>&nbsp;&nbsp;<span style='color: #707070'>"
             + escape(detail) + "</span></html>");
         title.setFont(font);
