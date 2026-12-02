@@ -2,6 +2,7 @@ package net.tapaal.mcp.ui;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -48,7 +49,8 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
 
 /**
  * The AI agent chat panel's content: the agent and its state, the transcript, the plan and the input, over a
- * {@link ChatModel} and its {@link AcpSession}. Shown by {@link AgentChatWindow}. Call on the EDT.
+ * {@link ChatModel} and its {@link AcpSession}. Owned by {@link AgentChat}, which docks it in the {@link AgentSideArea}
+ * of TAPAAL's window or shows it in {@link AgentChatWindow}. Call on the EDT.
  */
 final class AgentChatPanel extends JPanel {
     private static final String COPY_LABEL = "Copy all";
@@ -129,6 +131,14 @@ final class AgentChatPanel extends JPanel {
     private final JTextArea input = new JTextArea(3, 40);
     private final JButton sendButton = new JButton("Send");
     private final JButton stopButton = new JButton("Stop");
+    private final JButton dockButton = new JButton();
+    /** The header (the agent, its state, Stop, Float or Dock, Close) and the row under the input; they wrap when narrow. */
+    final JPanel header = new JPanel();
+    final JPanel buttonRow = new JPanel();
+    /** What Close (and Escape, Ctrl+D, exit) does: hides the chat. Set by {@link AgentChat}; tests have no host. */
+    Runnable onClose = this::hideWindow;
+    /** What Float and Dock do: move the chat to its own window, or back into TAPAAL's window. */
+    Runnable onToggleDock = () -> {};
     /** The ids the transcript links, per refresh (looked up once each). */
     private Predicate<String> isId = id -> false;
     /** The net (selected tab) the links were made for. */
@@ -145,26 +155,26 @@ final class AgentChatPanel extends JPanel {
         this.model = model;
         this.session = session;
 
-        // Header: the agent and its state; Stop and Close at the right.
-        JPanel header = new JPanel(new BorderLayout(8, 0));
+        // Header: the agent and its state; Stop, Float (or Dock) and Close at the right, on further lines when narrow.
+        Component headerSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
+        header.setLayout(new WrapLayout(6, 4, headerSpring));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
         nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
         nameLabel.putClientProperty("html.disable", Boolean.TRUE);
-        JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        title.add(nameLabel);
-        title.add(stateLabel);
+        header.add(nameLabel);
+        header.add(stateLabel);
+        header.add(headerSpring);
         JButton newButton = new JButton("New conversation");
         newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
         copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
         copyButton.addActionListener(e -> copyConversation());
         JButton closeButton = new JButton("Close");
-        JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        headerButtons.add(stopButton);
-        headerButtons.add(closeButton);
-
-        header.add(title, BorderLayout.CENTER);
-        header.add(headerButtons, BorderLayout.EAST);
+        header.add(stopButton);
+        header.add(dockButton);
+        header.add(closeButton);
+        dockButton.addActionListener(e -> onToggleDock.run());
+        setDocked(true);
 
         scroll.setBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, Color.LIGHT_GRAY));
         scroll.getVerticalScrollBar().setUnitIncrement(16);
@@ -193,10 +203,11 @@ final class AgentChatPanel extends JPanel {
         sendButton.setToolTipText("Send the message (Enter); Shift+Enter starts a new line");
         stopButton.setToolTipText("Stop the agent's turn");
 
-        closeButton.setToolTipText("Close this window (also Escape, or typing exit); the agent and the conversation stay until you open it again");
+        closeButton.setToolTipText("Close the chat (also Escape, or typing exit); the agent and the conversation stay until you open it again");
         closeButton.addActionListener(e -> closeWindow());
-        // Escape, or Ctrl+D in an empty input (a terminal's end of input), close the window too.
-        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "tapaal-close");
+        // Escape, or Ctrl+D in an empty input (a terminal's end of input), close the chat too. Only while the focus is
+        // in the chat: docked, it shares TAPAAL's window, where Escape means other things.
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "tapaal-close");
         getActionMap().put("tapaal-close", new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -210,14 +221,13 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        // Under the input: Copy all and New conversation at the left, Send at the far right.
-        JPanel conversation = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        conversation.add(copyButton);
-        conversation.add(javax.swing.Box.createHorizontalStrut(6));
-        conversation.add(newButton);
-        JPanel buttons = new JPanel(new BorderLayout(10, 0));
-        buttons.add(conversation, BorderLayout.WEST);
-        buttons.add(sendButton, BorderLayout.EAST);
+        // Under the input: Copy all and New conversation at the left, Send at the far right; on further lines when narrow.
+        Component buttonsSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
+        buttonRow.setLayout(new WrapLayout(6, 4, buttonsSpring));
+        buttonRow.add(copyButton);
+        buttonRow.add(newButton);
+        buttonRow.add(buttonsSpring);
+        buttonRow.add(sendButton);
         // The hint wraps to the window's width instead of being cut off.
         JTextArea hint = new JTextArea(HINT);
         hint.setEditable(false);
@@ -230,7 +240,7 @@ final class AgentChatPanel extends JPanel {
         Color muted = UIManager.getColor("Label.disabledForeground");
         if (muted != null) hint.setForeground(muted.darker());
         JPanel below = new JPanel(new BorderLayout(0, 6));
-        below.add(buttons, BorderLayout.NORTH);
+        below.add(buttonRow, BorderLayout.NORTH);
         below.add(hint, BorderLayout.CENTER);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
@@ -319,7 +329,7 @@ final class AgentChatPanel extends JPanel {
     private void send() {
         String text = input.getText().strip();
         if (isExit(text)) {
-            // As in a terminal: exit, quit, /exit or /quit end the chat; here they close the window like Close.
+            // As in a terminal: exit, quit, /exit or /quit end the chat; here they close the chat like Close.
             input.setText("");
             closeWindow();
             return;
@@ -334,10 +344,25 @@ final class AgentChatPanel extends JPanel {
         return text.strip().toLowerCase(java.util.Locale.ROOT).matches("/?(exit|quit)");
     }
 
-    /** Hides the window; the agent and the conversation stay for the next Open AI agent. */
+    /** Hides the chat; the agent and the conversation stay for the next Open AI agent. */
     private void closeWindow() {
+        onClose.run();
+    }
+
+    private void hideWindow() {
         java.awt.Window window = SwingUtilities.getWindowAncestor(this);
         if (window != null) window.setVisible(false);
+    }
+
+    /** Labels the dock button: Float while the chat is docked, Dock while it floats. */
+    void setDocked(boolean docked) {
+        dockButton.setText(docked ? "Float" : "Dock");
+        dockButton.setToolTipText(docked ? "Show the chat in its own window, which you can move anywhere"
+            : "Show the chat in TAPAAL's window, right of the nets, next to the agent's highlights");
+    }
+
+    String dockButtonText() {
+        return dockButton.getText();
     }
 
     private void newConversation() {
@@ -708,7 +733,7 @@ final class AgentChatPanel extends JPanel {
     private final class PermissionView extends View {
         private final ChatModel.Permission permission;
         private final JTextArea text = textArea("", null);
-        private final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        private final JPanel buttons = new JPanel(new WrapLayout(6, 4, null));
 
         PermissionView(ChatModel.Permission permission) {
             super(permission);

@@ -204,7 +204,7 @@ public final class AgentActivityWindow extends JDialog {
                 activity.letContinue();
             } else {
                 activity.stopAgent();
-                AgentChatWindow.cancelRunningTurn();
+                AgentChat.cancelRunningTurn();
             }
         });
         clearButton.addActionListener(e -> activity.clear());

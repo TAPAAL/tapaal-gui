@@ -1414,6 +1414,22 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         );
     }
 
+    private net.tapaal.mcp.ui.AgentSideArea agentSideArea;
+
+    /** The AI agent's area right of the net tabs (the docked chat, with the selected net's highlights). */
+    public net.tapaal.mcp.ui.AgentSideArea getAgentSideArea() {
+        if (agentSideArea == null) {
+            agentSideArea = new net.tapaal.mcp.ui.AgentSideArea();
+            getContentPane().add(agentSideArea, BorderLayout.LINE_END);
+        }
+        return agentSideArea;
+    }
+
+    /** Calls {@code listener} whenever the selected net tab changes, also when a tab is opened or closed. */
+    public void addTabSelectionListener(javax.swing.event.ChangeListener listener) {
+        appTab.addChangeListener(listener);
+    }
+
     @Override
     public void updatedTabName(PetriNetTab tab) {
         int index = appTab.indexOfComponent(tab);

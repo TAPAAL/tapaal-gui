@@ -31,8 +31,11 @@ import java.util.List;
  * The agent's highlights right of the canvas: per item a numbered badge (as on the canvas), the item's name in bold with
  * its id and component in grey, and the agent's note wrapped to the panel's width. Clicking an entry shows and selects
  * what it points at; Clear removes the highlights. The user can drag the panel's left edge to make it wider or narrower.
+ * The client property {@link #COUNT} holds the number of items, for the AI agent area's Highlights tab.
  */
 public final class HighlightNotesPanel extends JPanel {
+    /** The client property with the number of items listed (an Integer), set (and so fired) on every change. */
+    public static final String COUNT = "agentHighlightCount";
     private static final int WIDTH = 280;
     private static final int MIN_WIDTH = 160;
     private static final Color GREY = new Color(0x70, 0x70, 0x70);
@@ -80,6 +83,7 @@ public final class HighlightNotesPanel extends JPanel {
         entries.add(Box.createVerticalGlue()); // keeps the entries at the top
         entries.revalidate();
         entries.repaint();
+        putClientProperty(COUNT, items.size());
     }
 
     /** The entries as listed, "1 · p12 Buffer — note", for tests. */

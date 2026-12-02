@@ -192,7 +192,7 @@ public final class AgentActivityIndicator {
         stop.setEnabled(!a.isStopped());
         stop.addActionListener(ev -> {
             a.stopAgent();
-            AgentChatWindow.cancelRunningTurn();
+            AgentChat.cancelRunningTurn();
         });
         menu.add(stop);
         JMenuItem resume = new JMenuItem("Let the agent continue");

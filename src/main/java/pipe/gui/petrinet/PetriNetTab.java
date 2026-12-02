@@ -1087,6 +1087,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     private final JPanel canvasHolder = new JPanel(new BorderLayout());
     /** Shown to the right of the canvas (an agent's highlight notes), or null. Not part of the net. */
     private JComponent agentSidePanel;
+    /** Whether the side panel is shown right of the canvas, or by the AI agent area of TAPAAL's window. */
+    private boolean agentSidePanelBesideCanvas = true;
 
     /** Shows {@code canvas} (the drawing surface's scroller or the too-big dummy) in the right part of the tab. */
     private void setCanvas(Component canvas) {
@@ -1101,9 +1103,27 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     /** Shows {@code panel} to the right of the canvas, replacing the one shown there; null removes it. */
     public void setAgentSidePanel(JComponent panel) {
         if (panel == agentSidePanel) return;
-        if (agentSidePanel != null) canvasHolder.remove(agentSidePanel);
-        if (panel != null) canvasHolder.add(panel, BorderLayout.EAST);
+        JComponent old = agentSidePanel;
+        if (old != null && old.getParent() == canvasHolder) canvasHolder.remove(old);
+        if (panel != null && agentSidePanelBesideCanvas) canvasHolder.add(panel, BorderLayout.EAST);
         agentSidePanel = panel;
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
+        firePropertyChange(AGENT_SIDE_PANEL, old, panel);
+    }
+
+    /** The property fired when the side panel changes. */
+    public static final String AGENT_SIDE_PANEL = "agentSidePanel";
+
+    /**
+     * Shows the side panel right of the canvas (true, the default), or leaves it to the AI agent area of TAPAAL's
+     * window, which shows it next to the docked chat (false).
+     */
+    public void setAgentSidePanelBesideCanvas(boolean beside) {
+        agentSidePanelBesideCanvas = beside;
+        if (agentSidePanel == null) return;
+        if (beside && agentSidePanel.getParent() != canvasHolder) canvasHolder.add(agentSidePanel, BorderLayout.EAST);
+        else if (!beside && agentSidePanel.getParent() == canvasHolder) canvasHolder.remove(agentSidePanel);
         canvasHolder.revalidate();
         canvasHolder.repaint();
     }

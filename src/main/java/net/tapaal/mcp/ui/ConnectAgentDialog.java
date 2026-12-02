@@ -350,7 +350,7 @@ public final class ConnectAgentDialog extends JDialog {
             chosen = (AgentSetup) agentBox.getSelectedItem();
             Preferences.getInstance().setAgentClient(chosen.name());
             refresh();
-            AgentChatWindow.settingsChanged();
+            AgentChat.settingsChanged();
         });
         terminalMode.addActionListener(e -> setRunsInChat(false));
         chatMode.addActionListener(e -> setRunsInChat(true));
@@ -364,11 +364,11 @@ public final class ConnectAgentDialog extends JDialog {
         defaultButton.addActionListener(e -> {
             Preferences.getInstance().setAgentAcpCommand(chosen.name(), "");
             refresh();
-            AgentChatWindow.settingsChanged();
+            AgentChat.settingsChanged();
         });
         refuseBox.addActionListener(e -> {
             Preferences.getInstance().setAgentRefusesChanges(refuseBox.isSelected());
-            AgentChatWindow.settingsChanged();
+            AgentChat.settingsChanged();
         });
         copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
             .setContents(new StringSelection(chosen.snippet(currentPort(), Preferences.getInstance().getAgentToken())), null));
@@ -401,7 +401,7 @@ public final class ConnectAgentDialog extends JDialog {
         String value = typed.equals(def) ? "" : typed;
         if (value.equals(saved)) return;
         Preferences.getInstance().setAgentAcpCommand(chosen.name(), value);
-        AgentChatWindow.settingsChanged();
+        AgentChat.settingsChanged();
     }
 
     /** {@code text} as HTML wrapped to the dialog's text width, so a long message does not widen the dialog. */
@@ -436,7 +436,7 @@ public final class ConnectAgentDialog extends JDialog {
             prefs.setAgentEndpointEnabled(false);
         }
         refresh();
-        AgentChatWindow.settingsChanged();
+        AgentChat.settingsChanged();
     }
 
     /** Saves the port and restarts a running endpoint on it. */
@@ -455,7 +455,7 @@ public final class ConnectAgentDialog extends JDialog {
             if (currentPort() != old) showReconnectNotice();
         }
         refresh();
-        AgentChatWindow.settingsChanged();
+        AgentChat.settingsChanged();
     }
 
     private void startFromPreferences() {
@@ -485,7 +485,7 @@ public final class ConnectAgentDialog extends JDialog {
         testLabel.setText(" ");
         showReconnectNotice();
         refresh();
-        AgentChatWindow.settingsChanged();
+        AgentChat.settingsChanged();
     }
 
     /** Shows {@link #RECONNECT_NOTICE} until the dialog is closed. */

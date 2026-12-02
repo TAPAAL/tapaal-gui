@@ -1,66 +1,51 @@
 package net.tapaal.mcp.ui;
 
+import java.awt.BorderLayout;
 import java.awt.Rectangle;
 
 import javax.swing.JDialog;
 import javax.swing.JFrame;
-import javax.swing.SwingUtilities;
-
-import net.tapaal.mcp.acp.AcpSession;
-import net.tapaal.mcp.acp.ChatModel;
-import pipe.gui.TAPAALGUI;
+import javax.swing.JPanel;
 
 /**
- * The AI agent chat panel's window, "AI agent": above TAPAAL's window (owned by it), non-modal, keeping its size and
- * place while TAPAAL runs. The agent chosen in Connect an AI agent runs there as an Agent Client Protocol agent
- * ({@link AcpSession}): one agent for the whole TAPAAL, started on first use, ended when TAPAAL exits or when the agent,
- * its command or the endpoint changes. Closing the window only hides it. The transcript is never saved. Call on the EDT.
+ * The AI agent chat's own window, "AI agent", for when the chat floats: above
+ * TAPAAL's window (owned by it), non-modal, keeping its size and place while TAPAAL runs. It only hosts
+ * {@link AgentChat}'s panel; closing it hides the chat. Call on the EDT.
  */
-public final class AgentChatWindow extends JDialog {
-    private static AgentChatWindow instance;
+final class AgentChatWindow extends JDialog {
+    private final JPanel content = new JPanel(new BorderLayout());
 
-    private final AcpSession session;
-    private final AgentChatPanel panel;
-
-    /** Shows the window, creating it and starting the agent on first use. */
-    public static void showWindow() {
-        if (instance == null) instance = new AgentChatWindow(TAPAALGUI.getApp());
-        instance.setVisible(true);
-        instance.toFront();
-        instance.panel.startIfNeeded(false);
-        instance.panel.focusInput();
-    }
-
-    /** Stops the chat's running turn, if any (for Stop agent in the status bar and the activity log). */
-    public static void cancelRunningTurn() {
-        if (instance != null && instance.session.isTurnRunning()) instance.session.cancel();
-    }
-
-    /**
-     * The settings in Connect an AI agent changed: a running agent started with another agent, command, port or token
-     * ends (and starts again while the window is shown); the refusal setting applies at once.
-     */
-    public static void settingsChanged() {
-        if (instance != null) instance.panel.settingsChanged(instance.isVisible());
-    }
-
-    private AgentChatWindow(JFrame owner) {
+    AgentChatWindow(JFrame owner, AgentChat chat) {
         super(owner, "AI agent", false);
         setDefaultCloseOperation(HIDE_ON_CLOSE);
-        ChatModel model = new ChatModel();
-        session = new AcpSession(model, SwingUtilities::invokeLater);
-        panel = new AgentChatPanel(model, session);
-        setContentPane(panel);
+        setContentPane(content);
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowActivated(java.awt.event.WindowEvent e) {
-                panel.relinkIfNetChanged();
+                chat.panel().relinkIfNetChanged();
+            }
+
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                chat.close();
             }
         });
         setSize(520, 680);
+        setMinimumSize(new java.awt.Dimension(AgentSideArea.MIN_WIDTH + 20, 320)); // narrower, and the buttons would not fit
         if (owner != null) {
             Rectangle b = owner.getBounds();
             setLocation(Math.max(b.x, b.x + b.width - getWidth() - 20), b.y + 60);
         }
+    }
+
+    /** Shows the window with the chat panel in it, taking the panel from where it was. */
+    void showPanel(AgentChatPanel panel) {
+        if (panel.getParent() != content) {
+            content.add(panel, BorderLayout.CENTER);
+            content.revalidate();
+            content.repaint();
+        }
+        setVisible(true);
+        toFront();
     }
 }

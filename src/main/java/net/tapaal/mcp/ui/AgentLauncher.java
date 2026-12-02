@@ -14,7 +14,7 @@ import pipe.gui.TAPAALGUI;
 /**
  * Open AI agent (Tools &gt; Open AI agent, {@link AgentTerminal#shortcut()}, and buttons in Connect an AI agent and the
  * activity log): runs the agent chosen in Connect an AI agent in a terminal ({@link AgentTerminal}) or in TAPAAL's chat
- * panel ({@link AgentChatWindow}), as set there (Run the agent).
+ * panel ({@link AgentChat}), as set there (Run the agent).
  */
 public final class AgentLauncher {
     public static final String TITLE = "Open AI agent";
@@ -38,7 +38,7 @@ public final class AgentLauncher {
             return false;
         }
         if (closing != null) closing.setVisible(false);
-        AgentChatWindow.showWindow();
+        AgentChat.open();
         return true;
     }
 

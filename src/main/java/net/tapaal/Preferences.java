@@ -378,6 +378,15 @@ public class Preferences {
 		agentPref.put("agentChat.runIn", chat ? "chat" : "terminal");
 	}
 
+	/** Whether the chat panel is docked right of the selected net (true, the default) or floats in its own window. */
+	public boolean getAgentChatDocked() {
+		return !"floating".equals(agentPref.get("agentChat.place", "docked"));
+	}
+
+	public void setAgentChatDocked(boolean docked) {
+		agentPref.put("agentChat.place", docked ? "docked" : "floating");
+	}
+
 	/** The ACP command the user set for the agent {@code client} (an AgentSetup name), or "" for its default. */
 	public String getAgentAcpCommand(String client) {
 		return agentPref.get("agentChat.command." + client, "");
