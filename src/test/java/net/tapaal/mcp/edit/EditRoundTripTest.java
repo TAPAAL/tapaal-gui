@@ -120,6 +120,48 @@ class EditRoundTripTest {
     }
 
     @Test
+    void aNewElementMovedInTheSameEditStaysWhereItWasMovedAlsoAfterUndoAndRedo() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult result = call(tab, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"A\", \"as\": \"A\"},"
+                + "{\"op\": \"update\", \"target\": \"A\", \"x\": 600, \"y\": 300},"
+                + "{\"op\": \"addNote\", \"text\": \"moved note\", \"as\": \"N\"},"
+                + "{\"op\": \"update\", \"target\": \"N\", \"x\": 900, \"y\": 600}]}");
+            assertFalse(result.isError(), result.text());
+            String where = position(tab);
+            assertEquals("A 600,300; note 900,600", where, result.text());
+            assertTrue(result.text().contains("moved to (600, 300)"), result.text());
+            tab.getUndoManager().undo();
+            tab.getUndoManager().redo();
+            assertEquals(where, position(tab), "redo ends where the edit did");
+        });
+    }
+
+    /** Where place A and the note "moved note" are. */
+    private static String position(PetriNetTab tab) {
+        net.tapaal.gui.petrinet.Template t = tab.allTemplates().iterator().next();
+        pipe.gui.petrinet.graphicElements.PlaceTransitionObject a = t.guiModel().getPlaceByName("A");
+        AnnotationNote note = null;
+        for (AnnotationNote n : t.guiModel().getLabels()) if (n.getNoteText().equals("moved note")) note = n;
+        return "A " + a.getOriginalX() + "," + a.getOriginalY() + "; note " + note.getOriginalX() + "," + note.getOriginalY();
+    }
+
+    @Test
+    void anOperationThatIsNotAnObjectIsNamedAndChangesNothing() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = saved(tab);
+            ToolResult net = call(tab, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"X\"}, \"addPlace\"]}");
+            assertTrue(net.isError());
+            assertTrue(net.text().contains("Operation 2 (?): an operation is an object"), net.text());
+            ToolResult queries = call(tab, "editQueries", "{\"operations\": [42]}");
+            assertTrue(queries.isError());
+            assertTrue(queries.text().contains("Operation 1 (?): an operation is an object"), queries.text());
+            assertSameLines(before, saved(tab), "nothing changed");
+        });
+    }
+
+    @Test
     void noteTextAndBackground() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         String note = TestTabs.onEdt(() -> {

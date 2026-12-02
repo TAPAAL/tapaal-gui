@@ -130,9 +130,10 @@ public final class EditQueries {
     private void apply(List<?> operations) throws ToolException {
         if (operations.isEmpty()) throw new ToolException("operations is empty; give at least one operation.");
         for (int i = 0; i < operations.size(); i++) {
-            Map<?, ?> op = (Map<?, ?>) operations.get(i);
-            String name = String.valueOf(op.get("op"));
+            Object raw = operations.get(i);
+            String name = raw instanceof Map<?, ?> m ? String.valueOf(m.get("op")) : "?";
             try {
+                if (!(raw instanceof Map<?, ?> op)) throw new ToolException("an operation is an object, like {\"op\": \"add\", ...}.");
                 checkFields(name, op);
                 switch (name) {
                     case "add" -> add(op);

@@ -370,9 +370,10 @@ public final class EditNet {
         Map<TAPNQuery, List<String>> queriesBefore = new LinkedHashMap<>();
         for (TAPNQuery q : tab.queries()) queriesBefore.put(q, queryText(q));
         for (int i = 0; i < operations.size(); i++) {
-            Map<?, ?> op = (Map<?, ?>) operations.get(i);
-            String name = String.valueOf(op.get("op"));
+            Object raw = operations.get(i);
+            String name = raw instanceof Map<?, ?> m ? String.valueOf(m.get("op")) : "?";
             try {
+                if (!(raw instanceof Map<?, ?> op)) throw new ToolException("an operation is an object, like {\"op\": \"addPlace\", ...}.");
                 checkFields(name, op);
                 lensFields.checkLens(name, op);
                 switch (name) {
@@ -884,9 +885,12 @@ public final class EditNet {
     private static void moveTo(PetriNetObject object, int x, int y) {
         boolean grid = Grid.isEnabled();
         Grid.disableGrid();
-        object.setOriginalX(x);
-        object.setOriginalY(y);
-        if (grid) Grid.enableGrid();
+        try {
+            object.setOriginalX(x);
+            object.setOriginalY(y);
+        } finally {
+            if (grid) Grid.enableGrid();
+        }
         object.updateOnMoveOrZoom();
     }
 
@@ -1344,6 +1348,7 @@ public final class EditNet {
         NoteEditCommand.State old = NoteEditCommand.State.of(note);
         String text = op.get("text") != null ? noteText(op) : old.text();
         Point at = notePosition(op, note);
+        if (at != null) notesToPlace.remove(note); // a new note moved in the same edit stays where it was moved to
         Integer width = noteWidth(op);
         Integer height = bounded(op, "height", MAX_COORDINATE);
         Boolean border = bool(op, "border");
@@ -1463,6 +1468,8 @@ public final class EditNet {
     }
 
     private void move(Map<?, ?> op, PlaceTransitionObject object, List<String> changes) throws ToolException {
+        // an element added in this edit without x and y is placed where it is moved to now, not automatically after it
+        toPlace.remove(object);
         Point to = position(op, object);
         if (to.x != object.getOriginalX() || to.y != object.getOriginalY()) {
             execute(new GridKeepingMove(object, to, tab.drawingSurface()));

@@ -82,6 +82,10 @@ class LayoutWarningsTest {
                 + "(nameOffsetX/nameOffsetY) or the element.\n"), text);
             assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of")).count(), "only Process's label: " + text);
 
+            // renaming the arc's target lays out nothing else: the overlap is not reported again
+            String renamed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Sink\", \"name\": \"Drain\"}]}");
+            assertFalse(renamed.contains("Layout warnings"), renamed);
+
             String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Process\", \"nameOffsetX\": -5, \"nameOffsetY\": 35}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
@@ -249,7 +253,7 @@ class LayoutWarningsTest {
             // editNet keeps notes on the canvas; the user can drag one off it
             edit(tab, "{\"operations\": [{\"op\": \"addNote\", \"text\": \"edge\", \"x\": 2000, \"y\": 1500, \"width\": 100, \"height\": 20}]}");
             AnnotationNote note = template(tab).guiModel().getLabels()[template(tab).guiModel().getLabels().length - 1];
-            Map<String, String> before = LayoutWarnings.keys(tab);
+            LayoutWarnings.Layouts before = LayoutWarnings.keys(tab);
             note.setOriginalX(-50);
             assertEquals(List.of("Note " + Ids.of(tab.network(), note) + " is partly left of the canvas edge and not fully visible: move it right."),
                 LayoutWarnings.collect(tab, before));

@@ -226,6 +226,7 @@ public final class LayeredLayout {
         computeLayers();
         Point[] target = new Point[nodes.size()];
         List<Point> placed = new ArrayList<>();
+        Map<Long, List<Point>> placedCells = new HashMap<>();
         List<Integer> toPlace = new ArrayList<>();
         for (int v = 0; v < nodes.size(); v++) {
             PlaceTransitionObject o = nodes.get(v);
@@ -234,9 +235,12 @@ public final class LayeredLayout {
             } else {
                 target[v] = new Point(o.getOriginalX(), o.getOriginalY());
                 placed.add(target[v]);
+                addToCell(placedCells, target[v]);
             }
         }
         toPlace.sort(Comparator.<Integer>comparingInt(v -> layer[v]).thenComparingInt(v -> discovery[v]));
+        int rightmost = MARGIN - LAYER_GAP;
+        for (Point p : placed) rightmost = Math.max(rightmost, p.x);
         for (int v : toPlace) {
             int maxPredX = Integer.MIN_VALUE;
             int minSuccX = Integer.MAX_VALUE;
@@ -265,32 +269,49 @@ public final class LayeredLayout {
                 x = minSuccX - LAYER_GAP;
                 y = succY / succs;
             } else {
-                int right = MARGIN - LAYER_GAP;
-                for (Point p : placed) right = Math.max(right, p.x);
+                int right = rightmost;
                 x = right + LAYER_GAP;
                 y = MARGIN;
             }
-            target[v] = freeSpot(Math.max(MARGIN / 2, snap(x)), Math.max(MARGIN / 2, snap(y)), placed);
+            target[v] = freeSpot(Math.max(MARGIN / 2, snap(x)), Math.max(MARGIN / 2, snap(y)), placedCells);
             placed.add(target[v]);
+            addToCell(placedCells, target[v]);
+            rightmost = Math.max(rightmost, target[v].x);
         }
         return target;
     }
 
-    /** The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating. */
-    private static Point freeSpot(int x, int y, List<Point> placed) {
+    /** The cell of the point grid of {@link #freeSpot} that {@code (x, y)} is in: cells as large as the least distance. */
+    private static long cell(int x, int y) {
+        return ((long) Math.floorDiv(x, MIN_DISTANCE) << 32) ^ (Math.floorDiv(y, MIN_DISTANCE) & 0xffffffffL);
+    }
+
+    private static void addToCell(Map<Long, List<Point>> cells, Point p) {
+        cells.computeIfAbsent(cell(p.x, p.y), k -> new ArrayList<>()).add(p);
+    }
+
+    /**
+     * The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating. Only the
+     * placed points in the cells around a spot are looked at ({@link #cell}).
+     */
+    private static Point freeSpot(int x, int y, Map<Long, List<Point>> placed) {
         for (int k = 0; ; k++) {
             int offset = (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
             int candidate = y + offset;
             if (candidate < MARGIN / 2) continue;
-            boolean free = true;
-            for (Point p : placed) {
-                if (Math.abs(p.x - x) < MIN_DISTANCE && Math.abs(p.y - candidate) < MIN_DISTANCE) {
-                    free = false;
-                    break;
+            if (free(x, candidate, placed)) return new Point(x, candidate);
+        }
+    }
+
+    private static boolean free(int x, int y, Map<Long, List<Point>> placed) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (Point p : placed.getOrDefault(cell(x + dx * MIN_DISTANCE, y + dy * MIN_DISTANCE), List.of())) {
+                    if (Math.abs(p.x - x) < MIN_DISTANCE && Math.abs(p.y - y) < MIN_DISTANCE) return false;
                 }
             }
-            if (free) return new Point(x, candidate);
         }
+        return true;
     }
 
     private static int snap(double value) {
@@ -324,11 +345,14 @@ public final class LayeredLayout {
             if (!moved.contains(o)) continue;
             execute(new GridKeepingMove(o, target[v], tx.tab().drawingSurface()));
         }
+        // the arcs between each two elements, to find an arc's way back at once
+        Set<List<PlaceTransitionObject>> ends = new HashSet<>();
+        for (Arc arc : guiModel.getArcs()) ends.add(List.of(arc.getSource(), arc.getTarget()));
         for (Arc arc : affected) {
             if (arc.getNameOffsetX() != 0 || arc.getNameOffsetY() != 0) {
                 execute(new UpdateNameLabelOffsetCommand(0, 0, arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
             }
-            if (reverse(arc) != null) bend(arc, target);
+            if (arc.getSource() != arc.getTarget() && ends.contains(List.of(arc.getTarget(), arc.getSource()))) bend(arc, target);
         }
         return moved.size();
     }
@@ -345,38 +369,31 @@ public final class LayeredLayout {
      */
     private void placeLabels(Set<PlaceTransitionObject> movable) {
         List<Arc> arcs = List.of(guiModel.getArcs());
-        List<Arc> placedArcs = new ArrayList<>();
+        Set<Arc> placedArcs = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Arc arc : arcs) {
             if (movable == null || movable.contains(arc.getSource()) || movable.contains(arc.getTarget())) placedArcs.add(arc);
         }
-        List<Rectangle> labels = new ArrayList<>();
+        Scene scene = new Scene();
         for (PlaceTransitionObject o : nodes) {
-            if (movable != null && !movable.contains(o)) {
-                Rectangle kept = LayoutWarnings.nameLabel(o);
-                if (kept != null) labels.add(kept);
-            }
+            scene.addBox(LayoutWarnings.body(o));
+            if (movable != null && !movable.contains(o)) scene.addBox(LayoutWarnings.nameLabel(o));
         }
+        for (AnnotationNote note : guiModel.getLabels()) scene.addBox(LayoutWarnings.noteBox(note));
         for (Arc arc : arcs) {
-            Rectangle kept = placedArcs.contains(arc) ? null : LayoutWarnings.arcLabel(arc);
-            if (kept != null) labels.add(kept);
+            scene.addArc(arc, LayoutWarnings.path(arc));
+            if (!placedArcs.contains(arc)) scene.addBox(LayoutWarnings.arcLabel(arc));
         }
-        List<Rectangle> bodies = new ArrayList<>();
-        for (PlaceTransitionObject o : nodes) bodies.add(LayoutWarnings.body(o));
-        for (AnnotationNote note : guiModel.getLabels()) bodies.add(LayoutWarnings.noteBox(note));
-        Map<Arc, List<Point2D.Double>> paths = new IdentityHashMap<>();
-        for (Arc arc : arcs) paths.put(arc, LayoutWarnings.path(arc));
 
-        for (Arc arc : placedArcs) {
+        for (Arc arc : arcs) {
+            if (!placedArcs.contains(arc)) continue;
             Dimension size = arc.getNameLabel().isVisible() ? LayoutWarnings.textSize(arc.getNameLabel()) : null;
             int[] best = {0, 0};
             if (size != null) {
-                List<List<Point2D.Double>> others = new ArrayList<>();
-                for (Arc other : arcs) if (other != arc) others.add(paths.get(other));
                 int fewest = Integer.MAX_VALUE;
                 Rectangle bestLabel = null;
                 for (int[] spot : arcLabelSpots(LayoutWarnings.middle(arc), size)) {
                     Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
-                    int overlaps = overlaps(label, labels, bodies, others);
+                    int overlaps = scene.overlaps(label, arc);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
@@ -384,15 +401,13 @@ public final class LayeredLayout {
                         if (overlaps == 0) break;
                     }
                 }
-                labels.add(bestLabel);
+                scene.addBox(bestLabel);
             }
             if (arc.getNameOffsetX() != best[0] || arc.getNameOffsetY() != best[1]) {
                 execute(new UpdateNameLabelOffsetCommand(best[0], best[1], arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
             }
         }
 
-        List<List<Point2D.Double>> allPaths = new ArrayList<>();
-        for (Arc arc : arcs) allPaths.add(paths.get(arc));
         for (PlaceTransitionObject o : nodes) {
             if (movable != null && !movable.contains(o)) continue;
             Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
@@ -402,7 +417,7 @@ public final class LayeredLayout {
                 Rectangle bestLabel = null;
                 for (int[] spot : labelSpots(size)) {
                     Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
-                    int overlaps = overlaps(label, labels, bodies, allPaths);
+                    int overlaps = scene.overlaps(label, null);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
@@ -410,11 +425,68 @@ public final class LayeredLayout {
                         if (overlaps == 0) break;
                     }
                 }
-                labels.add(bestLabel);
+                scene.addBox(bestLabel);
             }
             if (o.getNameOffsetX() != best[0] || o.getNameOffsetY() != best[1]) {
                 execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
             }
+        }
+    }
+
+    /**
+     * What a label must not overlap: rectangles (elements, notes, labels) and arcs, bucketed by a coarse grid of cells so
+     * that a label is compared only with what lies in the cells it covers.
+     */
+    private static final class Scene {
+        private static final int CELL = 120;
+        private final Map<Long, List<Rectangle>> boxes = new HashMap<>();
+        private final Map<Long, List<Arc>> arcCells = new HashMap<>();
+        private final Map<Arc, List<Point2D.Double>> paths = new IdentityHashMap<>();
+
+        void addBox(Rectangle r) {
+            if (r == null) return;
+            for (long c : cells(r)) boxes.computeIfAbsent(c, k -> new ArrayList<>()).add(r);
+        }
+
+        void addArc(Arc arc, List<Point2D.Double> path) {
+            paths.put(arc, path);
+            Set<Long> covered = new HashSet<>();
+            for (int i = 1; i < path.size(); i++) {
+                Point2D.Double p = path.get(i - 1);
+                Point2D.Double q = path.get(i);
+                Rectangle bounds = new Rectangle((int) Math.floor(Math.min(p.x, q.x)), (int) Math.floor(Math.min(p.y, q.y)),
+                    (int) Math.ceil(Math.abs(p.x - q.x)) + 1, (int) Math.ceil(Math.abs(p.y - q.y)) + 1);
+                covered.addAll(cells(bounds));
+            }
+            for (long c : covered) arcCells.computeIfAbsent(c, k -> new ArrayList<>()).add(arc);
+        }
+
+        /** How many rectangles and arcs (other than {@code own}) {@code label} overlaps, plus one when it is off the canvas. */
+        int overlaps(Rectangle label, Arc own) {
+            int count = label.x < 0 || label.y < 0 ? 1 : 0;
+            Set<Rectangle> seenBoxes = Collections.newSetFromMap(new IdentityHashMap<>());
+            Set<Arc> seenArcs = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (long c : cells(label)) {
+                for (Rectangle r : boxes.getOrDefault(c, List.of())) {
+                    if (seenBoxes.add(r) && label.intersects(r)) count++;
+                }
+                for (Arc a : arcCells.getOrDefault(c, List.of())) {
+                    if (a != own && seenArcs.add(a) && LayoutWarnings.crosses(paths.get(a), label)) count++;
+                }
+            }
+            return count;
+        }
+
+        private static List<Long> cells(Rectangle r) {
+            List<Long> cells = new ArrayList<>();
+            int x0 = Math.floorDiv(r.x, CELL);
+            int x1 = Math.floorDiv(r.x + Math.max(0, r.width), CELL);
+            int y0 = Math.floorDiv(r.y, CELL);
+            int y1 = Math.floorDiv(r.y + Math.max(0, r.height), CELL);
+            for (int x = x0; x <= x1; x++) {
+                for (int y = y0; y <= y1; y++) cells.add(((long) x << 32) ^ (y & 0xffffffffL));
+            }
+            return cells;
         }
     }
 
@@ -475,23 +547,6 @@ public final class LayeredLayout {
             new int[]{leftX, centredY}, new int[]{rightX, centredY},
             new int[]{leftX, aboveY}, new int[]{rightX, aboveY},
             new int[]{leftX, belowY}, new int[]{rightX, belowY});
-    }
-
-    /** How many labels, elements, notes and arcs {@code label} overlaps, plus one when it is off the canvas. */
-    private static int overlaps(Rectangle label, List<Rectangle> labels, List<Rectangle> bodies, List<List<Point2D.Double>> paths) {
-        int count = label.x < 0 || label.y < 0 ? 1 : 0;
-        for (Rectangle r : labels) if (label.intersects(r)) count++;
-        for (Rectangle r : bodies) if (label.intersects(r)) count++;
-        for (List<Point2D.Double> path : paths) if (LayoutWarnings.crosses(path, label)) count++;
-        return count;
-    }
-
-    /** The arc going the other way between the same two elements, if there is one. */
-    private Arc reverse(Arc arc) {
-        for (Arc other : guiModel.getArcs()) {
-            if (other != arc && other.getSource() == arc.getTarget() && other.getTarget() == arc.getSource()) return other;
-        }
-        return null;
     }
 
     /** Bends a straight arc a little to its left, so it and the arc back do not lie on each other. */

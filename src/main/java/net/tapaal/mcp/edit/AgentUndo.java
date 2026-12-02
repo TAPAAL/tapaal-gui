@@ -34,6 +34,13 @@ public final class AgentUndo {
     private static final class Step {
         final List<String> lines;
         int undoneByAgentAt = -1;
+        /**
+         * The history under the step once the undo tool undid it: how many steps can be undone, and how many commands
+         * the step below has. A user edit right after can go into an empty step below without counting as a
+         * modification (UndoManager.newEdit keeps an empty step), and only these tell.
+         */
+        int undoableAfterUndo = -1;
+        int commandsBelowAfterUndo = -1;
 
         Step(List<String> lines) {
             this.lines = lines;
@@ -86,6 +93,8 @@ public final class AgentUndo {
         }
         tab.undo();
         step.undoneByAgentAt = undoManager.editorModificationCount();
+        step.undoableAfterUndo = undoManager.undoableCount();
+        step.commandsBelowAfterUndo = commandsBelow(undoManager);
         return answer(tab, "Undid", step);
     }
 
@@ -94,7 +103,8 @@ public final class AgentUndo {
         UndoManager undoManager = tab.getUndoManager();
         if (undoManager.redoableCount() == 0) throw new ToolException(EditTransaction.header(tab) + NOTHING_TO_REDO);
         Step step = agentStep(undoManager.nextRedoStep());
-        if (step == null || step.undoneByAgentAt != undoManager.editorModificationCount()) {
+        if (step == null || step.undoneByAgentAt != undoManager.editorModificationCount()
+            || step.undoableAfterUndo != undoManager.undoableCount() || step.commandsBelowAfterUndo != commandsBelow(undoManager)) {
             throw new ToolException(EditTransaction.header(tab) + "The next change to redo in " + tab.getTabTitle()
                 + " was not undone by an agent, or the user has undone or redone changes since; the user can redo it with "
                 + "Ctrl+Y in TAPAAL if they want to.");
@@ -104,6 +114,11 @@ public final class AgentUndo {
         while (undoManager.redoableCount() > 0 && undoManager.nextRedoStep().isEmpty()) tab.redo();
         step.undoneByAgentAt = -1;
         return answer(tab, "Redid", step);
+    }
+
+    /** How many commands the step that undo would take next has (-1 when there is none). */
+    private static int commandsBelow(UndoManager undoManager) {
+        return undoManager.undoableCount() == 0 ? -1 : undoManager.nextUndoStep().size();
     }
 
     private static ToolResult answer(PetriNetTab tab, String verb, Step step) {

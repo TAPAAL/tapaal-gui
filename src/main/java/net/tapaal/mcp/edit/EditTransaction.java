@@ -58,7 +58,7 @@ public final class EditTransaction {
     private final List<String> lines = new ArrayList<>();
     private final List<String> added = new ArrayList<>();
     /** The drawing of each component before the edit, to tell which ones it laid out. */
-    private java.util.Map<String, String> layoutBefore;
+    private LayoutWarnings.Layouts layoutBefore;
 
     private EditTransaction(PetriNetTab tab) {
         this.tab = tab;
@@ -79,10 +79,10 @@ public final class EditTransaction {
         GuiModelManager manager = tab.guiModelManager;
         Template shown = tab.currentTemplate();
         EditTransaction tx = new EditTransaction(tab);
-        tx.layoutBefore = LayoutWarnings.keys(tab);
         manager.startTransaction();
         boolean done = false;
         try {
+            tx.layoutBefore = LayoutWarnings.keys(tab);
             body.run(tx);
             AgentUndo.committed(manager.commit(), tx.lines);
             done = true;

@@ -32,6 +32,11 @@ public class MakePlaceNewSharedCommand implements Command {
 	private final List<TimedToken> oldTokens;
 	private final PetriNetTab currentTab;
 	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
+	/**
+	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
+	 * so the query copies kept for undo do not hold the old observations.
+	 */
+	private final java.util.Map<Observation, dk.aau.cs.verification.observations.expressions.ObsExpression> oldObservations = new java.util.IdentityHashMap<>();
 	private final SharedPlacesAndTransitionsPanel sharedPanel;
 	private SharedPlace sharedPlace;
 	private final boolean multiShare;
@@ -136,8 +141,10 @@ public class MakePlaceNewSharedCommand implements Command {
 			query.getProperty().accept(visitor, isQueryAffected);
 
 			for (Observation obs : query.getSmcSettings().getObservations()) {
+				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression();
 				if (obs.replacePlace(toReplace, replacement, tapn)) {
 					isQueryAffected.setResult(true);
+					oldObservations.putIfAbsent(obs, watched);
 				}
 			}
 			
@@ -154,5 +161,7 @@ public class MakePlaceNewSharedCommand implements Command {
 		}
 		
 		newQueryToOldQueryMapping.clear();
+		oldObservations.forEach(Observation::setExpression);
+		oldObservations.clear();
 	}
 }

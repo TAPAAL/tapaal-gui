@@ -26,9 +26,12 @@ final class NoteEditCommand implements Command {
             if (note.isShowingBorder() != border) note.showBorder(border);
             boolean grid = Grid.isEnabled();
             Grid.disableGrid();
-            note.setOriginalX(x);
-            note.setOriginalY(y);
-            if (grid) Grid.enableGrid();
+            try {
+                note.setOriginalX(x);
+                note.setOriginalY(y);
+            } finally {
+                if (grid) Grid.enableGrid();
+            }
             note.setInnerNoteSize(new Dimension(width, height));
             note.updateBounds();
             note.repaint();

@@ -48,6 +48,32 @@ public final class Ids {
         return net.uidOf((HasUid) element, kind);
     }
 
+    /**
+     * Every place, transition, shared place and transition, arc and component of {@code net}, by identity: what
+     * {@link #of} accepts besides notes and queries.
+     */
+    static java.util.Set<Object> members(TimedArcPetriNetNetwork net) {
+        java.util.Set<Object> members = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        net.sharedPlaces().forEach(members::add);
+        net.sharedTransitions().forEach(members::add);
+        for (TimedArcPetriNet tapn : net.allTemplates()) {
+            if (tapn.parentNetwork() != net) continue;
+            members.add(tapn);
+            members.addAll(tapn.places());
+            members.addAll(tapn.transitions());
+            tapn.inputArcs().forEach(members::add);
+            tapn.outputArcs().forEach(members::add);
+            tapn.inhibitorArcs().forEach(members::add);
+            tapn.transportArcs().forEach(members::add);
+        }
+        return members;
+    }
+
+    /** The uid of an element {@link #members} found in {@code net}, without searching the net again. */
+    static String ofMember(TimedArcPetriNetNetwork net, Object element) {
+        return net.uidOf((HasUid) element, kindOf(element));
+    }
+
     /** The uid of a query of the document whose network is {@code net}, assigning one if it has none yet. */
     public static String of(TimedArcPetriNetNetwork net, TAPNQuery query) {
         return net.uidOf(query, 'q');

@@ -52,18 +52,36 @@ final class LayoutWarnings {
 
     private LayoutWarnings() {}
 
-    /** The layout of every place, transition, arc and note, by component and name, to tell later what an edit laid out. */
-    static Map<String, String> keys(PetriNetTab tab) {
-        Map<String, String> keys = new HashMap<>();
+    /**
+     * The layout of every place, transition, arc and note before an edit, to tell later what the edit laid out: by the
+     * drawn object itself, so that deleting a note or renaming an element changes nothing for the others; and by
+     * component and name (a note by its uid), for an object the edit replaced by an equal one (replaceModel and
+     * replaceComponent draw the whole net anew).
+     */
+    record Layouts(Map<Object, String> byObject, Map<String, String> byName) {
+        /** The layout {@code object} had, or null when it was not drawn before. */
+        String of(Object object, String nameKey) {
+            String layout = byObject.get(object);
+            return layout != null || nameKey == null ? layout : byName.get(nameKey);
+        }
+    }
+
+    static Layouts keys(PetriNetTab tab) {
+        Map<Object, String> byObject = new java.util.IdentityHashMap<>();
+        Map<String, String> byName = new HashMap<>();
         for (Template t : tab.allTemplates()) {
             DataLayer gui = t.guiModel();
             if (gui == null) continue;
-            for (PlaceTransitionObject o : objects(gui)) keys.put(key(t, o), layout(o));
-            for (Arc a : gui.getArcs()) keys.put(key(t, a), layout(a));
-            List<AnnotationNote> notes = List.of(gui.getLabels());
-            for (int i = 0; i < notes.size(); i++) keys.put(key(t, notes.get(i), i), layout(notes.get(i)));
+            for (PlaceTransitionObject o : objects(gui)) put(byObject, byName, o, key(t, o), layout(o));
+            for (Arc a : gui.getArcs()) put(byObject, byName, a, key(t, a), layout(a));
+            for (AnnotationNote n : gui.getLabels()) put(byObject, byName, n, key(t, n), layout(n));
         }
-        return keys;
+        return new Layouts(byObject, byName);
+    }
+
+    private static void put(Map<Object, String> byObject, Map<String, String> byName, Object object, String nameKey, String layout) {
+        byObject.put(object, layout);
+        if (nameKey != null) byName.put(nameKey, layout);
     }
 
     private static String key(Template t, PlaceTransitionObject o) {
@@ -74,8 +92,8 @@ final class LayoutWarnings {
         return t.model().name() + "\n" + a.getSource().getName() + "\n" + a.getTarget().getName() + "\n" + a.getClass().getSimpleName();
     }
 
-    private static String key(Template t, AnnotationNote n, int index) {
-        return t.model().name() + "\nnote\n" + (n.getUid() != null ? n.getUid() : "#" + index);
+    private static String key(Template t, AnnotationNote n) {
+        return n.getUid() == null ? null : t.model().name() + "\nnote\n" + n.getUid();
     }
 
     private static String layout(PlaceTransitionObject o) {
@@ -111,7 +129,7 @@ final class LayoutWarnings {
     private record Label(Object owner, Rectangle box) {}
 
     /** The warnings for what was laid out since {@code before} was taken (everything when before is null). */
-    static List<String> collect(PetriNetTab tab, Map<String, String> before) {
+    static List<String> collect(PetriNetTab tab, Layouts before) {
         IdSource ids = IdSource.forNetwork(tab.network());
         boolean several = tab.network().allTemplates().size() > 1;
         List<String> warnings = new ArrayList<>();
@@ -122,22 +140,31 @@ final class LayoutWarnings {
         return warnings;
     }
 
-    private static List<String> collect(Template t, Map<String, String> before, IdSource ids, String where) {
+    private static List<String> collect(Template t, Layouts before, IdSource ids, String where) {
         DataLayer gui = t.guiModel();
         List<PlaceTransitionObject> objects = objects(gui);
         List<Arc> arcs = List.of(gui.getArcs());
         List<AnnotationNote> notes = List.of(gui.getLabels());
-        Set<Object> laidOut = new HashSet<>();
+        Set<Object> laidOut = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<PlaceTransitionObject> laidOutObjects = new ArrayList<>();
+        List<Arc> laidOutArcs = new ArrayList<>();
         for (PlaceTransitionObject o : objects) {
-            if (before == null || !layout(o).equals(before.get(key(t, o)))) laidOut.add(o);
+            if (before == null || !layout(o).equals(before.of(o, key(t, o)))) {
+                laidOut.add(o);
+                laidOutObjects.add(o);
+            }
         }
         for (Arc a : arcs) {
-            if (before == null || !layout(a).equals(before.get(key(t, a)))) laidOut.add(a);
+            if (before == null || !layout(a).equals(before.of(a, key(t, a)))) {
+                laidOut.add(a);
+                laidOutArcs.add(a);
+            }
         }
-        for (int i = 0; i < notes.size(); i++) {
-            AnnotationNote n = notes.get(i);
-            if (before == null || !layout(n).equals(before.get(key(t, n, i)))) laidOut.add(n);
+        for (AnnotationNote n : notes) {
+            if (before == null || !layout(n).equals(before.of(n, key(t, n)))) laidOut.add(n);
         }
+        // nothing laid out here: nothing to check in this component
+        if (laidOut.isEmpty()) return List.of();
         Map<Arc, List<Point2D.Double>> paths = new HashMap<>();
         for (Arc a : arcs) paths.put(a, path(a));
 
@@ -157,6 +184,13 @@ final class LayoutWarnings {
             Rectangle label = arcLabel(a);
             if (label != null) labels.add(new Label(a, label));
         }
+        // what was not laid out is checked against what was only: these lists keep that to the few laid out
+        List<Integer> allLabels = new ArrayList<>();
+        List<Integer> laidOutLabels = new ArrayList<>();
+        for (int i = 0; i < labels.size(); i++) {
+            allLabels.add(i);
+            if (laidOut.contains(labels.get(i).owner())) laidOutLabels.add(i);
+        }
         for (int i = 0; i < labels.size(); i++) {
             Object owner = labels.get(i).owner();
             boolean moved = laidOut.contains(owner);
@@ -174,21 +208,21 @@ final class LayoutWarnings {
                 }
             }
             List<String> overlaps = new ArrayList<>();
-            for (PlaceTransitionObject other : objects) {
-                if ((moved || laidOut.contains(other)) && label.intersects(body(other))) {
+            for (PlaceTransitionObject other : moved ? objects : laidOutObjects) {
+                if (label.intersects(body(other))) {
                     overlaps.add(other == owner ? other.getName() + " itself" : kind(other) + " " + name(other, ids));
                 }
             }
-            for (int j = 0; j < labels.size(); j++) {
+            for (int j : moved ? allLabels : laidOutLabels) {
                 Object other = labels.get(j).owner();
-                if (j == i || !(moved || laidOut.contains(other)) || !label.intersects(labels.get(j).box())) continue;
+                if (j == i || !label.intersects(labels.get(j).box())) continue;
                 // each pair once: from the first of the two, or from the one laid out when only one was
                 boolean otherMoved = laidOut.contains(other);
                 if (moved == otherMoved ? j < i : !moved) continue;
                 overlaps.add("the label of " + describe(other, ids));
             }
-            for (Arc a : arcs) {
-                if (a != owner && (moved || laidOut.contains(a)) && crosses(paths.get(a), label)) overlaps.add(describe(a, ids));
+            for (Arc a : moved ? arcs : laidOutArcs) {
+                if (a != owner && crosses(paths.get(a), label)) overlaps.add(describe(a, ids));
             }
             if (!overlaps.isEmpty()) {
                 warnings.add(of + " overlaps " + String.join(", ", overlaps) + (owner instanceof Arc
@@ -208,11 +242,12 @@ final class LayoutWarnings {
                     + (fully ? "visible" : "fully visible") + ": move it " + direction(left, above) + ".");
             }
             List<String> overlaps = new ArrayList<>();
-            for (PlaceTransitionObject other : objects) {
-                if ((moved || laidOut.contains(other)) && box.intersects(body(other))) overlaps.add(kind(other) + " " + name(other, ids));
+            for (PlaceTransitionObject other : moved ? objects : laidOutObjects) {
+                if (box.intersects(body(other))) overlaps.add(kind(other) + " " + name(other, ids));
             }
-            for (Label label : labels) {
-                if (label.owner() instanceof PlaceTransitionObject other && (moved || laidOut.contains(other)) && box.intersects(label.box())) {
+            for (int j : moved ? allLabels : laidOutLabels) {
+                Label label = labels.get(j);
+                if (label.owner() instanceof PlaceTransitionObject other && box.intersects(label.box())) {
                     overlaps.add("the label of " + name(other, ids));
                 }
             }
