@@ -51,6 +51,12 @@ public final class AgentChatWindow extends JDialog {
         session = new AcpSession(model, SwingUtilities::invokeLater);
         panel = new AgentChatPanel(model, session);
         setContentPane(panel);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowActivated(java.awt.event.WindowEvent e) {
+                panel.relinkIfNetChanged();
+            }
+        });
         setSize(520, 680);
         if (owner != null) {
             Rectangle b = owner.getBounds();

@@ -144,6 +144,30 @@ class ViewToolTest {
             assertSame(receiver, tab.currentTemplate().model(), "switched to the element's component");
             assertEquals(steps, tab.getUndoManager().undoableCount(), "no edit");
             assertFalse(tab.getNetChanged());
+
+            // a query id selects the query in the query list
+            net.tapaal.mcp.model.NetDocument doc = ws.selected();
+            net.tapaal.gui.petrinet.verification.TAPNQuery query = doc.queries().get(0);
+            String q = net.tapaal.mcp.model.Ids.of(tab.network(), query);
+            assertTrue(ViewTool.hasId(ws, q));
+            assertTrue(ViewTool.showId(ws, q));
+            if (tab.getQueryPane() != null) assertSame(query, tab.getQueryPane().getJList().getSelectedValue());
+
+            // a note id shows the note's component
+            net.tapaal.gui.petrinet.Template withNote = null;
+            for (Template t : tab.allTemplates()) {
+                if (t.guiModel().getLabels().length > 0 && t.model() != receiver) withNote = t;
+            }
+            if (withNote == null) withNote = tab.allTemplates().iterator().next();
+            assertTrue(withNote.guiModel().getLabels().length > 0, "the example net has notes");
+            String n = net.tapaal.mcp.model.Ids.of(tab.network(), withNote.guiModel().getLabels()[0]);
+            assertTrue(n.startsWith("n"), n);
+            assertTrue(ViewTool.hasId(ws, n));
+            assertTrue(ViewTool.showId(ws, n));
+            assertSame(withNote.model(), tab.currentTemplate().model());
+            assertFalse(ViewTool.hasId(ws, "n99999"));
+            assertFalse(ViewTool.hasId(ws, "q99999"));
+            assertEquals(steps, tab.getUndoManager().undoableCount(), "still no edit");
         });
     }
 }

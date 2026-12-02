@@ -74,11 +74,22 @@ class AgentChatPanelTest {
             assertTrue(texts.contains("✓ Check"), "the plan: " + texts);
             assertTrue(texts.contains("The agent asks to run: mcp__tapaal__editNet"), texts.toString());
 
+            // A request without options can still be answered.
+            model.addPermission(2, "c3", "Something", "other", List.of());
+            panel.refresh();
+            assertTrue(all(panel, AbstractButton.class).stream().anyMatch(x -> "Dismiss".equals(x.getText())));
+
             // A new conversation empties the views.
             model.clear();
             panel.refresh();
             assertTrue(all(panel, JEditorPane.class).isEmpty());
         });
+    }
+
+    @Test
+    void anAgentsTextInATooltipIsNeverHtml() {
+        assertEquals("<html>&lt;html&gt;&lt;img src=x&gt;<br>two</html>", AgentChatPanel.plainTip("<html><img src=x>\ntwo"));
+        assertEquals(null, AgentChatPanel.plainTip(null));
     }
 
     @Test

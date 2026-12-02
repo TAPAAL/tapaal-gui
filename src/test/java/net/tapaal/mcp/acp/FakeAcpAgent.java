@@ -17,7 +17,9 @@ import net.tapaal.mcp.json.Json;
 /**
  * A scripted Agent Client Protocol agent for the tests, run as its own process: {@code FakeAcpAgent behaviour logFile}.
  * Every line it receives is appended to the log file. Behaviours: normal, permission-edit, permission-other, slow,
- * auth, no-http, wrong-version, crash, exit-at-start.
+ * auth, no-http, wrong-version, crash, exit-at-start, slow-no-permission, modes, silent (never answers), permission-none
+ * (a request without options), close-stdout (closes its output after initialize and runs on; logs {"pid": its pid}),
+ * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}).
  */
 public final class FakeAcpAgent {
     private final String behaviour;
@@ -45,6 +47,11 @@ public final class FakeAcpAgent {
 
     private void run() throws IOException {
         System.err.println("fake agent started");
+        if (behaviour.equals("close-stdout")) logJson(Map.of("pid", ProcessHandle.current().pid()));
+        if (behaviour.equals("orphan")) {
+            Process sleeper = new ProcessBuilder("sleep", "60").start();
+            logJson(Map.of("sleeper", sleeper.pid()));
+        }
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
         while ((line = in.readLine()) != null) {
@@ -67,7 +74,12 @@ public final class FakeAcpAgent {
         }
     }
 
+    private void logJson(Map<String, Object> entry) throws IOException {
+        Files.writeString(log, Json.write(entry) + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
     private void request(Object id, String method, Map<?, ?> params) {
+        if (behaviour.equals("silent")) return;
         switch (method) {
             case "initialize" -> {
                 Map<String, Object> result = new LinkedHashMap<>();
@@ -81,6 +93,7 @@ public final class FakeAcpAgent {
                         Map.of("id", "term-login", "name", "Log in in a terminal", "type", "terminal"))
                     : List.of());
                 respond(id, result);
+                if (behaviour.equals("close-stdout")) out.close();
             }
             case "authenticate" -> {
                 authenticated = "agent-login".equals(params.get("methodId"));
@@ -97,6 +110,15 @@ public final class FakeAcpAgent {
                     token = String.valueOf(header.get("value")).replace("Bearer ", "");
                 }
                 sessionId = "session-" + (++sessions);
+                if (behaviour.equals("modes")) {
+                    respond(id, Map.of("sessionId", sessionId, "modes", Map.of("currentModeId", "bypassPermissions",
+                        "availableModes", List.of(
+                            Map.of("id", "default", "name", "Always ask"),
+                            Map.of("id", "acceptEdits", "name", "Accept edits"),
+                            Map.of("id", "plan", "name", "Plan"),
+                            Map.of("id", "bypassPermissions", "name", "Bypass permissions")))));
+                    return;
+                }
                 respond(id, Map.of("sessionId", sessionId));
             }
             case "session/prompt" -> prompt(id);
@@ -121,8 +143,17 @@ public final class FakeAcpAgent {
                         Map.of("optionId", "reject-once", "name", "Reject", "kind", "reject_once")))));
             }
             case "slow-no-permission" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
+            case "modes" -> {
+                update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "acceptEdits"));
+                update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "default"));
+                endTurn("end_turn");
+            }
+            case "permission-none" -> send(Map.of("jsonrpc", "2.0", "id", 1000, "method", "session/request_permission", "params",
+                Map.of("sessionId", sessionId, "toolCall", Map.of("toolCallId", "call-5", "title", "Something"), "options", List.of())));
             case "crash" -> {
                 for (int i = 0; i < 30; i++) System.err.println("stderr line " + i);
+                // The token across the 500th character, where a long line is cut.
+                System.err.println("x".repeat(480) + token + "y".repeat(100));
                 System.err.println("connecting with Authorization: Bearer " + token);
                 update(chunk("agent_message_chunk", "m1", "My token is " + token + "."));
                 System.err.flush();

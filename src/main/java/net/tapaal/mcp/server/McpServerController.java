@@ -96,6 +96,15 @@ public final class McpServerController {
         return server == null ? -1 : server.port();
     }
 
+    /** The names of the tools the running endpoint offers; none when it is off. */
+    public synchronized java.util.Set<String> toolNames() {
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        if (server != null && registry != null) {
+            for (net.tapaal.mcp.tools.Tool t : registry.all()) names.add(t.name());
+        }
+        return names;
+    }
+
     /** The endpoint URL, e.g. {@code http://127.0.0.1:7347/mcp}, or null when not running. */
     public synchronized String url() {
         return server == null ? null : "http://127.0.0.1:" + server.port() + McpServer.PATH;

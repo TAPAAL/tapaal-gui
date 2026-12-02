@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -355,6 +357,8 @@ class AcpSessionTest {
         assertEquals(AcpConnection.STDERR_LINES, stderr.lines().count(), stderr);
         assertTrue(stderr.contains("stderr line 29") && !stderr.contains("stderr line 5\n"), stderr);
         assertTrue(stderr.contains("Bearer " + AcpConnection.MASK), stderr);
+        assertFalse(stderr.contains(TOKEN.substring(0, 8)), "no part of a token cut at 500 characters: " + stderr);
+        assertTrue(stderr.contains("x".repeat(480) + AcpConnection.MASK), "masked, then cut");
         String all = on(this::transcript);
         assertFalse(all.contains(TOKEN), all);
         assertTrue(all.contains("My token is " + AcpConnection.MASK), "the agent's own text is masked too: " + all);
@@ -410,16 +414,123 @@ class AcpSessionTest {
     }
 
     @Test
+    void aModeThatDoesNotAskIsWarnedAboutAndNotChanged() throws Exception {
+        start("modes", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("go"));
+        awaitTurnEnd();
+        List<Note> warnings = items(Note.class).stream().filter(n -> n.level() == Note.Level.WARNING).toList();
+        assertEquals(2, warnings.size(), on(this::transcript));
+        String first = on(() -> model.text(warnings.get(0)));
+        assertTrue(first.contains("started in mode \"Bypass permissions\"") && first.contains("\"Always ask\""), first);
+        assertTrue(on(() -> model.text(warnings.get(1))).contains("is now in mode \"Accept edits\""));
+        assertTrue(received().stream().noneMatch(m -> String.valueOf(m.get("method")).contains("mode")), "TAPAAL changes no mode");
+    }
+
+    @Test
+    void anAgentThatDoesNotAnswerAtStartIsStoppedWithItsOutput() throws Exception {
+        on(() -> {
+            session.setStartupTimeoutMillis(500);
+            return null;
+        });
+        start("silent", true);
+        await("the error", () -> model.state() == State.ERROR);
+        Note note = items(Note.class).get(0);
+        assertTrue(on(() -> model.text(note)).contains("did not answer initialize within"), on(this::transcript));
+        assertTrue(on(() -> model.detail(note)).contains("fake agent started"));
+        assertFalse(on(session::isAlive));
+    }
+
+    @Test
+    void aPermissionRequestWithoutOptionsCanBeDismissed() throws Exception {
+        start("permission-none", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("go"));
+        await("the permission card", () -> model.openPermissions().size() == 1);
+        ChatModel.Permission p = items(ChatModel.Permission.class).get(0);
+        assertTrue(p.options().isEmpty());
+        on(() -> {
+            session.dismiss(p);
+            return null;
+        });
+        awaitTurnEnd();
+        assertEquals("Dismissed", p.answer());
+        assertTrue(on(this::transcript).endsWith("Note: Stopped.\n"), "the agent got cancelled: " + on(this::transcript));
+    }
+
+    @Test
+    void anAgentThatClosesItsOutputButRunsOnIsEnded() throws Exception {
+        start("close-stdout", true);
+        await("the error", () -> model.state() == State.ERROR);
+        long pid = received().stream().filter(m -> m.containsKey("pid")).map(m -> (Long) m.get("pid")).findFirst().orElseThrow();
+        awaitGone(pid);
+    }
+
+    @Test
+    void closingEndsWhatTheAgentStartedEvenWhenItWasOrphaned() throws Exception {
+        AcpConnection connection = AcpConnection.start(fakeAgent("orphan", log), dir.toFile(), new AcpConnection.Handler() {
+            @Override
+            public void notification(String method, Map<String, Object> params) {
+            }
+
+            @Override
+            public void request(AcpConnection.Incoming request) {
+            }
+
+            @Override
+            public void closed(Integer exitCode) {
+            }
+        });
+        awaitReceived("the sleeper's pid", m -> m.containsKey("sleeper"));
+        long sleeper = received().stream().filter(m -> m.containsKey("sleeper")).map(m -> (Long) m.get("sleeper")).findFirst().orElseThrow();
+        // The fake agent ends on its own when its stdin closes, leaving the sleeper behind as no one's descendant.
+        connection.close(3000);
+        awaitGone(sleeper);
+    }
+
+    /** Waits until the process (one this test's agent started) is gone. */
+    private static void awaitGone(long pid) throws Exception {
+        long end = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < end) {
+            Optional<ProcessHandle> p = ProcessHandle.of(pid);
+            if (p.isEmpty() || !p.get().isAlive()) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("process " + pid + " still runs");
+    }
+
+    @Test
     void pureParts() {
         assertEquals(List.of(), AcpSession.mcpServers(true, null, TOKEN), "endpoint off");
         assertEquals(List.of(), AcpSession.mcpServers(false, URL, TOKEN));
-        assertTrue(AcpSession.refused("edit", "Write a.txt"));
-        assertTrue(AcpSession.refused("delete", null));
-        assertTrue(AcpSession.refused("move", "mv a b"));
-        assertTrue(AcpSession.refused("execute", "rm -rf /"));
-        assertFalse(AcpSession.refused("read", "Read a.txt"));
-        assertFalse(AcpSession.refused("other", "Fetch"));
-        assertFalse(AcpSession.refused("edit", "mcp__tapaal__editNet"), "TAPAAL's own tools are undoable edits of the net");
+        Set<String> tools = Set.of("editNet", "getModel");
+        assertTrue(AcpSession.refused("edit", "Write a.txt", tools));
+        assertTrue(AcpSession.refused("delete", null, tools));
+        assertTrue(AcpSession.refused("move", "mv a b", tools));
+        assertTrue(AcpSession.refused("execute", "rm -rf /", tools));
+        assertFalse(AcpSession.refused("read", "Read a.txt", tools));
+        assertFalse(AcpSession.refused("other", "Fetch", tools));
+        assertFalse(AcpSession.refused("edit", "mcp__tapaal__editNet", tools), "TAPAAL's own tools are undoable edits of the net");
+        // The title is the agent's: only an exact, registered TAPAAL tool name is let through, and only as an edit.
+        assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet rm -rf ~", tools), "a spoofed prefix with a space");
+        assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet;rm -rf ~", tools), "with ;");
+        assertTrue(AcpSession.refused("edit", "mcp__tapaal__writeFile", tools), "an unknown tool");
+        assertTrue(AcpSession.refused("edit", "MCP__TAPAAL__editNet", tools));
+        assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet", Set.of()), "no endpoint, no exemption");
+        assertTrue(AcpSession.refused("execute", "mcp__tapaal__editNet", tools), "TAPAAL's tools never execute");
+        assertTrue(AcpSession.refused("delete", "mcp__tapaal__editNet", tools));
+        assertTrue(AcpSession.refused("move", "mcp__tapaal__editNet", tools));
+        assertTrue(AcpSession.doesNotAsk("bypassPermissions", "Bypass permissions"));
+        assertTrue(AcpSession.doesNotAsk("acceptEdits", "Accept edits"));
+        assertTrue(AcpSession.doesNotAsk("yolo", "YOLO"));
+        assertTrue(AcpSession.doesNotAsk("autoEdit", "Auto edit"));
+        assertTrue(AcpSession.doesNotAsk("full-access", "Full access"));
+        assertTrue(AcpSession.doesNotAsk("auto", "Auto"));
+        assertFalse(AcpSession.doesNotAsk("default", "Always ask"));
+        assertFalse(AcpSession.doesNotAsk("plan", "Plan"));
+        assertFalse(AcpSession.doesNotAsk("read-only", "Read only"));
+        assertTrue(AcpSession.asks("default", "Always ask"));
+        assertFalse(AcpSession.asks("plan", "Plan"));
         assertNull(AcpSession.rejectOption(List.of(new ChatModel.Option("a", "Allow", "allow_once"))));
         assertEquals("r2", AcpSession.rejectOption(List.of(new ChatModel.Option("r1", "Never", "reject_always"),
             new ChatModel.Option("r2", "No", "reject_once"))).id());

@@ -11,7 +11,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import net.tapaal.mcp.acp.ChatModel.AuthMethod;
 import net.tapaal.mcp.acp.ChatModel.Note;
@@ -38,6 +42,10 @@ public final class AcpSession {
     /** Tool call kinds that change files or run commands, refused while {@link Launch#refuseChanges()} is set. */
     public static final Set<String> CHANGING_KINDS = Set.of("edit", "delete", "move", "execute");
     public static final String REFUSED_SUFFIX = " (TAPAAL does not let the agent change files or run commands)";
+    /** How long the agent may take to start and to open a session (npx may first download the adapter). */
+    public static final long STARTUP_TIMEOUT_MILLIS = 120_000;
+    /** The title of a tool call of TAPAAL's own MCP server, as an agent names it; group 1 is the tool's name. */
+    private static final Pattern TAPAAL_TOOL = Pattern.compile("^mcp__tapaal__([A-Za-z_]+)$");
 
     /**
      * How to start the agent.
@@ -48,8 +56,18 @@ public final class AcpSession {
      * @param mcpUrl        TAPAAL's MCP endpoint, or null when it is off
      * @param token         the endpoint's bearer token
      * @param refuseChanges whether to refuse the agent's requests to edit, delete or move files or run commands
+     * @param tapaalTools   the names of the tools TAPAAL's endpoint offers (their edits of the net are not refused)
      */
-    public record Launch(List<String> command, File folder, String label, String mcpUrl, String token, boolean refuseChanges) {
+    public record Launch(List<String> command, File folder, String label, String mcpUrl, String token, boolean refuseChanges,
+                         Set<String> tapaalTools) {
+        public Launch(List<String> command, File folder, String label, String mcpUrl, String token, boolean refuseChanges) {
+            this(command, folder, label, mcpUrl, token, refuseChanges, Set.of());
+        }
+
+        public Launch {
+            tapaalTools = tapaalTools == null ? Set.of() : Set.copyOf(tapaalTools);
+        }
+
         @Override
         public String toString() {
             return "Launch" + command + " in " + folder; // never the token
@@ -76,6 +94,9 @@ public final class AcpSession {
     private boolean turnRunning;
     private int nextPermissionKey;
     private boolean refuseChanges = true;
+    private long startupTimeoutMillis = STARTUP_TIMEOUT_MILLIS;
+    /** The names of the agent's session modes, by id, as session/new listed them. */
+    private Map<String, String> modeNames = Map.of();
 
     public AcpSession(ChatModel model, Executor events) {
         this(model, events, AcpConnection::start);
@@ -104,6 +125,11 @@ public final class AcpSession {
     /** Changes the refusal of file changes and commands for the requests still to come. */
     public void setRefuseChanges(boolean refuse) {
         refuseChanges = refuse;
+    }
+
+    /** For tests: a shorter wait for the agent to start. */
+    void setStartupTimeoutMillis(long millis) {
+        startupTimeoutMillis = millis;
     }
 
     public boolean isTurnRunning() {
@@ -148,7 +174,7 @@ public final class AcpSession {
         // No fs and no terminal: the agent must not read or write the user's files or run commands through TAPAAL.
         params.put("clientCapabilities", new LinkedHashMap<>());
         params.put("clientInfo", clientInfo);
-        call(started, "initialize", params, this::initialized, e -> failed("The agent did not start", e));
+        call(started, "initialize", params, startupTimeoutMillis, this::initialized, e -> failed("The agent did not start", e));
     }
 
     private static String version() {
@@ -195,11 +221,27 @@ public final class AcpSession {
 
     /** Sends a request; its answer is handled on the events executor, if the connection is still the current one. */
     private void call(AcpConnection on, String method, Map<String, Object> params, Consumer<Object> ok, Consumer<Throwable> failed) {
-        on.request(method, params).whenComplete((result, error) -> events.execute(() -> {
+        call(on, method, params, 0, ok, failed);
+    }
+
+    /** {@link #call} that gives up after {@code timeoutMillis} (0: waits as long as it takes), saying so with stderr. */
+    private void call(AcpConnection on, String method, Map<String, Object> params, long timeoutMillis, Consumer<Object> ok,
+                      Consumer<Throwable> failed) {
+        var answer = on.request(method, params);
+        if (timeoutMillis > 0) answer = answer.orTimeout(timeoutMillis, TimeUnit.MILLISECONDS);
+        answer.whenComplete((result, error) -> events.execute(() -> {
             if (on != connection || closing) return;
             Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
             // The agent ended: onClosed tells the user, with its last output.
             if (cause instanceof IOException && !on.isAlive()) return;
+            if (cause instanceof TimeoutException) {
+                String stderr = on.stderrTail();
+                model.addNote(Note.Level.ERROR, "The agent did not answer " + method + " within " + timeoutMillis / 1000
+                    + " seconds, so TAPAAL stopped it. Check the ACP command in Tools > Connect an AI agent.",
+                    stderr.isBlank() ? null : stderr);
+                endWith(State.ERROR);
+                return;
+            }
             if (cause != null) failed.accept(cause);
             else ok.accept(result);
         }));
@@ -246,7 +288,7 @@ public final class AcpSession {
         params.put("cwd", launch.folder().getAbsolutePath());
         params.put("mcpServers", mcpServers(mcpHttp, launch.mcpUrl(), launch.token()));
         model.setState(State.STARTING);
-        call(connection, "session/new", params, result -> {
+        call(connection, "session/new", params, startupTimeoutMillis, result -> {
             Object id = result instanceof Map<?, ?> m ? m.get("sessionId") : null;
             if (!(id instanceof String s)) {
                 model.addNote(Note.Level.ERROR, "The agent did not open a session.", null);
@@ -254,6 +296,7 @@ public final class AcpSession {
                 return;
             }
             sessionId = s;
+            modes(((Map<?, ?>) result).get("modes"));
             model.setState(State.READY);
             if (queuedPrompt != null) {
                 String text = queuedPrompt;
@@ -392,6 +435,14 @@ public final class AcpSession {
         model.answered(permission, option.name());
     }
 
+    /** Answers a permission request cancelled (for one that offers no options). */
+    public void dismiss(Permission permission) {
+        AcpConnection.Incoming request = permissionRequests.remove(permission.key());
+        if (request == null || permission.answer() != null) return;
+        request.respond(Map.of("outcome", Map.of("outcome", "cancelled")));
+        model.answered(permission, "Dismissed");
+    }
+
     private static Map<String, Object> selected(String optionId) {
         Map<String, Object> outcome = new LinkedHashMap<>();
         outcome.put("outcome", "selected");
@@ -436,10 +487,66 @@ public final class AcpSession {
         if (!"session/update".equals(method)) return;
         if (sessionId == null || !sessionId.equals(params.get("sessionId"))) return;
         if (params.get("update") instanceof Map<?, ?> update) {
+            if ("current_mode_update".equals(update.get("sessionUpdate"))) {
+                Object mode = update.get("currentModeId");
+                if (mode instanceof String id) warnIfUnasked(id, "now");
+                return;
+            }
             @SuppressWarnings("unchecked")
             Map<String, Object> u = (Map<String, Object>) update;
             model.apply(u);
         }
+    }
+
+    /** Keeps the names of the session's modes, and warns when it starts in a mode that does not ask. */
+    private void modes(Object modes) {
+        Map<String, String> names = new HashMap<>();
+        if (modes instanceof Map<?, ?> m) {
+            if (m.get("availableModes") instanceof List<?> list) {
+                for (Object o : list) {
+                    if (o instanceof Map<?, ?> mode && mode.get("id") instanceof String id) {
+                        names.put(id, mode.get("name") instanceof String n ? n : id);
+                    }
+                }
+            }
+            modeNames = names;
+            if (m.get("currentModeId") instanceof String current) warnIfUnasked(current, "started");
+        } else {
+            modeNames = names;
+        }
+    }
+
+    /**
+     * Warns that the agent's mode lets it change files or run commands without asking, so TAPAAL's refusal (which
+     * answers only what the agent asks) does not cover it. TAPAAL does not change the mode itself.
+     */
+    private void warnIfUnasked(String modeId, String when) {
+        String name = modeNames.getOrDefault(modeId, modeId);
+        if (!doesNotAsk(modeId, name)) return;
+        String ask = modeNames.entrySet().stream().filter(e -> asks(e.getKey(), e.getValue())).map(Map.Entry::getValue)
+            .findFirst().orElse(null);
+        model.addNote(Note.Level.WARNING, "Warning: the agent " + (when.equals("now") ? "is now" : "started") + " in mode \""
+            + name + "\", in which it may change files or run commands without asking. TAPAAL can only refuse what the agent "
+            + "asks about." + (ask == null ? "" : " Switch the agent back to \"" + ask + "\" to be asked."), null);
+    }
+
+    /** Whether a session mode lets the agent act without asking: bypass, accept-edits, auto-edit, yolo, full access. */
+    static boolean doesNotAsk(String id, String name) {
+        for (String s : new String[] {id, name}) {
+            if (s == null) continue;
+            String k = s.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+            if (k.contains("bypass") || k.contains("accept") || k.contains("yolo") || k.contains("fullaccess")
+                || k.contains("autoedit") || k.contains("dontask") || k.contains("dangerous") || k.equals("auto")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a session mode is one where the agent asks: default, ask or read-only. */
+    static boolean asks(String id, String name) {
+        String k = (id + " " + name).toLowerCase(Locale.ROOT);
+        return !doesNotAsk(id, name) && (k.contains("default") || k.contains("ask") || k.contains("read-only") || k.contains("readonly"));
     }
 
     private void onRequest(AcpConnection.Incoming request) {
@@ -472,7 +579,7 @@ public final class AcpSession {
                 }
             }
         }
-        if (refuseChanges && refused(kind, title)) {
+        if (refuseChanges && refused(kind, title, launch.tapaalTools())) {
             Option reject = rejectOption(options);
             request.respond(reject == null ? Map.of("outcome", Map.of("outcome", "cancelled")) : selected(reject.id()));
             model.addNote(Note.Level.REFUSED, "Refused: " + title + REFUSED_SUFFIX, null);
@@ -483,10 +590,17 @@ public final class AcpSession {
         model.addPermission(key, toolCallId, title, kind, options);
     }
 
-    /** Whether the refusal policy refuses a tool call of {@code kind}: file changes and commands, not TAPAAL's tools. */
-    static boolean refused(String kind, String title) {
+    /**
+     * Whether the refusal policy refuses a tool call of {@code kind}: file changes and commands. Only an edit whose
+     * title is exactly mcp__tapaal__ and the name of one of {@code tapaalTools} is let through: TAPAAL's own tools are
+     * undoable edits of the net, and none of them deletes, moves or executes. The title is the agent's, so nothing
+     * looser is trusted.
+     */
+    static boolean refused(String kind, String title, Set<String> tapaalTools) {
         if (!CHANGING_KINDS.contains(kind)) return false;
-        return title == null || !title.toLowerCase(Locale.ROOT).startsWith("mcp__tapaal__");
+        if (!"edit".equals(kind) || title == null) return true;
+        Matcher m = TAPAAL_TOOL.matcher(title);
+        return !(m.matches() && tapaalTools.contains(m.group(1)));
     }
 
     /** The option that refuses once (else always), or null when the agent offers none. */
@@ -512,6 +626,13 @@ public final class AcpSession {
                 + " Check the ACP command in Tools > Connect an AI agent.";
         }
         model.addNote(Note.Level.ERROR, why, stderr.isBlank() ? null : stderr);
+        AcpConnection ending = connection;
+        if (ending.isAlive()) {
+            // Its output ended but it runs on: end it, as close() would.
+            Thread closer = new Thread(() -> ending.close(0), "tapaal-acp-agent-close");
+            closer.setDaemon(true);
+            closer.start();
+        }
         connection = null;
         sessionId = null;
         turnRunning = false;

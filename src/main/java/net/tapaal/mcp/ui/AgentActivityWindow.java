@@ -72,8 +72,6 @@ public final class AgentActivityWindow extends JDialog {
     /** Stop agent, or Let the agent continue once it is stopped. */
     private final JButton stopButton = new JButton("Let the agent continue");
     private final CallsModel model = new CallsModel();
-    /** Open AI agent; its tooltip says whether it opens a terminal or the chat panel. */
-    private JButton terminalButton;
 
     /** Shows the window, creating it on first use. */
     public static void showWindow() {
@@ -113,11 +111,17 @@ public final class AgentActivityWindow extends JDialog {
         c.weightx = 0;
         c.anchor = GridBagConstraints.EAST;
         JPanel stopButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JButton terminalButton = new JButton(AgentLauncher.TITLE);
+        // Its tooltip is made when shown, so it follows Run the agent in Connect an AI agent.
+        JButton terminalButton = new JButton(AgentLauncher.TITLE) {
+            @Override
+            public String getToolTipText() {
+                return openTooltip();
+            }
+        };
+        terminalButton.setToolTipText(openTooltip()); // registers it for tooltips
         terminalButton.addActionListener(e -> {
             AgentLauncher.open(this);
         });
-        this.terminalButton = terminalButton;
         // As wide as its longer text, so the row does not shift when it toggles.
         stopButton.setPreferredSize(stopButton.getPreferredSize());
         stopButton.setText("Stop agent");
@@ -236,8 +240,12 @@ public final class AgentActivityWindow extends JDialog {
         stopButton.setToolTipText(stopped ? "Let the agent's tool calls through again"
             : "Refuse the agent's further tool calls and end its running verification; a call already running finishes");
         model.set(activity.recent());
-        terminalButton.setToolTipText(AgentLauncher.describe() + " (Tools > " + AgentLauncher.TITLE + ", "
-            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
+    }
+
+    /** What Open AI agent does now, with where else to find it. */
+    static String openTooltip() {
+        return AgentLauncher.describe() + " (Tools > " + AgentLauncher.TITLE + ", "
+            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")";
     }
 
     /** A wrapped, muted explanation. */

@@ -77,6 +77,8 @@ class ChatModelTest {
         assertEquals(2, model.items().size());
         assertSame(call, model.items().get(0));
         assertEquals("Late", model.text(model.toolCall("t2")));
+        model.clear();
+        assertEquals(null, model.toolCall("t1"), "a new conversation forgets the calls");
     }
 
     @Test

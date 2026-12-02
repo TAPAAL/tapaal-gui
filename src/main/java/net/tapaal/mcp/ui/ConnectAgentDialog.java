@@ -84,7 +84,7 @@ public final class ConnectAgentDialog extends JDialog {
     private final JPanel chatSettings = new JPanel(new GridBagLayout());
     private final JTextField acpField = new JTextField(34);
     private final JLabel acpHint = new JLabel();
-    private final JCheckBox refuseBox = new JCheckBox("Refuse file changes and shell commands");
+    private final JCheckBox refuseBox = new JCheckBox("Refuse the agent's requests to change files or run commands");
     private final JTextArea commandField = new JTextArea(2, 60);
     private final JCheckBox showTokenBox = new JCheckBox("Show token");
     private final JLabel testLabel = new JLabel(" ");
@@ -291,8 +291,10 @@ public final class ConnectAgentDialog extends JDialog {
         cc.gridy = 1;
         chatSettings.add(acpHint, cc);
         cc.gridy = 2;
-        refuseBox.setToolTipText("The agent's requests to edit, delete or move files or to run commands are refused at once; "
-            + "TAPAAL's own tools (undoable edits of the open net) are not affected");
+        refuseBox.setToolTipText("<html>When the agent asks to edit, delete or move a file or to run a command, TAPAAL answers no "
+            + "at once.<br>TAPAAL's own tools (undoable edits of the open net) are not affected.<br>Only what the agent asks about "
+            + "is covered: an agent whose own settings skip asking<br>(e.g. a bypass or accept-edits mode, or an allowlist) "
+            + "acts without asking, and TAPAAL cannot refuse that.</html>");
         chatSettings.add(refuseBox, cc);
         claude.add(chatSettings, c);
 

@@ -2,6 +2,8 @@ package net.tapaal.mcp.acp;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -98,7 +100,7 @@ public final class ChatModel {
 
     /** A note from TAPAAL itself: what it refused, an error, or a stop. */
     public static final class Note extends Item {
-        public enum Level { INFO, REFUSED, ERROR }
+        public enum Level { INFO, REFUSED, WARNING, ERROR }
 
         private final Level level;
         private final String text;
@@ -185,6 +187,8 @@ public final class ChatModel {
     }
 
     private final List<Item> items = new ArrayList<>();
+    private final Map<String, ToolCall> toolCalls = new HashMap<>();
+    private final LinkedHashSet<Permission> open = new LinkedHashSet<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private List<PlanEntry> plan = List.of();
     private State state = State.STOPPED;
@@ -241,6 +245,8 @@ public final class ChatModel {
     /** Empties the transcript and the plan, for a new conversation. */
     public void clear() {
         items.clear();
+        toolCalls.clear();
+        open.clear();
         plan = List.of();
         changed();
     }
@@ -286,6 +292,7 @@ public final class ChatModel {
     public Permission addPermission(Object key, String toolCallId, String title, String kind, List<Option> options) {
         Permission p = new Permission(key, toolCallId, title, kind, options);
         items.add(p);
+        open.add(p);
         changed();
         return p;
     }
@@ -293,6 +300,7 @@ public final class ChatModel {
     /** Records the answer to a permission request (shown on its card instead of the buttons). */
     public void answered(Permission p, String answer) {
         p.answer = answer;
+        open.remove(p);
         p.touch();
         changed();
     }
@@ -312,19 +320,12 @@ public final class ChatModel {
 
     /** The permission requests the user has not answered yet. */
     public List<Permission> openPermissions() {
-        List<Permission> open = new ArrayList<>();
-        for (Item i : items) {
-            if (i instanceof Permission p && p.answer == null) open.add(p);
-        }
-        return open;
+        return new ArrayList<>(open);
     }
 
     /** The tool call with this id, or null. */
     public ToolCall toolCall(String id) {
-        for (Item i : items) {
-            if (i instanceof ToolCall c && c.id.equals(id)) return c;
-        }
-        return null;
+        return toolCalls.get(id);
     }
 
     /**
@@ -387,6 +388,7 @@ public final class ChatModel {
         if (call == null) {
             call = new ToolCall(id);
             items.add(call);
+            toolCalls.put(id, call);
         } else if (full) {
             // A tool_call for a known id replaces it.
             call.title = "";

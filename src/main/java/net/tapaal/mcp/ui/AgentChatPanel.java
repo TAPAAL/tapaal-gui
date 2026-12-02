@@ -74,6 +74,8 @@ final class AgentChatPanel extends JPanel {
     private final JButton stopButton = new JButton("Stop");
     /** The ids the transcript links, per refresh (looked up once each). */
     private Predicate<String> isId = id -> false;
+    /** The net (selected tab) the links were made for. */
+    private Object linkedNet;
 
     AgentChatPanel(ChatModel model, AcpSession session) {
         super(new BorderLayout());
@@ -145,6 +147,12 @@ final class AgentChatPanel extends JPanel {
         stopButton.addActionListener(e -> session.cancel());
         newButton.addActionListener(e -> newConversation());
         model.addListener(this::scheduleRefresh);
+        transcript.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                relinkIfNetChanged();
+            }
+        });
         refresh();
     }
 
@@ -179,7 +187,8 @@ final class AgentChatPanel extends JPanel {
      */
     void startIfNeeded(boolean evenAfterError) {
         if (session.isAlive()) return;
-        if (!evenAfterError && model.state() == ChatModel.State.ERROR) return;
+        // An agent that failed starts again only when asked to, or when its settings changed since.
+        if (!evenAfterError && model.state() == ChatModel.State.ERROR && settingsKey().equals(startedFor)) return;
         AgentSetup agent = AgentSetup.chosen();
         String problem = null;
         if (!agent.runsInChat()) {
@@ -202,7 +211,8 @@ final class AgentChatPanel extends JPanel {
         Preferences prefs = Preferences.getInstance();
         startedFor = settingsKey();
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
-            agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges()));
+            agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges(),
+            McpServerController.getInstance().toolNames()));
     }
 
     private void send() {
@@ -261,9 +271,7 @@ final class AgentChatPanel extends JPanel {
         }
         planArea.setText(planText.toString());
 
-        Map<String, Boolean> known = new HashMap<>();
-        GuiWorkspace ws = new GuiWorkspace();
-        isId = id -> known.computeIfAbsent(id, i -> ViewTool.hasId(ws, i));
+        linkNet();
         List<Item> items = model.items();
         if (items.size() < views.size() || !views.isEmpty() && views.get(0).item != items.get(0)) {
             transcript.removeAll();
@@ -287,6 +295,44 @@ final class AgentChatPanel extends JPanel {
         transcript.repaint();
         // Follow the conversation, unless the user scrolled up to read.
         if (atBottom) SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum()));
+    }
+
+    /** Looks ids up in the selected net from now on (once each), and remembers which net that is. */
+    private void linkNet() {
+        Map<String, Boolean> known = new HashMap<>();
+        GuiWorkspace ws = new GuiWorkspace();
+        isId = id -> known.computeIfAbsent(id, i -> ViewTool.hasId(ws, i));
+        linkedNet = selectedNet();
+    }
+
+    /** The selected tab, or null when none is open. */
+    private static Object selectedNet() {
+        try {
+            return new GuiWorkspace().selectedTab();
+        } catch (net.tapaal.mcp.tools.ToolException | RuntimeException none) {
+            return null;
+        }
+    }
+
+    /**
+     * Draws the messages again when another net is selected than the one their links were made for, so an id links
+     * only to an element of the net shown now. Called when the window is activated and when the pointer enters the
+     * transcript, before a link can be clicked.
+     */
+    void relinkIfNetChanged() {
+        if (selectedNet() == linkedNet) return;
+        linkNet();
+        for (View v : views) {
+            if (v instanceof MessageView) v.show();
+        }
+        transcript.revalidate();
+        transcript.repaint();
+    }
+
+    /** {@code text} as a tooltip that shows it as it is: an agent's text never becomes HTML in it. */
+    static String plainTip(String text) {
+        if (text == null) return null;
+        return "<html>" + ChatFormat.escape(text).replace("\n", "<br>") + "</html>";
     }
 
     // The transcript's entries.
@@ -382,7 +428,18 @@ final class AgentChatPanel extends JPanel {
             pane.addHyperlinkListener(e -> {
                 if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED && e.getDescription() != null
                     && e.getDescription().startsWith(ChatFormat.LINK_PREFIX)) {
+                    // Made for another net: draw the links for the selected one instead of showing a wrong element.
+                    if (selectedNet() != linkedNet) {
+                        relinkIfNetChanged();
+                        return;
+                    }
                     ViewTool.showId(new GuiWorkspace(), e.getDescription().substring(ChatFormat.LINK_PREFIX.length()));
+                }
+            });
+            pane.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    relinkIfNetChanged();
                 }
             });
             if (user) {
@@ -481,7 +538,7 @@ final class AgentChatPanel extends JPanel {
             if (item instanceof ChatModel.Note n) {
                 color = switch (n.level()) {
                     case ERROR -> ERROR_COLOR;
-                    case REFUSED -> REFUSED_COLOR;
+                    case REFUSED, WARNING -> REFUSED_COLOR;
                     default -> UIManager.getColor("Label.disabledForeground") == null ? Color.GRAY
                         : UIManager.getColor("Label.disabledForeground").darker();
                 };
@@ -549,6 +606,13 @@ final class AgentChatPanel extends JPanel {
                     b.addActionListener(e -> session.answer(permission, option));
                     buttons.add(b);
                 }
+                if (permission.options().isEmpty()) {
+                    // The agent offered nothing to choose: let the user answer it cancelled.
+                    JButton dismiss = new JButton("Dismiss");
+                    dismiss.setToolTipText("Answer the request as cancelled");
+                    dismiss.addActionListener(e -> session.dismiss(permission));
+                    buttons.add(dismiss);
+                }
             }
             buttons.revalidate();
         }
@@ -581,7 +645,7 @@ final class AgentChatPanel extends JPanel {
                     } else {
                         JButton b = new JButton(method.name());
                         b.putClientProperty("html.disable", Boolean.TRUE);
-                        if (!method.description().isBlank()) b.setToolTipText(method.description());
+                        if (!method.description().isBlank()) b.setToolTipText(plainTip(method.description()));
                         b.addActionListener(e -> session.authenticate(request, method));
                         JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
                         line.add(b);

@@ -241,8 +241,11 @@ public final class AcpConnection {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        // Closed first, so that no request is sent after the pending ones were failed (it would never be answered).
+        synchronized (stdin) {
+            closed.set(true);
+        }
         failPending(new IOException("The agent ended" + (exit == null ? "." : " (exit code " + exit + ").")));
-        closed.set(true);
         if (!process.isAlive()) removeShutdownHook();
         handler.closed(exit);
     }
@@ -293,7 +296,9 @@ public final class AcpConnection {
             String line;
             while ((line = reader.readLine()) != null) {
                 synchronized (stderr) {
-                    stderr.addLast(line.length() > 500 ? line.substring(0, 500) + "…" : line);
+                    // Masked before it is shortened, so a secret across the cut cannot leave a part behind.
+                    String masked = redact(line);
+                    stderr.addLast(masked.length() > 500 ? masked.substring(0, 500) + "…" : masked);
                     while (stderr.size() > STDERR_LINES) stderr.removeFirst();
                 }
             }
@@ -330,6 +335,9 @@ public final class AcpConnection {
      * it and the processes it started (a login shell may run the agent as its child).
      */
     public void close(long graceMillis) {
+        // Taken while the agent runs: a process the login shell started is no longer the shell's descendant once
+        // the shell ended, so it would be missed by a later look.
+        List<ProcessHandle> before = descendants();
         synchronized (stdin) {
             closed.set(true);
             try {
@@ -343,8 +351,17 @@ public final class AcpConnection {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        destroy();
+        destroy(before);
         removeShutdownHook();
+    }
+
+    /** The agent's descendants now (only processes it started, directly or not). */
+    private List<ProcessHandle> descendants() {
+        try {
+            return process.descendants().toList();
+        } catch (UnsupportedOperationException | SecurityException unknown) {
+            return List.of();
+        }
     }
 
     private void removeShutdownHook() {
@@ -357,13 +374,16 @@ public final class AcpConnection {
 
     /** Terminates the agent and its child processes at once. */
     private void destroy() {
+        destroy(List.of());
+    }
+
+    /** Terminates the agent, its child processes now, and {@code before} (its descendants seen earlier). */
+    private void destroy(List<ProcessHandle> before) {
         closed.set(true);
         // Taken before the agent ends: its children are no longer its descendants then.
-        List<ProcessHandle> children;
-        try {
-            children = process.descendants().toList();
-        } catch (UnsupportedOperationException | SecurityException unknown) {
-            children = List.of();
+        List<ProcessHandle> children = new ArrayList<>(before);
+        for (ProcessHandle h : descendants()) {
+            if (!children.contains(h)) children.add(h);
         }
         children.forEach(ProcessHandle::destroy);
         process.destroy();
