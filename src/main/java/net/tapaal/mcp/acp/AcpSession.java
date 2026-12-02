@@ -43,13 +43,15 @@ public final class AcpSession {
     /** Tool call kinds that change files or run commands, refused while {@link Launch#refuseChanges()} is set. */
     public static final Set<String> CHANGING_KINDS = Set.of("edit", "delete", "move", "execute");
     /**
-     * Claude Code's tools that change files or run commands. While changes are refused, session/new forbids them through
+     * Claude Code's tools that change files or run commands, and its subagents. While changes are refused, session/new forbids them through
      * claude-agent-acp's {@code _meta.claudeCode.options.disallowedTools}: Claude Code runs some tools without asking
      * (in its auto mode, or by the user's allow rules), and a forbidden tool is never run, whatever the mode or rules.
      * Other agents ignore this _meta.
      */
     public static final List<String> CLAUDE_CHANGING_TOOLS =
-        List.of("Bash", "PowerShell", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "EnterWorktree", "ExitWorktree");
+        List.of("Bash", "PowerShell", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "EnterWorktree", "ExitWorktree",
+            // Subagents ("helper agents"), which could have tools of their own that write files.
+            "Agent", "Task");
     public static final String REFUSED_SUFFIX = " (TAPAAL does not let the agent change files or run commands)";
     /** How long the agent may take to start and to open a session (npx may first download the adapter). */
     public static final long STARTUP_TIMEOUT_MILLIS = 120_000;
@@ -644,7 +646,8 @@ public final class AcpSession {
 
     /**
      * While changes are refused, switches the agent from {@code unasked}, a mode in which it acts without asking, to one
-     * in which it asks (session/set_mode), so that TAPAAL gets to refuse its file changes and commands; says so. When the
+     * in which it asks (session/set_mode), so that TAPAAL gets to refuse its file changes and commands; says so, except
+     * at the start, where it is routine. When the
      * agent has no such mode or does not switch, warns instead. Then runs {@code then}.
      */
     private void switchToAsking(String unasked, boolean atStart, Runnable then) {
@@ -674,7 +677,8 @@ public final class AcpSession {
                 modeDuringSwitch = null;
                 if (error == null && stuck == null) {
                     currentMode = to;
-                    model.addNote(Note.Level.INFO, "The agent " + (atStart ? "started in" : "switched to") + " mode \"" + from
+                    // At the start this is routine and goes unsaid; a switch back during the conversation is told.
+                    if (!atStart) model.addNote(Note.Level.INFO, "The agent " + (atStart ? "started in" : "switched to") + " mode \"" + from
                         + "\", in which it may change files or run commands without asking. TAPAAL switched it to \""
                         + toName + "\", so that it asks first and TAPAAL can refuse.", null);
                 } else {

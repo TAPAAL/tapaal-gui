@@ -448,11 +448,10 @@ class AcpSessionTest {
         assertEquals(2, received().stream().filter(m -> "session/set_mode".equals(m.get("method"))).count(),
             "switched back when the agent moves to Accept edits during a turn");
         List<Note> notes = items(Note.class);
-        assertEquals(2, notes.size(), on(this::transcript));
-        assertTrue(notes.stream().allMatch(n -> n.level() == Note.Level.INFO), on(this::transcript));
-        String first = on(() -> model.text(notes.get(0)));
-        assertTrue(first.contains("started in mode \"Bypass permissions\"") && first.contains("switched it to \"Always ask\""), first);
-        assertTrue(on(() -> model.text(notes.get(1))).contains("switched to mode \"Accept edits\""));
+        assertEquals(1, notes.size(), "the switch at the start is routine and not told: " + on(this::transcript));
+        assertEquals(Note.Level.INFO, notes.get(0).level());
+        String text = on(() -> model.text(notes.get(0)));
+        assertTrue(text.contains("switched to mode \"Accept edits\"") && text.contains("switched it to \"Always ask\""), text);
     }
 
     @Test
@@ -508,8 +507,7 @@ class AcpSessionTest {
         List<Map<String, Object>> prompts = received().stream().filter(m -> "session/prompt".equals(m.get("method"))).toList();
         assertEquals(1, prompts.size());
         assertEquals("session-2", ((Map<?, ?>) prompts.get(0).get("params")).get("sessionId"));
-        long switchedNotes = items(Note.class).stream().filter(n -> n.level() == Note.Level.INFO).count();
-        assertEquals(1, switchedNotes, "only session 2's switch is told: " + on(this::transcript));
+        assertTrue(items(Note.class).isEmpty(), "nothing from session 1's switch, and session 2's is routine: " + on(this::transcript));
     }
 
     @Test
