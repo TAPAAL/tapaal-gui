@@ -48,7 +48,7 @@ public final class AgentActivityWindow extends JDialog {
     private static final int TEXT_WIDTH = 620;
     static final String STOP_HELP = "Stop agent refuses the agent's further tool calls, telling it that you stopped it, and "
         + "ends its running verification and random simulation. A call already running finishes first, so an edit is never "
-        + "left half done. Let the agent continue lifts the stop.";
+        + "left half done. The same button, then Let the agent continue, lifts the stop.";
     static final String LOG_HELP = "The tool calls the agent made to TAPAAL, newest first (the last " + AgentActivity.CAPACITY
         + "). Point at a cell to see all of it.";
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
@@ -69,8 +69,8 @@ public final class AgentActivityWindow extends JDialog {
             super.paintComponent(g);
         }
     };
-    private final JButton stopButton = new JButton("Stop agent");
-    private final JButton continueButton = new JButton("Let the agent continue");
+    /** Stop agent, or Let the agent continue once it is stopped. */
+    private final JButton stopButton = new JButton("Let the agent continue");
     private final CallsModel model = new CallsModel();
 
     /** Shows the window, creating it on first use. */
@@ -111,8 +111,17 @@ public final class AgentActivityWindow extends JDialog {
         c.weightx = 0;
         c.anchor = GridBagConstraints.EAST;
         JPanel stopButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        JButton terminalButton = new JButton("Open terminal with AI agent");
+        terminalButton.setToolTipText("Open a terminal and start the agent chosen in Connect an AI agent (Tools > Open agent terminal, "
+            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
+        terminalButton.addActionListener(e -> {
+            if (AgentTerminal.open()) setVisible(false);
+        });
+        stopButtons.add(terminalButton);
+        // As wide as its longer text, so the row does not shift when it toggles.
+        stopButton.setPreferredSize(stopButton.getPreferredSize());
+        stopButton.setText("Stop agent");
         stopButtons.add(stopButton);
-        stopButtons.add(continueButton);
         top.add(stopButtons, c);
         c.gridx = 0;
         c.gridy = 1;
@@ -179,21 +188,15 @@ public final class AgentActivityWindow extends JDialog {
         JButton closeButton = new JButton("Close");
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         left.add(clearButton);
-        JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        JButton terminalButton = new JButton("Open terminal");
-        terminalButton.setToolTipText("Open a terminal and start the agent chosen in Connect an AI agent (Tools > Open agent terminal, "
-            + AgentTerminal.shortcutText(System.getProperty("os.name", "")) + ")");
-        terminalButton.addActionListener(e -> AgentTerminal.open());
-        rightButtons.add(terminalButton);
+        JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         rightButtons.add(closeButton);
         buttons.add(left, BorderLayout.WEST);
         buttons.add(rightButtons, BorderLayout.EAST);
         getRootPane().setDefaultButton(closeButton);
 
-        stopButton.setToolTipText("Refuse the agent's further tool calls and end its running verification; a call already running finishes");
-        continueButton.setToolTipText("Let the agent's tool calls through again");
-        stopButton.addActionListener(e -> activity.stopAgent());
-        continueButton.addActionListener(e -> activity.letContinue());
+        stopButton.addActionListener(e -> {
+            if (activity.isStopped()) activity.letContinue(); else activity.stopAgent();
+        });
         clearButton.addActionListener(e -> activity.clear());
         closeButton.addActionListener(e -> setVisible(false));
 
@@ -222,8 +225,10 @@ public final class AgentActivityWindow extends JDialog {
         long now = System.currentTimeMillis();
         look = AgentActivityIndicator.look(activity.isStopped(), status.startsWith("Agent: working"), activity.connected(now));
         statusLabel.repaint();
-        stopButton.setEnabled(!activity.isStopped());
-        continueButton.setEnabled(activity.isStopped());
+        boolean stopped = activity.isStopped();
+        stopButton.setText(stopped ? "Let the agent continue" : "Stop agent");
+        stopButton.setToolTipText(stopped ? "Let the agent's tool calls through again"
+            : "Refuse the agent's further tool calls and end its running verification; a call already running finishes");
         model.set(activity.recent());
     }
 
