@@ -63,7 +63,8 @@ public final class AgentActivityIndicator {
 
     private static Look currentLook = Look.IDLE;
 
-    private static final JLabel LABEL = new JLabel() {
+    /** The pill: the state's rounded background around the label and, during a run, its Stop. */
+    private static final JPanel PILL = new JPanel(new BorderLayout(2, 0)) {
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
@@ -71,9 +72,9 @@ public final class AgentActivityIndicator {
             g2.setColor(currentLook.background);
             g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
             g2.dispose();
-            super.paintComponent(g);
         }
     };
+    private static final JLabel LABEL = new JLabel();
     private static final AtomicBoolean PENDING = new AtomicBoolean();
     private static boolean installed;
     /** Runs only while the endpoint is on. */
@@ -85,19 +86,23 @@ public final class AgentActivityIndicator {
     public static void install(JPanel slot) {
         if (installed) return;
         installed = true;
-        // One agent area: the label (truncated with "..." when the row is short), then the run's busy bar and Stop;
+        // One agent area: a pill with the label (truncated with "..." when the row is short) and, during a run, Stop;
         // a line and a gap separate it from what follows in the status bar.
         slot.setLayout(new BorderLayout(4, 0));
         Color line = UIManager.getColor("Separator.foreground");
         slot.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 4, 0, 8),
             BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, line == null ? Color.GRAY : line),
                 BorderFactory.createEmptyBorder(0, 0, 0, 8))));
-        slot.add(LABEL, BorderLayout.CENTER);
-        slot.add(AgentRunIndicator.PANEL, BorderLayout.EAST);
+        PILL.setOpaque(false);
+        PILL.setBorder(BorderFactory.createEmptyBorder(1, 8, 1, 3));
+        PILL.add(LABEL, BorderLayout.CENTER);
+        PILL.add(AgentRunIndicator.PANEL, BorderLayout.EAST);
+        PILL.setMinimumSize(new Dimension(0, 0));
+        slot.add(PILL, BorderLayout.CENTER);
         LABEL.setMinimumSize(new Dimension(0, 0));
         LABEL.setFont(LABEL.getFont().deriveFont(Font.BOLD));
         LABEL.setForeground(Color.BLACK); // dark text on the light highlight, also with a dark look and feel
-        LABEL.setBorder(BorderFactory.createEmptyBorder(1, 8, 1, 8));
+        LABEL.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 5));
         slot.setVisible(false);
         LABEL.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         LABEL.addMouseListener(new MouseAdapter() {
@@ -127,6 +132,11 @@ public final class AgentActivityIndicator {
         refresh();
     }
 
+    /** The pill's color for the agent's current state. */
+    static Color background() {
+        return currentLook.background;
+    }
+
     private static AgentActivity activity() {
         return McpServerController.getInstance().activity();
     }
@@ -154,12 +164,13 @@ public final class AgentActivityIndicator {
             showRun || a.connected(System.currentTimeMillis()));
         if (newLook != currentLook) {
             currentLook = newLook;
-            LABEL.repaint();
+            PILL.repaint();
         }
         if (text.equals(LABEL.getText()) && LABEL.isVisible() == visible) return;
         LABEL.setText(text);
         LABEL.setVisible(visible);
-        Container slot = LABEL.getParent();
+        PILL.setVisible(visible);
+        Container slot = PILL.getParent();
         if (slot != null) {
             slot.setVisible(visible);
             if (slot.getParent() != null) {

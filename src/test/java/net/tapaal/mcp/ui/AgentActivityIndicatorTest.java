@@ -12,4 +12,12 @@ class AgentActivityIndicatorTest {
         assertEquals(AgentActivityIndicator.Look.CONNECTED, AgentActivityIndicator.look(false, false, true));
         assertEquals(AgentActivityIndicator.Look.IDLE, AgentActivityIndicator.look(false, false, false));
     }
+
+    @Test
+    void stopIsADarkerShadeOfThePill() {
+        java.awt.Color amber = AgentActivityIndicator.Look.BUSY.background;
+        java.awt.Color stop = AgentRunIndicator.shade(amber, 0.14);
+        assertEquals(java.util.List.of(219, 176, 77), java.util.List.of(stop.getRed(), stop.getGreen(), stop.getBlue()));
+        assertEquals(amber, AgentRunIndicator.shade(amber, 0));
+    }
 }
