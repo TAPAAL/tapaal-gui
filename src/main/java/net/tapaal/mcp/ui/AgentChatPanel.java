@@ -176,7 +176,7 @@ final class AgentChatPanel extends JPanel {
         this.model = model;
         this.session = session;
 
-        // Header: the agent and its state at the left; Stop, Float (or Dock) and Close at the right, as one group that
+        // Header: the agent, its state and Stop at the left; Float (or Dock) and Close at the right, as one group that
         // goes to a line of its own (at the right) when the header is too narrow.
         Component headerSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
         header.setLayout(new WrapLayout(6, 4, headerSpring));
@@ -187,6 +187,7 @@ final class AgentChatPanel extends JPanel {
         stateLabel.setToolTipText(ABOUT);
         header.add(nameLabel);
         header.add(stateLabel);
+        header.add(stopButton);
         header.add(headerSpring);
         JButton newButton = new JButton("Reset chat");
         newButton.setToolTipText("Start a new conversation with the same agent; this one is not kept");
@@ -194,7 +195,6 @@ final class AgentChatPanel extends JPanel {
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
         copyButton.addActionListener(e -> copyConversation());
         JButton closeButton = new JButton("Close");
-        headerButtons.add(stopButton);
         headerButtons.add(dockButton);
         headerButtons.add(closeButton);
         // Room around the buttons, so Close does not touch the panel's edge.
@@ -254,7 +254,7 @@ final class AgentChatPanel extends JPanel {
         });
         input.setToolTipText("Enter sends; Shift+Enter starts a new line");
         // Under the input: Copy all and New. There is no Send button: Enter sends, as the input's placeholder says.
-        buttonRow.setLayout(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        buttonRow.setLayout(new WrapLayout(6, 4, null)); // one line, or two in a very narrow chat
         buttonRow.add(copyButton);
         buttonRow.add(newButton);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));

@@ -415,7 +415,7 @@ class AgentChatDockTest {
             assertTrue(java.util.Arrays.stream(panel.buttonRow.getComponents())
                 .noneMatch(c -> c instanceof JButton b && b.getText().equals("Send")), "no Send button: Enter sends");
             assertEquals(panel.header.getWidth() - panel.header.getInsets().right,
-                panel.headerButtons.getX() + panel.headerButtons.getWidth(), "Stop, Float and Close at the right");
+                panel.headerButtons.getX() + panel.headerButtons.getWidth(), "Float and Close at the right");
             assertTrue(panel.headerButtons.getInsets().right > 0, "Close keeps some room from the edge");
 
             int narrow = AgentSideArea.MIN_WIDTH - 8; // the area's narrowest, less its drag edge

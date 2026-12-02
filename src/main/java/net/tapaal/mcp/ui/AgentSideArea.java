@@ -27,7 +27,7 @@ import net.tapaal.mcp.explain.HighlightNotesPanel;
 public final class AgentSideArea extends JPanel {
     static final String CHAT_TITLE = "AI agent";
     static final String HIGHLIGHTS_TITLE = "Highlights";
-    static final int MIN_WIDTH = 260;
+    static final int MIN_WIDTH = 200;
     private static final String CHAT_CARD = "chat";
     private static final String HIGHLIGHTS_CARD = "highlights";
 
