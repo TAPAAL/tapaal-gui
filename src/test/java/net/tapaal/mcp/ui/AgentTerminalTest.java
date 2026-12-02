@@ -57,7 +57,7 @@ class AgentTerminalTest {
     }
 
     @Test
-    void terminalAgentsAndWhenTheButtonShows() {
+    void terminalAgentsAndTheShortcut() {
         assertEquals("claude", AgentSetup.CLAUDE_CODE.terminalCommand());
         assertEquals("codex", AgentSetup.CODEX.terminalCommand());
         assertEquals("gemini", AgentSetup.GEMINI_CLI.terminalCommand());
@@ -65,10 +65,12 @@ class AgentTerminalTest {
         assertNull(AgentSetup.VS_CODE.terminalCommand());
         assertNull(AgentSetup.OTHER.terminalCommand());
 
-        assertTrue(AgentActivityIndicator.showTerminal(true, false, false), "idle or connected");
-        assertFalse(AgentActivityIndicator.showTerminal(true, false, true), "working");
-        assertFalse(AgentActivityIndicator.showTerminal(true, true, false), "stopped by the user");
-        assertFalse(AgentActivityIndicator.showTerminal(false, false, false), "endpoint off");
+        javax.swing.KeyStroke shortcut = AgentTerminal.shortcut();
+        assertEquals(java.awt.event.KeyEvent.VK_T, shortcut.getKeyCode());
+        assertTrue((shortcut.getModifiers() & java.awt.event.InputEvent.SHIFT_DOWN_MASK) != 0, shortcut.toString());
+        assertEquals("⇧⌘T", AgentTerminal.shortcutText("Mac OS X"));
+        assertEquals("Ctrl+Shift+T", AgentTerminal.shortcutText("Windows 11"));
+        assertEquals("Ctrl+Shift+T", AgentTerminal.shortcutText("Linux"));
     }
 
     @Test

@@ -71,6 +71,8 @@ public final class ConnectAgentDialog extends JDialog {
     private final JLabel statusLabel = new JLabel();
     private final JComboBox<AgentSetup> agentBox = new JComboBox<>(AgentSetup.values());
     private final JLabel instructionsLabel = new JLabel();
+    /** What Open terminal starts, and its shortcut. */
+    private final JLabel terminalHint = new JLabel();
     private final JTextArea commandField = new JTextArea(2, 60);
     private final JCheckBox showTokenBox = new JCheckBox("Show token");
     private final JLabel testLabel = new JLabel(" ");
@@ -242,6 +244,16 @@ public final class ConnectAgentDialog extends JDialog {
         c.gridy = 4;
         c.fill = GridBagConstraints.HORIZONTAL;
         claude.add(testLabel, c);
+
+        c.gridy = 5;
+        c.fill = GridBagConstraints.NONE;
+        c.insets = new Insets(8, 4, 3, 4);
+        JPanel terminalRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JButton terminalButton = new JButton("Open terminal");
+        terminalButton.addActionListener(e -> AgentTerminal.open());
+        terminalRow.add(terminalButton);
+        terminalRow.add(terminalHint);
+        claude.add(terminalRow, c);
 
         reconnectLabel.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(new Color(0xD3, 0x54, 0x00), 2), BorderFactory.createEmptyBorder(6, 6, 6, 6)));
@@ -429,6 +441,11 @@ public final class ConnectAgentDialog extends JDialog {
         int port = currentPort();
         String snippet = showTokenBox.isSelected() ? chosen.snippet(port, Preferences.getInstance().getAgentToken()) : chosen.masked(port);
         instructionsLabel.setText(wrapped(chosen.instructions()));
+        String shortcut = AgentTerminal.shortcutText(System.getProperty("os.name", ""));
+        terminalHint.setText(wrapped((chosen.terminalCommand() == null
+            ? "Opens a terminal in the open net's folder (" + chosen + " does not run in one)"
+            : "Starts " + chosen.terminalCommand() + " in a terminal in the open net's folder, once it is connected as above")
+            + ". Also Tools > Open agent terminal, " + shortcut + "."));
         commandField.setText(snippet);
         commandField.setRows(Math.max(2, (int) snippet.lines().count()));
         pack();

@@ -7,8 +7,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Predicate;
 
+import java.awt.Toolkit;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+
 import javax.swing.JOptionPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+
+import net.tapaal.mcp.server.McpServerController;
 
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
@@ -16,7 +23,7 @@ import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
 
 /**
- * The status bar's Open terminal: opens the system's terminal in the open net's folder (else the home folder) and starts
+ * Open terminal (Tools &gt; Open agent terminal, {@link #shortcut()}, and a button in Connect an AI agent): opens the system's terminal in the open net's folder (else the home folder) and starts
  * the agent chosen in Tools &gt; Connect an AI agent there ({@link AgentSetup#terminalCommand()}), or only the terminal for
  * an agent that does not run in one. The agent must have been connected once with the dialog's setup; no token is put on
  * the command line. Nothing is written to disk.
@@ -27,8 +34,34 @@ public final class AgentTerminal {
 
     private AgentTerminal() {}
 
-    /** Opens the terminal for the chosen agent. Call on the EDT; the start itself runs on another thread. */
+    /** The shortcut of Open agent terminal: Shift with the menu key (⌘ on macOS, Ctrl elsewhere) and T. */
+    public static KeyStroke shortcut() {
+        int menuKey;
+        try {
+            menuKey = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        } catch (UnsupportedOperationException headless) { // HeadlessException is one
+            menuKey = InputEvent.CTRL_DOWN_MASK;
+        }
+        return KeyStroke.getKeyStroke(KeyEvent.VK_T, menuKey | InputEvent.SHIFT_DOWN_MASK);
+    }
+
+    /** The shortcut as the system's menus write it: "⇧⌘T" on macOS, "Ctrl+Shift+T" elsewhere. */
+    public static String shortcutText(String os) {
+        return os.toLowerCase(Locale.ROOT).contains("mac") ? "⇧⌘T" : "Ctrl+Shift+T";
+    }
+
+    /**
+     * Opens the terminal for the chosen agent; while the agent endpoint is off it says so and shows Connect an AI agent
+     * instead, as the agent could not connect. Call on the EDT; the start itself runs on another thread.
+     */
     public static void open() {
+        if (!McpServerController.getInstance().isRunning()) {
+            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The agent endpoint is off, so an agent started now could not "
+                + "connect to TAPAAL.\nTurn on \"Let AI agents connect\" in Connect an AI agent, then open the terminal again.",
+                "Open agent terminal", JOptionPane.INFORMATION_MESSAGE);
+            ConnectAgentDialog.showDialog();
+            return;
+        }
         AgentSetup agent = AgentSetup.chosen();
         File folder = folder();
         List<String> command = command(System.getProperty("os.name", ""), folder, agent.terminalCommand(), AgentTerminal::onPath);
@@ -44,15 +77,6 @@ public final class AgentTerminal {
         }, "tapaal-open-terminal");
         starter.setDaemon(true);
         starter.start();
-    }
-
-    /** The tooltip of the button: what it starts. */
-    public static String tooltip() {
-        AgentSetup agent = AgentSetup.chosen();
-        return agent.terminalCommand() == null
-            ? "Open a terminal in the net's folder (" + agent + " does not run in a terminal)"
-            : "Open a terminal in the net's folder and start " + agent + " (" + agent.terminalCommand()
-                + "); connect it once with Tools > Connect an AI agent";
     }
 
     /** The selected net's folder, or the home folder for a net that was never saved. */

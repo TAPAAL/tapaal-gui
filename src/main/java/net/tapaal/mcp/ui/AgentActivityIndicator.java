@@ -75,8 +75,6 @@ public final class AgentActivityIndicator {
         }
     };
     private static final JLabel LABEL = new JLabel();
-    /** Opens a terminal with the chosen agent; shown while the agent is idle or connected (not working or stopped). */
-    private static final PillButton TERMINAL = new PillButton("Open terminal", null);
     private static final AtomicBoolean PENDING = new AtomicBoolean();
     private static boolean installed;
     /** Runs only while the endpoint is on. */
@@ -98,13 +96,7 @@ public final class AgentActivityIndicator {
         PILL.setOpaque(false);
         PILL.setBorder(BorderFactory.createEmptyBorder(1, 8, 1, 3));
         PILL.add(LABEL, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
-        buttons.setOpaque(false);
-        buttons.add(TERMINAL);
-        buttons.add(AgentRunIndicator.PANEL);
-        TERMINAL.setVisible(false);
-        TERMINAL.addActionListener(e -> AgentTerminal.open());
-        PILL.add(buttons, BorderLayout.EAST);
+        PILL.add(AgentRunIndicator.PANEL, BorderLayout.EAST);
         PILL.setMinimumSize(new Dimension(0, 0));
         slot.add(PILL, BorderLayout.CENTER);
         LABEL.setMinimumSize(new Dimension(0, 0));
@@ -140,11 +132,6 @@ public final class AgentActivityIndicator {
         refresh();
     }
 
-    /** Whether Open terminal shows: the endpoint is on and the agent is idle or connected, not working or stopped. */
-    static boolean showTerminal(boolean endpointOn, boolean stopped, boolean busy) {
-        return endpointOn && !stopped && !busy;
-    }
-
     /** The pill's color for the agent's current state. */
     static Color background() {
         return currentLook.background;
@@ -175,12 +162,6 @@ public final class AgentActivityIndicator {
         boolean visible = on || run != null;
         Look newLook = look(a.isStopped(), showRun ? AgentRunIndicator.isRunning() : own.startsWith("Agent: working"),
             showRun || a.connected(System.currentTimeMillis()));
-        boolean terminal = showTerminal(on, a.isStopped(), showRun && AgentRunIndicator.isRunning() || own.startsWith("Agent: working"));
-        if (terminal) TERMINAL.setToolTipText(AgentTerminal.tooltip());
-        if (terminal != TERMINAL.isVisible()) {
-            TERMINAL.setVisible(terminal);
-            PILL.revalidate();
-        }
         if (newLook != currentLook) {
             currentLook = newLook;
             PILL.repaint();

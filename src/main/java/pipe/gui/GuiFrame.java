@@ -246,6 +246,12 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
             ConnectAgentDialog.showDialog();
         }
     };
+    private final GuiAction openAgentTerminalAction = new GuiAction("Open agent terminal",
+        "Open a terminal and start the agent chosen in Connect an AI agent", net.tapaal.mcp.ui.AgentTerminal.shortcut()) {
+        public void actionPerformed(ActionEvent e) {
+            net.tapaal.mcp.ui.AgentTerminal.open();
+        }
+    };
     private final GuiAction clearPreferencesAction = new GuiAction("Clear all preferences", "Clear all custom preferences to default") {
         public void actionPerformed(ActionEvent actionEvent) {
             guiFrameController.ifPresent(GuiFrameControllerActions::clearPreferences);
@@ -930,6 +936,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         toolsMenu.add(engineSelection);
 
         toolsMenu.add(new JMenuItem(connectAgentAction));
+        toolsMenu.add(new JMenuItem(openAgentTerminalAction));
 
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
@@ -1548,6 +1555,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         toolsMenu.add(engineSelection);
 
         toolsMenu.add(new JMenuItem(connectAgentAction));
+        toolsMenu.add(new JMenuItem(openAgentTerminalAction));
 
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
