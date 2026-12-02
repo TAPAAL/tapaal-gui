@@ -115,6 +115,8 @@ public final class AgentChat {
         shown = true;
         place();
         area.selectChat();
+        raiseWindow();
+        panel.relinkIfNetChanged();
     }
 
     /** Hides the chat (Close, Escape, exit); the agent and the conversation stay, and the highlights stay shown. */
@@ -145,19 +147,18 @@ public final class AgentChat {
         panel.setDocked(docked);
         boolean inArea = shown && docked;
         PetriNetTab tab = inArea ? selectedTab.get() : null;
-        if (tab != highlightsOf) {
-            if (highlightsOf != null) {
-                highlightsOf.removePropertyChangeListener(PetriNetTab.AGENT_SIDE_PANEL, sidePanelChanged);
-                area.setHighlights(null);
-                highlightsOf.setAgentSidePanelBesideCanvas(true);
-            }
+        PetriNetTab old = highlightsOf;
+        if (tab != old) {
+            if (old != null) old.removePropertyChangeListener(PetriNetTab.AGENT_SIDE_PANEL, sidePanelChanged);
             highlightsOf = tab;
             if (tab != null) {
                 tab.setAgentSidePanelBesideCanvas(false);
                 tab.addPropertyChangeListener(PetriNetTab.AGENT_SIDE_PANEL, sidePanelChanged);
             }
         }
+        // Straight to the new net's highlights, so a selected Highlights tab stays selected; then the old net's go back.
         area.setHighlights(tab == null ? null : tab.getAgentSidePanel());
+        if (old != null && old != tab) old.setAgentSidePanelBesideCanvas(true);
         if (inArea) {
             area.setChat(panel);
             if (window != null) window.setVisible(false);
@@ -166,9 +167,22 @@ public final class AgentChat {
         area.setChat(null);
         if (shown) {
             if (window == null && !GraphicsEnvironment.isHeadless()) window = new AgentChatWindow(TAPAALGUI.getApp(), this);
-            if (window != null) window.showPanel(panel);
+            if (window != null) window.hold(panel);
         } else if (window != null) {
             window.setVisible(false);
+        }
+    }
+
+    /** How often the floating window was raised, for tests (headless there is no window). */
+    int raises;
+
+    /** Shows and raises the floating window, when the chat floats (only when the user asked for the chat). */
+    private void raiseWindow() {
+        if (!shown || docked()) return;
+        raises++;
+        if (window != null) {
+            window.setVisible(true);
+            window.toFront();
         }
     }
 

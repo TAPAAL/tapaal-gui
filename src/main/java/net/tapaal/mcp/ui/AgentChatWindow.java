@@ -30,6 +30,15 @@ final class AgentChatWindow extends JDialog {
                 chat.close();
             }
         });
+        // Escape anywhere in the window closes the chat, as Close does.
+        getRootPane().getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), "tapaal-close-chat");
+        getRootPane().getActionMap().put("tapaal-close-chat", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                chat.close();
+            }
+        });
         setSize(520, 680);
         setMinimumSize(new java.awt.Dimension(AgentSideArea.MIN_WIDTH + 20, 320)); // narrower, and the buttons would not fit
         if (owner != null) {
@@ -38,14 +47,12 @@ final class AgentChatWindow extends JDialog {
         }
     }
 
-    /** Shows the window with the chat panel in it, taking the panel from where it was. */
-    void showPanel(AgentChatPanel panel) {
+    /** Puts the chat panel in the window, taking it from where it was; showing the window is up to the caller. */
+    void hold(AgentChatPanel panel) {
         if (panel.getParent() != content) {
             content.add(panel, BorderLayout.CENTER);
             content.revalidate();
             content.repaint();
         }
-        setVisible(true);
-        toFront();
     }
 }

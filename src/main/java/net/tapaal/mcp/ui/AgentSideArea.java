@@ -1,6 +1,7 @@
 package net.tapaal.mcp.ui;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
@@ -17,39 +18,68 @@ import net.tapaal.mcp.explain.HighlightNotesPanel;
 
 /**
  * The AI agent's area in TAPAAL's window, right of the net tabs, while the chat is docked: the chat, with the selected
- * net's highlights when it has any. One of them is shown alone; both are shown as the tabs "AI agent" and "Highlights".
- * New highlights never take the selection from the chat: the Highlights tab's title counts them instead. The user
- * drags the area's left edge to change its width, which is kept for the session. Hidden while empty. Call on the EDT.
+ * net's highlights when it has any. One of them is shown alone; with both, tabs "AI agent" and "Highlights" above them
+ * choose which. New highlights never take the selection from the chat: the Highlights tab's title counts them instead.
+ * The chat keeps its place (its own card) while highlights come and go and while the user switches nets, so it never
+ * loses the keyboard focus. The user drags the area's left edge to change its width, which is kept for the session.
+ * Hidden while empty. Call on the EDT.
  */
 public final class AgentSideArea extends JPanel {
     static final String CHAT_TITLE = "AI agent";
     static final String HIGHLIGHTS_TITLE = "Highlights";
     static final int MIN_WIDTH = 260;
+    private static final String CHAT_CARD = "chat";
+    private static final String HIGHLIGHTS_CARD = "highlights";
 
     /** The width for the session. */
     private static int width = 420;
 
+    /** Only the tab strip: its pages are empty, the cards below show the chosen panel. Shown while there are both. */
     private final JTabbedPane tabs = new JTabbedPane();
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cards = new JPanel(cardLayout);
+    private final JPanel chatCard = new JPanel(new BorderLayout());
+    private final JPanel highlightsCard = new JPanel(new BorderLayout());
     private final PropertyChangeListener countListener = e -> updateTitle();
     private JComponent chat;
     private JComponent highlights;
-    /** Whether the user selected the Highlights tab (kept while they are shown); else the chat is selected. */
+    /** Whether the user selected the Highlights tab (kept while there are highlights); else the chat is selected. */
     private boolean highlightsSelected;
     private boolean arranging;
 
     public AgentSideArea() {
         super(new BorderLayout());
         add(new Grip(), BorderLayout.LINE_START);
+        tabs.addTab(CHAT_TITLE, page());
+        tabs.addTab(HIGHLIGHTS_TITLE, page());
+        tabs.setToolTipTextAt(0, "The conversation with the AI agent");
+        tabs.setToolTipTextAt(1, "What the agent pointed at in the selected net");
         tabs.addChangeListener(e -> {
-            if (!arranging && tabs.getTabCount() == 2) highlightsSelected = tabs.getSelectedComponent() == highlights;
+            if (arranging) return;
+            highlightsSelected = tabs.getSelectedIndex() == 1;
+            arrange();
         });
+        cards.add(chatCard, CHAT_CARD);
+        cards.add(highlightsCard, HIGHLIGHTS_CARD);
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(tabs, BorderLayout.NORTH);
+        content.add(cards, BorderLayout.CENTER);
+        add(content, BorderLayout.CENTER);
         setVisible(false);
+    }
+
+    private static JComponent page() {
+        JPanel page = new JPanel();
+        page.setPreferredSize(new Dimension(0, 0));
+        return page;
     }
 
     /** Shows the chat panel, or none for null. */
     public void setChat(JComponent panel) {
         if (panel == chat) return;
+        if (chat != null) chatCard.remove(chat);
         chat = panel;
+        if (panel != null) chatCard.add(panel, BorderLayout.CENTER);
         arrange();
     }
 
@@ -60,9 +90,17 @@ public final class AgentSideArea extends JPanel {
     /** Shows the selected net's highlights panel, or none for null. */
     public void setHighlights(JComponent panel) {
         if (panel == highlights) return;
-        if (highlights != null) highlights.removePropertyChangeListener(HighlightNotesPanel.COUNT, countListener);
+        if (highlights != null) {
+            highlights.removePropertyChangeListener(HighlightNotesPanel.COUNT, countListener);
+            if (highlights.getParent() == highlightsCard) highlightsCard.remove(highlights);
+            if (highlights instanceof HighlightNotesPanel notes) notes.setInAgentArea(false);
+        }
         highlights = panel;
-        if (panel != null) panel.addPropertyChangeListener(HighlightNotesPanel.COUNT, countListener);
+        if (panel != null) {
+            panel.addPropertyChangeListener(HighlightNotesPanel.COUNT, countListener);
+            if (panel instanceof HighlightNotesPanel notes) notes.setInAgentArea(true);
+            highlightsCard.add(panel, BorderLayout.CENTER);
+        }
         arrange();
     }
 
@@ -73,16 +111,26 @@ public final class AgentSideArea extends JPanel {
     /** Selects the chat, when it is shown with the highlights. */
     public void selectChat() {
         highlightsSelected = false;
-        if (chat != null && tabs.indexOfComponent(chat) >= 0) tabs.setSelectedComponent(chat);
+        arrange();
     }
 
-    /** What the area shows: the chat, the highlights, the tabs with both, or null while empty. For tests. */
+    /** What the area shows: the chat, the highlights, or null while empty. For tests. */
     Component shown() {
-        return ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        if (!isVisible()) return null;
+        return showsHighlights() ? highlights : chat;
+    }
+
+    /** Whether the tabs are shown (there are both), for tests. */
+    boolean showsTabs() {
+        return tabs.isVisible();
     }
 
     JTabbedPane tabs() {
         return tabs;
+    }
+
+    private boolean showsHighlights() {
+        return highlights != null && (chat == null || highlightsSelected);
     }
 
     @Override
@@ -98,29 +146,13 @@ public final class AgentSideArea extends JPanel {
     private void arrange() {
         arranging = true;
         try {
-            Component wanted;
-            if (highlights != null && chat != null) {
-                if (tabs.getTabCount() != 2 || tabs.getComponentAt(0) != chat || tabs.getComponentAt(1) != highlights) {
-                    tabs.removeAll();
-                    tabs.addTab(CHAT_TITLE, chat);
-                    tabs.addTab(HIGHLIGHTS_TITLE, highlights);
-                    tabs.setToolTipTextAt(0, "The conversation with the AI agent");
-                    tabs.setToolTipTextAt(1, "What the agent pointed at in the selected net");
-                }
-                tabs.setSelectedComponent(highlightsSelected ? highlights : chat);
-                updateTitle();
-                wanted = tabs;
-            } else {
-                if (tabs.getTabCount() > 0) tabs.removeAll();
-                if (highlights == null) highlightsSelected = false; // highlights that come back do not take the selection
-                wanted = chat != null ? chat : highlights;
-            }
-            Component old = shown();
-            if (old != wanted) {
-                if (old != null && old.getParent() == this) remove(old);
-                if (wanted != null) add(wanted, BorderLayout.CENTER);
-            }
-            setVisible(wanted != null);
+            if (highlights == null) highlightsSelected = false; // highlights that come back do not take the selection
+            boolean both = highlights != null && chat != null;
+            tabs.setVisible(both);
+            tabs.setSelectedIndex(showsHighlights() ? 1 : 0);
+            updateTitle();
+            cardLayout.show(cards, showsHighlights() ? HIGHLIGHTS_CARD : CHAT_CARD);
+            setVisible(highlights != null || chat != null);
             revalidate();
             repaint();
             Container parent = getParent();
@@ -134,10 +166,8 @@ public final class AgentSideArea extends JPanel {
     }
 
     private void updateTitle() {
-        int index = highlights == null ? -1 : tabs.indexOfComponent(highlights);
-        if (index < 0) return;
-        Object count = highlights.getClientProperty(HighlightNotesPanel.COUNT);
-        tabs.setTitleAt(index, count instanceof Integer n && n > 0 ? HIGHLIGHTS_TITLE + " (" + n + ")" : HIGHLIGHTS_TITLE);
+        Object count = highlights == null ? null : highlights.getClientProperty(HighlightNotesPanel.COUNT);
+        tabs.setTitleAt(1, count instanceof Integer n && n > 0 ? HIGHLIGHTS_TITLE + " (" + n + ")" : HIGHLIGHTS_TITLE);
     }
 
     /** The tab's title, for tests. */

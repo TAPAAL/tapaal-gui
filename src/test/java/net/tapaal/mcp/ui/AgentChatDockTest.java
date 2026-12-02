@@ -84,20 +84,21 @@ class AgentChatDockTest {
             JPanel chat = new JPanel();
             area.setChat(chat);
             assertSame(chat, area.shown(), "the chat alone, no tabs");
+            assertFalse(area.showsTabs());
             assertTrue(area.isVisible());
             assertEquals(420, area.getPreferredSize().width);
             assertEquals(AgentSideArea.MIN_WIDTH, area.getMinimumSize().width);
 
             JPanel notes = new JPanel();
             area.setHighlights(notes);
-            assertSame(area.tabs(), area.shown(), "both: tabs");
+            assertTrue(area.showsTabs(), "both: tabs");
             assertEquals(AgentSideArea.CHAT_TITLE, area.tabTitle(0));
             assertEquals(AgentSideArea.HIGHLIGHTS_TITLE, area.tabTitle(1));
-            assertSame(chat, area.tabs().getSelectedComponent(), "the highlights coming in do not take the selection");
+            assertSame(chat, area.shown(), "the highlights coming in do not take the selection");
 
             area.setChat(null);
             assertSame(notes, area.shown(), "the highlights alone, no tabs");
-            assertEquals(0, area.tabs().getTabCount());
+            assertFalse(area.showsTabs());
             area.setHighlights(null);
             assertNull(area.shown());
             assertFalse(area.isVisible());
@@ -116,24 +117,24 @@ class AgentChatDockTest {
             assertFalse(area.isVisible());
 
             chat.show();
-            assertSame(area.tabs(), area.shown());
+            assertTrue(area.showsTabs());
             assertSame(tab.getAgentSidePanel(), area.highlights(), "the selected net's highlights, in the area");
             assertSame(Highlights.existing(tab).panel(), tab.getAgentSidePanel(), "and still the tab's side panel");
             assertFalse(besideCanvas(tab));
             assertEquals("Highlights (1)", area.tabTitle(1));
-            assertSame(chat.panel(), area.tabs().getSelectedComponent(), "opening the chat selects it");
+            assertSame(chat.panel(), area.shown(), "opening the chat selects it");
 
             highlight(tab, "{\"items\": [{\"target\": \"P1\"}, {\"target\": \"T0\"}], \"mode\": \"add\"}");
             assertEquals("Highlights (3)", area.tabTitle(1), "new highlights are counted");
-            assertSame(chat.panel(), area.tabs().getSelectedComponent(), "and do not take the selection from the chat");
+            assertSame(chat.panel(), area.shown(), "and do not take the selection from the chat");
 
             area.tabs().setSelectedIndex(1); // the user looks at the highlights
             highlight(tab, "{\"items\": [{\"target\": \"P1\"}], \"mode\": \"add\"}");
             assertEquals("Highlights (4)", area.tabTitle(1));
-            assertSame(tab.getAgentSidePanel(), area.tabs().getSelectedComponent(), "the user's choice stays");
+            assertSame(tab.getAgentSidePanel(), area.shown(), "the user's choice stays");
 
             chat.show();
-            assertSame(chat.panel(), area.tabs().getSelectedComponent(), "Open AI agent selects the chat");
+            assertSame(chat.panel(), area.shown(), "Open AI agent selects the chat");
         });
     }
 
@@ -151,10 +152,13 @@ class AgentChatDockTest {
             highlight(first, "{\"items\": [{\"target\": \"P1\"}]}");
             chat.show();
             assertSame(first.getAgentSidePanel(), area.highlights());
+            Container host = panel.getParent();
+            assertNotNull(host);
 
             selected.set(second);
             chat.selectedTabChanged();
             assertSame(panel, area.shown(), "the second net has no highlights: the chat alone");
+            assertSame(host, panel.getParent(), "the chat never moves, so it keeps the focus");
             assertTrue(besideCanvas(first), "the first net's highlights went back to their canvas");
             assertSame(model, chat.model(), "the same conversation");
             assertEquals(1, model.items().size());
@@ -162,17 +166,28 @@ class AgentChatDockTest {
             highlight(second, "{\"items\": [{\"target\": \"" + second.allTemplates().iterator().next().model().places().get(0).name() + "\"}]}");
             assertSame(second.getAgentSidePanel(), area.highlights(), "highlights the agent adds to the selected net come in");
             assertFalse(besideCanvas(second));
+            assertSame(host, panel.getParent());
 
             selected.set(first);
             chat.selectedTabChanged();
             assertSame(first.getAgentSidePanel(), area.highlights());
             assertTrue(besideCanvas(second));
-            assertSame(panel, area.tabs().getComponentAt(0), "the same chat panel throughout");
+            assertSame(panel, area.shown(), "the same chat panel throughout");
+            assertSame(host, panel.getParent());
+
+            area.tabs().setSelectedIndex(1); // the user looks at the highlights
+            assertSame(first.getAgentSidePanel(), area.shown());
+            selected.set(second);
+            chat.selectedTabChanged();
+            assertSame(second.getAgentSidePanel(), area.shown(), "the Highlights tab stays selected when the next net has some");
+            assertSame(host, panel.getParent());
 
             selected.set(null); // the last net closed: docked, the chat alone
             chat.selectedTabChanged();
             assertSame(panel, area.shown());
             assertTrue(besideCanvas(first));
+            assertTrue(besideCanvas(second));
+            assertSame(host, panel.getParent());
         });
     }
 
@@ -232,8 +247,10 @@ class AgentChatDockTest {
                 chat.show();
                 assertSame(chat.panel(), area.chat());
 
+                assertEquals(0, chat.raises, "docked: no window raised");
                 chat.toggleDocked(); // Float
                 assertFalse(prefs.getAgentChatDocked());
+                assertEquals(1, chat.raises, "Float raises the window");
                 assertEquals("Dock", chat.panel().dockButtonText());
                 assertNull(area.chat(), "floating: in its window, not in the area");
                 assertFalse(area.isVisible());
@@ -241,16 +258,71 @@ class AgentChatDockTest {
                 assertTrue(chat.isShown());
                 chat.selectedTabChanged();
                 assertNull(area.chat());
+                assertEquals(1, chat.raises, "selecting another net does not raise the floating window");
+                chat.show(); // Open AI agent
+                assertEquals(2, chat.raises, "Open AI agent does");
 
                 chat.toggleDocked(); // Dock
                 assertTrue(prefs.getAgentChatDocked());
                 assertEquals("Float", chat.panel().dockButtonText());
                 assertSame(chat.panel(), area.chat());
                 assertSame(tab.getAgentSidePanel(), area.highlights());
+                assertEquals(2, chat.raises);
             });
         } finally {
             prefs.setAgentChatDocked(saved);
         }
+    }
+
+    /** The highlights panel's drag edge (the child with the resize cursor). */
+    private static Component grip(JComponent highlights) {
+        for (Component c : highlights.getComponents()) {
+            if (c.getCursor().getType() == java.awt.Cursor.W_RESIZE_CURSOR) return c;
+        }
+        throw new AssertionError("no drag edge");
+    }
+
+    @Test
+    void inTheAreaTheHighlightsHaveNoTitleAndNoDragEdgeOfTheirOwn() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        AtomicReference<PetriNetTab> selected = new AtomicReference<>(tab);
+        AgentSideArea area = new AgentSideArea();
+        withDocked(true, () -> {
+            AgentChat chat = chat(selected, area);
+            highlight(tab, "{\"items\": [{\"target\": \"P1\"}]}");
+            JComponent highlights = tab.getAgentSidePanel();
+            assertTrue(grip(highlights).isVisible());
+            assertTrue(highlights.getBorder() instanceof javax.swing.border.CompoundBorder, "titled");
+
+            chat.show();
+            assertFalse(grip(highlights).isVisible(), "the area gives the width");
+            assertFalse(highlights.getBorder() instanceof javax.swing.border.CompoundBorder, "the tab is the title");
+
+            chat.close();
+            assertTrue(grip(highlights).isVisible(), "back right of the canvas, as before");
+            assertTrue(highlights.getBorder() instanceof javax.swing.border.CompoundBorder);
+        });
+    }
+
+    @Test
+    void reopeningTheChatRelinksToTheNetSelectedNow() throws Exception {
+        AtomicReference<PetriNetTab> selected = new AtomicReference<>();
+        AgentSideArea area = new AgentSideArea();
+        withDocked(true, () -> {
+            AgentChat chat = chat(selected, area);
+            Object[] net = {"first net"};
+            java.util.List<Object> linked = new java.util.ArrayList<>();
+            chat.panel().selectedNet = () -> net[0];
+            chat.panel().idsOf = n -> {
+                linked.add(n);
+                return id -> false;
+            };
+            chat.show();
+            chat.close();
+            net[0] = "second net";
+            chat.show();
+            assertEquals("second net", linked.get(linked.size() - 1), "links for the net selected now");
+        });
     }
 
     /**
@@ -294,22 +366,22 @@ class AgentChatDockTest {
             assertEquals(400 - 60, send.getX(), "the last at the far right");
             assertEquals(0, a.getX());
 
-            holder.setSize(150, 200);
+            holder.setSize(140, 200);
             layOut(holder);
             for (JPanel c : new JPanel[] {a, b, send}) {
-                assertTrue(c.getX() >= 0 && c.getX() + c.getWidth() <= 150, "inside the row: " + c.getBounds());
+                assertTrue(c.getX() >= 0 && c.getX() + c.getWidth() <= 140, "inside the row: " + c.getBounds());
                 assertEquals(c.getPreferredSize().width, c.getWidth(), "not cut");
             }
             assertTrue(b.getY() > a.getY(), "b on the next line");
             assertTrue(send.getY() > b.getY(), "send too");
-            assertEquals(150 - 60, send.getX(), "still at the right");
+            assertEquals(140 - 60, send.getX(), "still at the right");
             assertEquals(3 * 20 + 2 * 4, row.getHeight(), "as high as its lines");
             assertEquals(80, row.getMinimumSize().width, "the widest component");
         });
     }
 
     @Test
-    void theChatsRowsWrapInsteadOfCuttingButtonsOff() throws Exception {
+    void theChatFitsNarrowWithTheButtonsKeptTogether() throws Exception {
         TestTabs.runOnEdt(() -> {
             ChatModel model = new ChatModel();
             AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
@@ -322,13 +394,13 @@ class AgentChatDockTest {
             JButton send = button(panel.buttonRow, "Send");
             assertEquals(panel.buttonRow.getWidth() - panel.buttonRow.getInsets().right, send.getX() + send.getWidth(),
                 "Send at the far right");
+            assertEquals(panel.header.getWidth() - panel.header.getInsets().right,
+                panel.headerButtons.getX() + panel.headerButtons.getWidth(), "Stop, Float and Close at the right");
 
             int narrow = AgentSideArea.MIN_WIDTH - 5; // the area's narrowest, less its drag edge
-            int widest = 0;
-            for (Container row : new Container[] {panel.header, panel.buttonRow}) {
-                for (Component c : row.getComponents()) widest = Math.max(widest, c.getPreferredSize().width);
-            }
-            Assumptions.assumeTrue(widest <= narrow - 20, "the fonts here make a button wider than the narrowest chat");
+            int needed = panel.buttonRow.getPreferredSize().width;
+            for (Component c : panel.header.getComponents()) needed = Math.max(needed, c.getPreferredSize().width);
+            Assumptions.assumeTrue(needed <= narrow - 20, "the fonts here make the buttons wider than the narrowest chat: " + needed);
             panel.setSize(narrow, 700);
             layOut(panel);
             for (Container row : new Container[] {panel.header, panel.buttonRow}) {
@@ -340,13 +412,28 @@ class AgentChatDockTest {
                     assertTrue(c.getY() + c.getHeight() <= row.getHeight(), "not below its row: " + c);
                 }
             }
-            assertTrue(panel.header.getHeight() > wideHeader, "the header took more lines");
+            assertEquals(panel.buttonRow.getPreferredSize().height, panel.buttonRow.getHeight(), "the row under the input: one line");
+            assertEquals(panel.buttonRow.getWidth() - panel.buttonRow.getInsets().right, send.getX() + send.getWidth());
+            assertEquals(panel.headerButtons.getPreferredSize().width, panel.headerButtons.getWidth(), "the group is never split");
+            if (panel.header.getHeight() > wideHeader) {
+                assertTrue(panel.headerButtons.getY() > 0, "the group on a line of its own");
+                assertEquals(panel.header.getWidth() - panel.header.getInsets().right,
+                    panel.headerButtons.getX() + panel.headerButtons.getWidth(), "at the right");
+            }
+            assertTrue(model.items().isEmpty());
         });
     }
 
     private static JButton button(Container root, String text) {
         for (Component c : root.getComponents()) {
             if (c instanceof JButton b && text.equals(b.getText())) return b;
+            if (c instanceof Container inner) {
+                try {
+                    return button(inner, text);
+                } catch (AssertionError notThere) {
+                    // look on
+                }
+            }
         }
         throw new AssertionError("no button " + text);
     }

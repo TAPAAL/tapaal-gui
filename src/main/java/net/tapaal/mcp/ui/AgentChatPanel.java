@@ -103,10 +103,13 @@ final class AgentChatPanel extends JPanel {
 
     private static final String COPY_MESSAGE = "tapaal.copyMessage";
 
-    /** The hint under the input: how to send, what the id links do, and that the conversation is not kept. */
-    static final String HINT = "Enter sends; Shift+Enter starts a new line. Element names in blue are links: click one to "
-        + "select and show that element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
-        + "saved to a file.";
+    /** The agent's name and state's tooltip: what the links do, that the conversation is not kept, how to close. */
+    static final String ABOUT = "<html>Element names in blue are links: click one to select and show that element in the net.<br>"
+        + "TAPAAL keeps this conversation only until you start a new one (New) or quit TAPAAL; it is never saved to a file.<br>"
+        + "Close, Escape or typing exit close this panel; the agent and the conversation stay until you open it again.</html>";
+
+    /** Shown in the empty input. */
+    static final String PLACEHOLDER = "Ask the agent… (Enter sends)";
 
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
     private static final Color REFUSED_COLOR = new Color(0xB2, 0x5E, 0x00);
@@ -128,13 +131,32 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    private final JTextArea input = new JTextArea(3, 40);
+    /** The input, which shows {@link #PLACEHOLDER} in grey while it is empty. */
+    private final JTextArea input = new JTextArea(3, 40) {
+        @Override
+        protected void paintComponent(java.awt.Graphics g) {
+            super.paintComponent(g);
+            if (!getText().isEmpty()) return;
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setColor(Color.GRAY);
+                g2.setFont(getFont());
+                java.awt.Insets in = getInsets();
+                g2.drawString(PLACEHOLDER, in.left + 2, in.top + g2.getFontMetrics().getAscent());
+            } finally {
+                g2.dispose();
+            }
+        }
+    };
     private final JButton sendButton = new JButton("Send");
     private final JButton stopButton = new JButton("Stop");
     private final JButton dockButton = new JButton();
     /** The header (the agent, its state, Stop, Float or Dock, Close) and the row under the input; they wrap when narrow. */
     final JPanel header = new JPanel();
     final JPanel buttonRow = new JPanel();
+    /** Stop, Float or Dock, and Close: one group, never split. */
+    final JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
     /** What Close (and Escape, Ctrl+D, exit) does: hides the chat. Set by {@link AgentChat}; tests have no host. */
     Runnable onClose = this::hideWindow;
     /** What Float and Dock do: move the chat to its own window, or back into TAPAAL's window. */
@@ -155,24 +177,32 @@ final class AgentChatPanel extends JPanel {
         this.model = model;
         this.session = session;
 
-        // Header: the agent and its state; Stop, Float (or Dock) and Close at the right, on further lines when narrow.
+        // Header: the agent and its state at the left; Stop, Float (or Dock) and Close at the right, as one group that
+        // goes to a line of its own (at the right) when the header is too narrow.
         Component headerSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
         header.setLayout(new WrapLayout(6, 4, headerSpring));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
         nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
         nameLabel.putClientProperty("html.disable", Boolean.TRUE);
+        nameLabel.setToolTipText(ABOUT);
+        stateLabel.setToolTipText(ABOUT);
         header.add(nameLabel);
         header.add(stateLabel);
         header.add(headerSpring);
-        JButton newButton = new JButton("New conversation");
-        newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
+        JButton newButton = new JButton("New");
+        newButton.setToolTipText("Start a new conversation with the same agent; this one is not kept");
         copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
         copyButton.addActionListener(e -> copyConversation());
         JButton closeButton = new JButton("Close");
-        header.add(stopButton);
-        header.add(dockButton);
-        header.add(closeButton);
+        headerButtons.add(stopButton);
+        headerButtons.add(dockButton);
+        headerButtons.add(closeButton);
+        header.add(headerButtons);
+        for (JButton b : List.of(stopButton, dockButton, closeButton, copyButton, newButton, sendButton)) {
+            b.putClientProperty("JComponent.sizeVariant", "small"); // smaller on macOS; other looks ignore it
+            b.setMargin(new java.awt.Insets(2, 8, 2, 8)); // narrower in the other looks, so the rows fit a narrow chat
+        }
         dockButton.addActionListener(e -> onToggleDock.run());
         setDocked(true);
 
@@ -200,7 +230,7 @@ final class AgentChatPanel extends JPanel {
             }
         });
         JScrollPane inputScroll = new JScrollPane(input);
-        sendButton.setToolTipText("Send the message (Enter); Shift+Enter starts a new line");
+        sendButton.setToolTipText("Send (Enter); Shift+Enter starts a new line");
         stopButton.setToolTipText("Stop the agent's turn");
 
         closeButton.setToolTipText("Close the chat (also Escape, or typing exit); the agent and the conversation stay until you open it again");
@@ -221,31 +251,17 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        // Under the input: Copy all and New conversation at the left, Send at the far right; on further lines when narrow.
-        Component buttonsSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
-        buttonRow.setLayout(new WrapLayout(6, 4, buttonsSpring));
-        buttonRow.add(copyButton);
-        buttonRow.add(newButton);
-        buttonRow.add(buttonsSpring);
-        buttonRow.add(sendButton);
-        // The hint wraps to the window's width instead of being cut off.
-        JTextArea hint = new JTextArea(HINT);
-        hint.setEditable(false);
-        hint.setFocusable(false);
-        hint.setOpaque(false);
-        hint.setLineWrap(true);
-        hint.setWrapStyleWord(true);
-        hint.setBorder(BorderFactory.createEmptyBorder());
-        hint.setFont(UIManager.getFont("Label.font").deriveFont(UIManager.getFont("Label.font").getSize2D() - 1f));
-        Color muted = UIManager.getColor("Label.disabledForeground");
-        if (muted != null) hint.setForeground(muted.darker());
-        JPanel below = new JPanel(new BorderLayout(0, 6));
-        below.add(buttonRow, BorderLayout.NORTH);
-        below.add(hint, BorderLayout.CENTER);
+        // Under the input, in one row: Copy all and New at the left, Send at the right.
+        JPanel conversation = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        conversation.add(copyButton);
+        conversation.add(newButton);
+        buttonRow.setLayout(new BorderLayout(6, 0));
+        buttonRow.add(conversation, BorderLayout.WEST);
+        buttonRow.add(sendButton, BorderLayout.EAST);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         inputPanel.add(inputScroll, BorderLayout.CENTER);
-        inputPanel.add(below, BorderLayout.SOUTH);
+        inputPanel.add(buttonRow, BorderLayout.SOUTH);
         JPanel south = new JPanel(new BorderLayout());
         south.add(planPanel, BorderLayout.NORTH);
         south.add(inputPanel, BorderLayout.CENTER);

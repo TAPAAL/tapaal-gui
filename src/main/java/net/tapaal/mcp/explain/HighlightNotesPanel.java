@@ -42,6 +42,7 @@ public final class HighlightNotesPanel extends JPanel {
 
     private final Highlights highlights;
     private final Entries entries = new Entries();
+    private final Grip grip = new Grip();
     private int width = WIDTH;
     /** The entries last listed, so an update that changes nothing keeps them (and the scroll position) as they are. */
     private List<Highlights.Entry> listed = List.of();
@@ -51,8 +52,7 @@ public final class HighlightNotesPanel extends JPanel {
     HighlightNotesPanel(Highlights highlights) {
         super(new BorderLayout());
         this.highlights = highlights;
-        setBorder(BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder("Agent highlights"),
-            BorderFactory.createEmptyBorder(3, 3, 3, 3)));
+        setInAgentArea(false);
         setToolTipText("What the agent pointed at; not part of the net. Click an entry to show it.");
 
         JButton clear = new JButton("Clear");
@@ -65,8 +65,24 @@ public final class HighlightNotesPanel extends JPanel {
         scroller.getVerticalScrollBar().setUnitIncrement(16);
         add(scroller, BorderLayout.CENTER);
         add(buttons, BorderLayout.PAGE_END);
-        add(new Grip(), BorderLayout.LINE_START);
+        add(grip, BorderLayout.LINE_START);
         setPreferredSize(new Dimension(width, 200));
+    }
+
+    /**
+     * Whether the panel is shown in the AI agent area of TAPAAL's window, under its tab "Highlights", which gives it its
+     * width: there it has no title of its own and no drag edge. Else (right of the canvas) it has both.
+     */
+    public void setInAgentArea(boolean inArea) {
+        setBorder(inArea ? BorderFactory.createEmptyBorder(3, 3, 3, 3)
+            : BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder("Agent highlights"),
+                BorderFactory.createEmptyBorder(3, 3, 3, 3)));
+        grip.setVisible(!inArea);
+    }
+
+    /** Whether the drag edge is shown, for tests. */
+    boolean gripShown() {
+        return grip.isVisible();
     }
 
     /** Lists the current items, unless nothing the entries show has changed. */

@@ -18,7 +18,11 @@ import javax.swing.SwingUtilities;
  */
 final class WrapLayout extends FlowLayout {
     private final Component spring;
-    /** The width the preferred size was last worked out for. */
+    /**
+     * The width the preferred size was last worked out for. This relies on the parent asking for the preferred size
+     * before laying the container out, as Swing's layouts do on validation: when the width it lays out at differs,
+     * the height asked for was for another width, and the container is revalidated once to ask again.
+     */
     private int preferredFor = -1;
 
     /**
@@ -41,19 +45,23 @@ final class WrapLayout extends FlowLayout {
         boolean afterSpring = false;
         boolean lineAfterSpring = false;
         boolean hasSpring = false;
+        boolean hasContent = false; // a component other than the spring
         for (Component c : target.getComponents()) {
             if (!c.isVisible()) continue;
             Dimension d = c.getPreferredSize();
-            int needed = line.isEmpty() ? d.width : width + getHgap() + d.width;
-            if (!line.isEmpty() && needed > maxWidth && c != spring) {
+            // The spring takes no width and no gap of its own; the gap is between the components around it.
+            int needed = c == spring ? width : !hasContent ? d.width : width + getHgap() + d.width;
+            if (hasContent && needed > maxWidth && c != spring) {
                 lines.add(new Line(line, width, height, lineAfterSpring, hasSpring));
                 line = new ArrayList<>();
                 width = 0;
                 height = 0;
                 hasSpring = false;
+                hasContent = false;
                 lineAfterSpring = afterSpring;
                 needed = d.width;
             }
+            if (c != spring) hasContent = true;
             line.add(c);
             width = needed;
             height = Math.max(height, d.height);
@@ -114,11 +122,19 @@ final class WrapLayout extends FlowLayout {
                 int x = in.left;
                 int room = maxWidth == Integer.MAX_VALUE ? 0 : Math.max(0, maxWidth - line.width());
                 if (line.afterSpring() && !line.hasSpring()) x += room;
+                boolean first = true;
                 for (Component c : line.components()) {
                     Dimension d = c.getPreferredSize();
-                    int w = c == spring ? d.width + room : d.width;
-                    c.setBounds(x, y + (line.height() - d.height) / 2, w, d.height);
-                    x += w + getHgap();
+                    if (c == spring) {
+                        // from the end of the component before it (no gap), as wide as the room left over
+                        int at = first ? x : x - getHgap();
+                        c.setBounds(at, y, room, line.height());
+                        x = at + room + (first ? 0 : getHgap());
+                        continue;
+                    }
+                    c.setBounds(x, y + (line.height() - d.height) / 2, d.width, d.height);
+                    x += d.width + getHgap();
+                    first = false;
                 }
                 y += line.height() + getVgap();
             }
