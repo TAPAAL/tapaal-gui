@@ -145,7 +145,7 @@ final class AgentChatPanel extends JPanel {
         this.model = model;
         this.session = session;
 
-        // Header: the agent and its state, and New conversation.
+        // Header: the agent and its state; Stop and Close at the right.
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
         nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
@@ -153,16 +153,15 @@ final class AgentChatPanel extends JPanel {
         JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         title.add(nameLabel);
         title.add(stateLabel);
-        // Stop right after the agent's state: it stops the turn the state says is running.
-        title.add(stopButton);
         JButton newButton = new JButton("New conversation");
         newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
         copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
         copyButton.addActionListener(e -> copyConversation());
+        JButton closeButton = new JButton("Close");
         JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        headerButtons.add(copyButton);
-        headerButtons.add(newButton);
+        headerButtons.add(stopButton);
+        headerButtons.add(closeButton);
 
         header.add(title, BorderLayout.CENTER);
         header.add(headerButtons, BorderLayout.EAST);
@@ -193,9 +192,7 @@ final class AgentChatPanel extends JPanel {
         JScrollPane inputScroll = new JScrollPane(input);
         sendButton.setToolTipText("Send the message (Enter); Shift+Enter starts a new line");
         stopButton.setToolTipText("Stop the agent's turn");
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
 
-        JButton closeButton = new JButton("Close");
         closeButton.setToolTipText("Close this window (also Escape, or typing exit); the agent and the conversation stay until you open it again");
         closeButton.addActionListener(e -> closeWindow());
         // Escape, or Ctrl+D in an empty input (a terminal's end of input), close the window too.
@@ -213,10 +210,14 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        // Close, set apart from Send, which is at the far right next to the input.
-        actions.add(closeButton);
-        actions.add(javax.swing.Box.createHorizontalStrut(12));
-        actions.add(sendButton);
+        // Under the input: Copy all and New conversation at the left, Send at the far right.
+        JPanel conversation = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        conversation.add(copyButton);
+        conversation.add(javax.swing.Box.createHorizontalStrut(6));
+        conversation.add(newButton);
+        JPanel buttons = new JPanel(new BorderLayout(10, 0));
+        buttons.add(conversation, BorderLayout.WEST);
+        buttons.add(sendButton, BorderLayout.EAST);
         // The hint wraps to the window's width instead of being cut off.
         JTextArea hint = new JTextArea(HINT);
         hint.setEditable(false);
@@ -228,9 +229,9 @@ final class AgentChatPanel extends JPanel {
         hint.setFont(UIManager.getFont("Label.font").deriveFont(UIManager.getFont("Label.font").getSize2D() - 1f));
         Color muted = UIManager.getColor("Label.disabledForeground");
         if (muted != null) hint.setForeground(muted.darker());
-        JPanel below = new JPanel(new BorderLayout(10, 0));
+        JPanel below = new JPanel(new BorderLayout(0, 6));
+        below.add(buttons, BorderLayout.NORTH);
         below.add(hint, BorderLayout.CENTER);
-        below.add(actions, BorderLayout.EAST);
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         inputPanel.add(inputScroll, BorderLayout.CENTER);
