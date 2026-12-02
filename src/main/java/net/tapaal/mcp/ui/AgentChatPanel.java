@@ -155,7 +155,7 @@ final class AgentChatPanel extends JPanel {
     final JPanel header = new JPanel();
     final JPanel buttonRow = new JPanel();
     /** Stop, Float or Dock, and Close: one group, never split. */
-    final JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+    final JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
     /** What Close (and Escape, Ctrl+D, exit) does: hides the chat. Set by {@link AgentChat}; tests have no host. */
     Runnable onClose = this::hideWindow;
     /** What Float and Dock do: move the chat to its own window, or back into TAPAAL's window. */
@@ -188,7 +188,7 @@ final class AgentChatPanel extends JPanel {
         header.add(nameLabel);
         header.add(stateLabel);
         header.add(headerSpring);
-        JButton newButton = new JButton("New");
+        JButton newButton = new JButton("Reset chat");
         newButton.setToolTipText("Start a new conversation with the same agent; this one is not kept");
         copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");

@@ -385,6 +385,23 @@ class AgentChatDockTest {
     }
 
     @Test
+    void theAreaIsNeverNarrowerThanTheChatsWidestRow() throws Exception {
+        TestTabs.runOnEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            AgentSideArea area = new AgentSideArea();
+            area.setChat(panel);
+            int needed = panel.getMinimumSize().width + AgentSideArea.GRIP_WIDTH;
+            assertTrue(area.getMinimumSize().width >= needed, area.getMinimumSize() + " for " + needed);
+            assertTrue(area.getPreferredSize().width >= needed);
+            // a look with wider buttons (as macOS's) makes the area wider, not the buttons cut off
+            panel.headerButtons.setPreferredSize(new java.awt.Dimension(AgentSideArea.MIN_WIDTH + 60, 30));
+            panel.headerButtons.revalidate();
+            assertTrue(area.getMinimumSize().width >= AgentSideArea.MIN_WIDTH + 60 + AgentSideArea.GRIP_WIDTH, area.getMinimumSize().toString());
+        });
+    }
+
+    @Test
     void theChatFitsNarrowWithTheButtonsKeptTogether() throws Exception {
         TestTabs.runOnEdt(() -> {
             ChatModel model = new ChatModel();

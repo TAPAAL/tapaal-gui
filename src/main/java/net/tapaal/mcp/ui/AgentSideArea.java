@@ -139,13 +139,25 @@ public final class AgentSideArea extends JPanel {
 
     @Override
     public Dimension getPreferredSize() {
-        return new Dimension(width, 200);
+        return new Dimension(Math.max(width, narrowest()), 200);
     }
 
     @Override
     public Dimension getMinimumSize() {
-        return new Dimension(MIN_WIDTH, 0);
+        return new Dimension(narrowest(), 0);
     }
+
+    /**
+     * The narrowest the area may be: {@link #MIN_WIDTH}, or wider when its content needs more, such as the chat's row of
+     * Stop, Float and Close, whose buttons take more room in some looks (macOS) than in others.
+     */
+    int narrowest() {
+        java.awt.Insets in = getInsets();
+        int content = Math.max(cards.getMinimumSize().width, tabs.isVisible() ? tabs.getMinimumSize().width : 0);
+        return Math.max(MIN_WIDTH, in.left + in.right + GRIP_WIDTH + content);
+    }
+
+    static final int GRIP_WIDTH = 8;
 
     private void arrange() {
         arranging = true;
@@ -203,7 +215,7 @@ public final class AgentSideArea extends JPanel {
         }
 
         Grip() {
-            setPreferredSize(new Dimension(8, 0));
+            setPreferredSize(new Dimension(GRIP_WIDTH, 0));
             setCursor(Cursor.getPredefinedCursor(Cursor.W_RESIZE_CURSOR));
             setToolTipText("Drag to make the panel wider or narrower");
             MouseAdapter drag = new MouseAdapter() {
@@ -229,7 +241,7 @@ public final class AgentSideArea extends JPanel {
                 public void mouseDragged(MouseEvent e) {
                     Container parent = AgentSideArea.this.getParent();
                     int max = parent == null ? Integer.MAX_VALUE : Math.max(MIN_WIDTH, parent.getWidth() * 3 / 4);
-                    width = Math.max(MIN_WIDTH, Math.min(max, pressedWidth + pressedX - e.getXOnScreen()));
+                    width = Math.max(narrowest(), Math.min(max, pressedWidth + pressedX - e.getXOnScreen()));
                     AgentSideArea.this.revalidate();
                 }
             };

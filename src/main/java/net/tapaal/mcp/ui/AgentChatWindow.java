@@ -54,5 +54,10 @@ final class AgentChatWindow extends JDialog {
             content.revalidate();
             content.repaint();
         }
+        // Never narrower than the chat's widest row needs (its buttons are wider in some looks, such as macOS).
+        java.awt.Insets frame = getInsets();
+        int needed = panel.getMinimumSize().width + frame.left + frame.right;
+        if (needed > getMinimumSize().width) setMinimumSize(new java.awt.Dimension(needed, getMinimumSize().height));
+        if (getWidth() < getMinimumSize().width) setSize(getMinimumSize().width, getHeight());
     }
 }
