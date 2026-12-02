@@ -110,16 +110,17 @@ class EditNetTest {
     void theAnswerLooksLikeThis() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
+            // right of the shipped drawing, where the new elements overlap nothing (no layout warnings)
             int next = tab.network().nextUid();
             String p1 = uid(tab, place(tab, "IntroExample", "P1"));
             String text = ok(tab, "{\"operations\": ["
-                + "{\"op\": \"addPlace\", \"name\": \"Buffer\", \"tokens\": 1, \"x\": 600, \"y\": 300},"
+                + "{\"op\": \"addPlace\", \"name\": \"Buffer\", \"tokens\": 1, \"x\": 1500, \"y\": 300},"
                 + "{\"op\": \"addTransition\", \"name\": \"Move\", \"as\": \"m\", \"near\": \"Buffer\"},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Buffer\", \"to\": \"m\", \"interval\": \"[1,3]\"},"
                 + "{\"op\": \"update\", \"target\": \"P1\", \"tokens\": 2}]}").text();
             assertEquals("Net: " + tab.getTabTitle() + "\n"
-                + "Added place p" + next + " Buffer at (600, 300), 1 token.\n"
-                + "Added transition t" + (next + 1) + " Move at (690, 300).\n"
+                + "Added place p" + next + " Buffer at (1500, 300), 1 token.\n"
+                + "Added transition t" + (next + 1) + " Move at (1590, 300).\n"
                 + "Added input arc a" + (next + 2) + " (Buffer -> Move) [1,3].\n"
                 + "Updated place " + p1 + " P1: tokens 0 -> 2.\n"
                 + "Added: Buffer → p" + next + ", m → t" + (next + 1) + "\n"

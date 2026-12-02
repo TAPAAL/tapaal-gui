@@ -2,12 +2,11 @@ package net.tapaal.mcp.edit;
 
 import java.awt.Font;
 import java.awt.FontMetrics;
-import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,31 +17,42 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import pipe.gui.Constants;
 import pipe.gui.canvas.Grid;
 import pipe.gui.petrinet.dataLayer.DataLayer;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.ArcPathPoint;
+import pipe.gui.petrinet.graphicElements.NameLabel;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 import pipe.gui.petrinet.graphicElements.Transition;
 import pipe.gui.petrinet.PetriNetTab;
 
 /**
- * Advice on the drawing that editing answers add after the net's problems, since agents cannot see the canvas: a name
- * label or an element outside the canvas (left of or above its edge, so not shown), and a name label that overlaps an
- * arc, a place or transition (its own included) or another name label. Only what the edit laid out is checked: a label
- * whose element was added or moved (or whose label was), against everything; any other label against the elements,
- * labels and arcs the edit added or moved. Hidden name labels and arc labels are not checked. Worked out in the net's
- * own coordinates (zoom 100), as TAPAAL places the labels (on the grid when it is on), whether or not the component is
- * on the canvas; an arc is taken as the straight lines from its source's centre through its bend points to its
- * target's centre. Deterministic: components, then places and transitions, in the net's order. Call on the EDT.
+ * Advice on the drawing that editing answers add after the net's problems, since agents cannot see the canvas: a label
+ * or an element outside the canvas (left of or above its edge, so not shown); a name label that overlaps an arc, a place
+ * or transition (its own included) or another label; an arc's label (weight, interval, expression) that overlaps
+ * another arc, a place or transition or another label (its own arc is where it belongs); and an annotation note partly
+ * outside the canvas or over a place, a transition or a name label (a note behind arcs is fine). Only what the edit laid
+ * out is checked: a label or note whose owner was added or moved (or whose label was), against everything; any other
+ * against the elements, labels, notes and arcs the edit added or moved. Hidden and empty labels are not checked. Worked
+ * out in the net's own coordinates (zoom 100), as TAPAAL places the labels (on the grid when it is on), whether or not
+ * the component is on the canvas; an arc is taken as the lines from its source's centre through its bend points to its
+ * target's centre, its curved segments sampled into short lines (straight in a component never shown, whose curves
+ * TAPAAL has not worked out). Deterministic: components, then places and
+ * transitions, arcs and notes, in the net's order. Call on the EDT. {@link LayeredLayout} places name labels with the
+ * same geometry.
  */
 final class LayoutWarnings {
     /** The most warnings listed; the rest are counted. */
     static final int MAX = 10;
     private static final int SIZE = Constants.PLACE_TRANSITION_HEIGHT;
     private static final Font LABEL_FONT = new Font(Constants.LABEL_FONT, Font.BOLD, Constants.LABEL_DEFAULT_FONT_SIZE);
+    /** Lines a curved segment of an arc is sampled into. */
+    private static final int CURVE_STEPS = 16;
+    /** Where an arc point's curve control points are until TAPAAL works them out. */
+    private static final Point2D.Double ORIGIN = new Point2D.Double();
 
     private LayoutWarnings() {}
 
-    /** The layout of every place, transition and arc, by component and name, to tell later what an edit laid out. */
+    /** The layout of every place, transition, arc and note, by component and name, to tell later what an edit laid out. */
     static Map<String, String> keys(PetriNetTab tab) {
         Map<String, String> keys = new HashMap<>();
         for (Template t : tab.allTemplates()) {
@@ -50,6 +60,8 @@ final class LayoutWarnings {
             if (gui == null) continue;
             for (PlaceTransitionObject o : objects(gui)) keys.put(key(t, o), layout(o));
             for (Arc a : gui.getArcs()) keys.put(key(t, a), layout(a));
+            List<AnnotationNote> notes = List.of(gui.getLabels());
+            for (int i = 0; i < notes.size(); i++) keys.put(key(t, notes.get(i), i), layout(notes.get(i)));
         }
         return keys;
     }
@@ -62,22 +74,41 @@ final class LayoutWarnings {
         return t.model().name() + "\n" + a.getSource().getName() + "\n" + a.getTarget().getName() + "\n" + a.getClass().getSimpleName();
     }
 
+    private static String key(Template t, AnnotationNote n, int index) {
+        return t.model().name() + "\nnote\n" + (n.getUid() != null ? n.getUid() : "#" + index);
+    }
+
     private static String layout(PlaceTransitionObject o) {
         return o.getOriginalX() + "," + o.getOriginalY() + " " + o.getNameOffsetX() + "," + o.getNameOffsetY()
-            + (o.getAttributesVisible() ? "+" : "-") + (o instanceof Transition tr ? tr.getAngle() : "") + " " + labelText(o);
+            + (o.getAttributesVisible() ? "+" : "-") + (o instanceof Transition tr ? tr.getAngle() : "") + " " + text(o.getNameLabel());
     }
 
     private static String layout(Arc a) {
         StringBuilder out = new StringBuilder();
-        for (Point p : path(a)) out.append(p.x).append(',').append(p.y).append(' ');
+        out.append(centre(a.getSource())).append(' ');
+        List<ArcPathPoint> points = a.getArcPath().getArcPathPoints();
+        for (int i = 1; i < points.size(); i++) {
+            ArcPathPoint p = points.get(i);
+            if (i < points.size() - 1) out.append(p.getOriginalX()).append(',').append(p.getOriginalY());
+            out.append(p.getPointType() == ArcPathPoint.CURVED ? "~ " : " ");
+        }
+        out.append(centre(a.getTarget())).append(' ').append(a.getNameOffsetX()).append(',').append(a.getNameOffsetY())
+            .append(a.getNameLabel().isVisible() ? "+" : "-").append(text(a.getNameLabel()));
         return out.toString();
     }
 
-    private static List<PlaceTransitionObject> objects(DataLayer gui) {
+    private static String layout(AnnotationNote n) {
+        return n.getOriginalX() + "," + n.getOriginalY() + " " + n.getNoteWidth() + "x" + n.getNoteHeight() + " " + n.getNoteText();
+    }
+
+    static List<PlaceTransitionObject> objects(DataLayer gui) {
         List<PlaceTransitionObject> objects = new ArrayList<>(List.of(gui.getPlaces()));
         objects.addAll(List.of(gui.getTransitions()));
         return objects;
     }
+
+    /** A label shown on the canvas: a place's or transition's name label, or an arc's label. */
+    private record Label(Object owner, Rectangle box) {}
 
     /** The warnings for what was laid out since {@code before} was taken (everything when before is null). */
     static List<String> collect(PetriNetTab tab, Map<String, String> before) {
@@ -94,16 +125,24 @@ final class LayoutWarnings {
     private static List<String> collect(Template t, Map<String, String> before, IdSource ids, String where) {
         DataLayer gui = t.guiModel();
         List<PlaceTransitionObject> objects = objects(gui);
+        List<Arc> arcs = List.of(gui.getArcs());
+        List<AnnotationNote> notes = List.of(gui.getLabels());
         Set<Object> laidOut = new HashSet<>();
         for (PlaceTransitionObject o : objects) {
             if (before == null || !layout(o).equals(before.get(key(t, o)))) laidOut.add(o);
         }
-        List<Arc> arcs = List.of(gui.getArcs());
         for (Arc a : arcs) {
             if (before == null || !layout(a).equals(before.get(key(t, a)))) laidOut.add(a);
         }
+        for (int i = 0; i < notes.size(); i++) {
+            AnnotationNote n = notes.get(i);
+            if (before == null || !layout(n).equals(before.get(key(t, n, i)))) laidOut.add(n);
+        }
+        Map<Arc, List<Point2D.Double>> paths = new HashMap<>();
+        for (Arc a : arcs) paths.put(a, path(a));
+
         List<String> warnings = new ArrayList<>();
-        Map<PlaceTransitionObject, Rectangle> labels = new LinkedHashMap<>();
+        List<Label> labels = new ArrayList<>();
         for (PlaceTransitionObject o : objects) {
             boolean left = o.getOriginalX() < 0;
             boolean above = o.getOriginalY() < 0;
@@ -111,42 +150,74 @@ final class LayoutWarnings {
                 warnings.add(name(o, ids) + where + " is " + outside(left, above) + " the canvas edge and not fully visible: move it "
                     + direction(left, above) + ".");
             }
-            Rectangle label = o.getAttributesVisible() ? label(o) : null;
-            if (label != null) labels.put(o, label);
+            Rectangle label = nameLabel(o);
+            if (label != null) labels.add(new Label(o, label));
         }
-        List<PlaceTransitionObject> withLabels = new ArrayList<>(labels.keySet());
-        for (int i = 0; i < withLabels.size(); i++) {
-            PlaceTransitionObject o = withLabels.get(i);
-            boolean moved = laidOut.contains(o);
-            Rectangle label = labels.get(o);
-            String of = "Label of " + name(o, ids) + where;
+        for (Arc a : arcs) {
+            Rectangle label = arcLabel(a);
+            if (label != null) labels.add(new Label(a, label));
+        }
+        for (int i = 0; i < labels.size(); i++) {
+            Object owner = labels.get(i).owner();
+            boolean moved = laidOut.contains(owner);
+            Rectangle label = labels.get(i).box();
+            String of = "Label of " + describe(owner, ids) + where;
             boolean left = label.x < 0;
             boolean above = label.y < 0;
             if (moved && (left || above)) {
-                warnings.add(of + " is " + outside(left, above) + " the canvas edge and not visible: move " + o.getName() + " "
-                    + direction(left, above) + " or put its label " + (above ? "below it (nameOffsetY)" : "right of it (nameOffsetX)") + ".");
+                if (owner instanceof PlaceTransitionObject o) {
+                    warnings.add(of + " is " + outside(left, above) + " the canvas edge and not visible: move " + o.getName() + " "
+                        + direction(left, above) + " or put its label " + (above ? "below it (nameOffsetY)" : "right of it (nameOffsetX)") + ".");
+                } else {
+                    warnings.add(of + " is " + outside(left, above) + " the canvas edge and not visible: move the arc's elements "
+                        + direction(left, above) + " or its label " + (above ? "down (nameOffsetY)" : "right (nameOffsetX)") + ".");
+                }
             }
             List<String> overlaps = new ArrayList<>();
             for (PlaceTransitionObject other : objects) {
                 if ((moved || laidOut.contains(other)) && label.intersects(body(other))) {
-                    overlaps.add(other == o ? o.getName() + " itself" : kind(other) + " " + name(other, ids));
+                    overlaps.add(other == owner ? other.getName() + " itself" : kind(other) + " " + name(other, ids));
                 }
             }
-            for (int j = 0; j < withLabels.size(); j++) {
-                PlaceTransitionObject other = withLabels.get(j);
-                if (j == i || !(moved || laidOut.contains(other)) || !label.intersects(labels.get(other))) continue;
+            for (int j = 0; j < labels.size(); j++) {
+                Object other = labels.get(j).owner();
+                if (j == i || !(moved || laidOut.contains(other)) || !label.intersects(labels.get(j).box())) continue;
                 // each pair once: from the first of the two, or from the one laid out when only one was
                 boolean otherMoved = laidOut.contains(other);
                 if (moved == otherMoved ? j < i : !moved) continue;
-                overlaps.add("the label of " + name(other, ids));
+                overlaps.add("the label of " + describe(other, ids));
             }
             for (Arc a : arcs) {
-                if ((moved || laidOut.contains(a)) && crosses(path(a), label)) {
-                    overlaps.add("the arc " + a.getSource().getName() + " -> " + a.getTarget().getName());
+                if (a != owner && (moved || laidOut.contains(a)) && crosses(paths.get(a), label)) overlaps.add(describe(a, ids));
+            }
+            if (!overlaps.isEmpty()) {
+                warnings.add(of + " overlaps " + String.join(", ", overlaps) + (owner instanceof Arc
+                    ? ": move the label (the arc's nameOffsetX/nameOffsetY) or the elements."
+                    : ": move the label (nameOffsetX/nameOffsetY) or the element."));
+            }
+        }
+        for (AnnotationNote n : notes) {
+            boolean moved = laidOut.contains(n);
+            Rectangle box = noteBox(n);
+            String of = "Note " + ids.of(n) + where;
+            boolean left = box.x < 0;
+            boolean above = box.y < 0;
+            if (moved && (left || above)) {
+                boolean fully = box.x + box.width <= 0 || box.y + box.height <= 0;
+                warnings.add(of + " is " + (fully ? "" : "partly ") + outside(left, above) + " the canvas edge and not "
+                    + (fully ? "visible" : "fully visible") + ": move it " + direction(left, above) + ".");
+            }
+            List<String> overlaps = new ArrayList<>();
+            for (PlaceTransitionObject other : objects) {
+                if ((moved || laidOut.contains(other)) && box.intersects(body(other))) overlaps.add(kind(other) + " " + name(other, ids));
+            }
+            for (Label label : labels) {
+                if (label.owner() instanceof PlaceTransitionObject other && (moved || laidOut.contains(other)) && box.intersects(label.box())) {
+                    overlaps.add("the label of " + name(other, ids));
                 }
             }
             if (!overlaps.isEmpty()) {
-                warnings.add(of + " overlaps " + String.join(", ", overlaps) + ": move the label (nameOffsetX/nameOffsetY) or the element.");
+                warnings.add(of + " overlaps " + String.join(", ", overlaps) + ": move the note (x, y, width, height) or what it covers.");
             }
         }
         return warnings;
@@ -179,35 +250,140 @@ final class LayoutWarnings {
         return o.getName() + (underlying == null ? "" : " (" + ids.of(underlying) + ")");
     }
 
-    /** The text the name label shows: the name, and for a place its tokens or invariant when shown. */
-    private static String labelText(PlaceTransitionObject o) {
-        javax.swing.text.Document doc = o.getNameLabel().getDocument();
+    /** "Flush (t4)" for a place or transition, "the arc P1 -> Flush" for an arc. */
+    private static String describe(Object owner, IdSource ids) {
+        if (owner instanceof Arc a) return "the arc " + a.getSource().getName() + " -> " + a.getTarget().getName();
+        return name((PlaceTransitionObject) owner, ids);
+    }
+
+    /** The text a label shows: for a place or transition its name, and for a place its tokens or invariant when shown. */
+    private static String text(NameLabel label) {
+        javax.swing.text.Document doc = label.getDocument();
         try {
             return doc.getText(0, doc.getLength());
         } catch (javax.swing.text.BadLocationException e) {
-            return o.getName();
+            return label.getName();
         }
     }
 
+    /** Where the shown name label of {@code o} is, or null when it is hidden or empty; see {@link #nameLabel(PlaceTransitionObject, int, int)}. */
+    static Rectangle nameLabel(PlaceTransitionObject o) {
+        return o.getAttributesVisible() ? nameLabel(o, o.getNameOffsetX(), o.getNameOffsetY()) : null;
+    }
+
     /**
-     * Where the name label's text is, as TAPAAL places it (NameLabel: its right end at the element's position plus the
-     * offset, its top 12 above that, both on the grid when it is on), at zoom 100; less a pixel at each side; or null.
+     * Where the name label's text would be with the given offsets, as TAPAAL places it (NameLabel: its right end at the
+     * element's position plus the offset, its top 12 above that, both on the grid when it is on), at zoom 100; or null
+     * when it has no text.
      */
-    private static Rectangle label(PlaceTransitionObject o) {
-        String text = labelText(o);
+    static Rectangle nameLabel(PlaceTransitionObject o, int offsetX, int offsetY) {
+        return box(o.getNameLabel(), o.getOriginalX() + offsetX, o.getOriginalY() + offsetY);
+    }
+
+    /** The width and height of the label's text at zoom 100, or null when it has none. */
+    static java.awt.Dimension textSize(NameLabel label) {
+        String text = text(label);
         if (text.isBlank()) return null;
-        FontMetrics metrics = o.getNameLabel().getFontMetrics(LABEL_FONT);
+        FontMetrics metrics = label.getFontMetrics(LABEL_FONT);
         String[] lines = text.split("\n", -1);
         int width = 0;
         for (String line : lines) width = Math.max(width, metrics.stringWidth(line));
-        int height = lines.length * metrics.getHeight();
-        int right = Grid.align(o.getOriginalX() + o.getNameOffsetX(), 100);
-        int top = Grid.align(o.getOriginalY() + o.getNameOffsetY(), 100) - Constants.NAMELABEL_OFFSET;
-        return new Rectangle(right - width + 1, top + 1, Math.max(1, width - 2), Math.max(1, height - 2));
+        return new java.awt.Dimension(width, lines.length * metrics.getHeight());
+    }
+
+    /** The label's text with its right end at x and its top 12 above y, both on the grid; less a pixel at each side; or null. */
+    private static Rectangle box(NameLabel label, int x, int y) {
+        java.awt.Dimension size = textSize(label);
+        if (size == null) return null;
+        int right = Grid.align(x, 100);
+        int top = Grid.align(y, 100) - Constants.NAMELABEL_OFFSET;
+        return new Rectangle(right - size.width + 1, top + 1, Math.max(1, size.width - 2), Math.max(1, size.height - 2));
+    }
+
+    /**
+     * Where the arc's label is, or null when it is hidden or empty: as Arc.setLabelPosition places it, at the arc path's
+     * midpoint plus the arc's name offset, at zoom 100.
+     */
+    static Rectangle arcLabel(Arc a) {
+        if (!a.getNameLabel().isVisible()) return null;
+        Point2D.Double mid = midpoint(a);
+        return box(a.getNameLabel(), (int) mid.x + a.getNameOffsetX(), (int) mid.y + a.getNameOffsetY());
+    }
+
+    /**
+     * The point halfway along the arc's path points, as ArcPath.createPath works it out (by the straight distances
+     * between them, from its drawn start to its drawn end), at zoom 100. The ends are where TAPAAL drew them when they
+     * are at the arc's source and target; otherwise (in a component TAPAAL has not drawn yet) where the line from the
+     * centre to the next point leaves the place's circle or the transition's bar. Worked out here rather than read from
+     * ArcPath.midPoint, which is only set once TAPAAL draws the arc.
+     */
+    private static Point2D.Double midpoint(Arc a) {
+        List<Point2D.Double> points = new ArrayList<>();
+        List<ArcPathPoint> bends = a.getArcPath().getArcPathPoints();
+        for (int i = 1; i < bends.size() - 1; i++) points.add(new Point2D.Double(bends.get(i).getOriginalX(), bends.get(i).getOriginalY()));
+        ArcPathPoint start = bends.get(0);
+        ArcPathPoint end = bends.get(bends.size() - 1);
+        boolean drawn = near(start, a.getSource()) && near(end, a.getTarget());
+        points.add(0, drawn ? model(start.getPoint(), start) : edge(a.getSource(), points.isEmpty() ? centre(a.getTarget()) : points.get(0)));
+        points.add(drawn ? model(end.getPoint(), end) : edge(a.getTarget(), points.get(points.size() - 1)));
+        Point2D.Double first = points.get(0);
+        Point2D.Double last = points.get(points.size() - 1);
+        if (points.size() < 3) return new Point2D.Double((first.x + last.x) / 2, (first.y + last.y) / 2);
+        double half = 0;
+        for (int i = 1; i < points.size(); i++) half += points.get(i).distance(points.get(i - 1));
+        half /= 2;
+        double walked = 0;
+        for (int i = 1; i < points.size(); i++) {
+            Point2D.Double p = points.get(i - 1);
+            Point2D.Double q = points.get(i);
+            double step = q.distance(p);
+            if (walked + step > half) {
+                double share = (half - walked) / step;
+                return new Point2D.Double(p.x + (q.x - p.x) * share, p.y + (q.y - p.y) * share);
+            }
+            walked += step;
+        }
+        return last;
+    }
+
+    /** Whether the arc's drawn end is at (the square of) its element. */
+    private static boolean near(ArcPathPoint end, PlaceTransitionObject o) {
+        Rectangle around = new Rectangle(o.getOriginalX(), o.getOriginalY(), SIZE, SIZE);
+        around.grow(2, 2);
+        return around.contains(model(end.getPoint(), end));
+    }
+
+    /** A point of the arc's drawing (at the point's zoom) at zoom 100. */
+    private static Point2D.Double model(Point2D.Double drawn, ArcPathPoint at) {
+        double scale = 100.0 / at.getZoom();
+        return new Point2D.Double(drawn.x * scale, drawn.y * scale);
+    }
+
+    /** Where the line from the element's centre towards {@code toward} leaves the place's circle or the transition's bar. */
+    private static Point2D.Double edge(PlaceTransitionObject o, Point2D.Double toward) {
+        Point2D.Double c = centre(o);
+        double dx = toward.x - c.x;
+        double dy = toward.y - c.y;
+        double length = Math.hypot(dx, dy);
+        if (length == 0) return c;
+        double t;
+        if (o instanceof Transition) {
+            Rectangle bar = body(o);
+            t = Math.min(dx == 0 ? Double.MAX_VALUE : bar.width / 2.0 / Math.abs(dx), dy == 0 ? Double.MAX_VALUE : bar.height / 2.0 / Math.abs(dy));
+        } else {
+            t = SIZE / 2.0 / length;
+        }
+        return new Point2D.Double(c.x + dx * t, c.y + dy * t);
+    }
+
+    /** The note's drawn box at zoom 100 (Note.updateBounds: the text area with a reserved border around it). */
+    static Rectangle noteBox(AnnotationNote n) {
+        int border = Constants.RESERVED_BORDER;
+        return new Rectangle(n.getOriginalX() + border / 2, n.getOriginalY() + border / 2, n.getNoteWidth() + border, n.getNoteHeight() + border);
     }
 
     /** Where the place or transition is drawn, at zoom 100: the circle's square, or the transition's bar as turned. */
-    private static Rectangle body(PlaceTransitionObject o) {
+    static Rectangle body(PlaceTransitionObject o) {
         Rectangle r = new Rectangle(o.getOriginalX(), o.getOriginalY(), SIZE, SIZE);
         if (o instanceof Transition t) {
             int angle = ((t.getAngle() % 180) + 180) % 180;
@@ -217,25 +393,50 @@ final class LayoutWarnings {
         return r;
     }
 
-    /** The arc's line at zoom 100: its source's centre, its bend points, its target's centre. */
-    private static List<Point> path(Arc a) {
-        List<Point> points = new ArrayList<>();
-        points.add(centre(a.getSource()));
+    /**
+     * The arc's line at zoom 100: its source's centre, its bend points, its target's centre; a curved segment (one ending
+     * in a curved point) is the Bezier curve TAPAAL draws (ArcPath.createPath, with the control points it computed),
+     * sampled into short lines; straight while TAPAAL has not worked out its control points (in a component it has not
+     * drawn yet).
+     */
+    static List<Point2D.Double> path(Arc a) {
+        List<Point2D.Double> points = new ArrayList<>();
+        Point2D.Double previous = centre(a.getSource());
+        points.add(previous);
         List<ArcPathPoint> bends = a.getArcPath().getArcPathPoints();
-        for (int i = 1; i < bends.size() - 1; i++) points.add(new Point(bends.get(i).getOriginalX(), bends.get(i).getOriginalY()));
-        points.add(centre(a.getTarget()));
+        for (int i = 1; i < bends.size(); i++) {
+            ArcPathPoint p = bends.get(i);
+            Point2D.Double next = i == bends.size() - 1 ? centre(a.getTarget()) : new Point2D.Double(p.getOriginalX(), p.getOriginalY());
+            boolean computed = !p.getControl1().equals(ORIGIN) && !p.getControl2().equals(ORIGIN);
+            if (p.getPointType() == ArcPathPoint.CURVED && computed) {
+                Point2D.Double c1 = model(p.getControl1(), p);
+                Point2D.Double c2 = model(p.getControl2(), p);
+                for (int k = 1; k < CURVE_STEPS; k++) points.add(bezier(previous, c1, c2, next, (double) k / CURVE_STEPS));
+            }
+            points.add(next);
+            previous = next;
+        }
         return points;
     }
 
-    private static Point centre(PlaceTransitionObject o) {
-        return new Point(o.getOriginalX() + SIZE / 2, o.getOriginalY() + SIZE / 2);
+    private static Point2D.Double bezier(Point2D.Double p0, Point2D.Double p1, Point2D.Double p2, Point2D.Double p3, double t) {
+        double u = 1 - t;
+        double a = u * u * u;
+        double b = 3 * u * u * t;
+        double c = 3 * u * t * t;
+        double d = t * t * t;
+        return new Point2D.Double(a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y);
+    }
+
+    private static Point2D.Double centre(PlaceTransitionObject o) {
+        return new Point2D.Double(o.getOriginalX() + SIZE / 2, o.getOriginalY() + SIZE / 2);
     }
 
     /** Whether the line through {@code points} crosses the rectangle. */
-    private static boolean crosses(List<Point> points, Rectangle r) {
+    static boolean crosses(List<Point2D.Double> points, Rectangle r) {
         for (int i = 1; i < points.size(); i++) {
-            Point p = points.get(i - 1);
-            Point q = points.get(i);
+            Point2D.Double p = points.get(i - 1);
+            Point2D.Double q = points.get(i);
             if (r.intersectsLine(p.x, p.y, q.x, q.y)) return true;
         }
         return false;

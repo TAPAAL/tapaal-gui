@@ -5,6 +5,7 @@ import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.gui.petrinet.undo.UpdateNameLabelOffsetCommand;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.dataLayer.DataLayer;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
 import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.ArcPath;
 import pipe.gui.petrinet.graphicElements.ArcPathPoint;
@@ -13,7 +14,9 @@ import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import pipe.gui.petrinet.undo.DeleteArcPathPointEditCommand;
 
+import java.awt.Dimension;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.geom.Point2D;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -31,7 +34,8 @@ import java.util.Set;
  * A simple layered (Sugiyama-style) left-to-right layout of one component: layers by longest path from the sources
  * (marked places and elements without input first; cycles are broken by a depth-first search from them), order within
  * a layer by barycenter sweeps to reduce crossings, then grid positions. Every change is an executed command recorded
- * in the transaction, so one undo restores the old layout. Deterministic: the same net gives the same positions.
+ * in the transaction, so one undo restores the old layout. Then each name label gets the first of a few spots around
+ * its element where it overlaps nothing (see {@link #placeLabels}). Deterministic: the same net gives the same positions.
  */
 public final class LayeredLayout {
     /** Distance between layers (x) and between elements of a layer (y); multiples of the grid. */
@@ -43,6 +47,8 @@ public final class LayeredLayout {
     static final int MIN_DISTANCE = 60;
     private static final int SWEEPS = 4;
     private static final int BEND = 15;
+    /** Space between an element and a name label put beside, above or below it. */
+    private static final int LABEL_GAP = 5;
 
     private final EditTransaction tx;
     private final DataLayer guiModel;
@@ -77,7 +83,9 @@ public final class LayeredLayout {
     public static int apply(EditTransaction tx, Template template, Set<PlaceTransitionObject> movable) {
         LayeredLayout layout = new LayeredLayout(tx, template);
         Point[] target = movable == null ? layout.fullLayout() : layout.partialLayout(movable);
-        return layout.move(target);
+        int moved = layout.move(target);
+        if (moved > 0) layout.placeLabels(movable);
+        return moved;
     }
 
     // --- layering ---------------------------------------------------------------------------------------------
@@ -313,9 +321,6 @@ public final class LayeredLayout {
             PlaceTransitionObject o = nodes.get(v);
             if (!moved.contains(o)) continue;
             execute(new GridKeepingMove(o, target[v], tx.tab().drawingSurface()));
-            if (o.getNameOffsetX() != Constants.DEFAULT_OFFSET_X || o.getNameOffsetY() != Constants.DEFAULT_OFFSET_Y) {
-                execute(new UpdateNameLabelOffsetCommand(Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y, o.getNameOffsetX(), o.getNameOffsetY(), o));
-            }
         }
         for (Arc arc : affected) {
             if (arc.getNameOffsetX() != 0 || arc.getNameOffsetY() != 0) {
@@ -324,6 +329,89 @@ public final class LayeredLayout {
             if (reverse(arc) != null) bend(arc, target);
         }
         return moved.size();
+    }
+
+    // --- name labels -------------------------------------------------------------------------------------------
+
+    /**
+     * Gives the name label of every element that could move (all, or {@code movable}) the first spot around it, in net
+     * order, whose label overlaps no arc, no place or transition, no note, no label placed so far or kept, and is on the
+     * canvas: TAPAAL's default spot, then above, below, left, right and the diagonals; when none is clear, the one with
+     * the fewest overlaps (the first of those). A hidden or empty label goes to the default spot. Uses the geometry of
+     * {@link LayoutWarnings}, so a label put on a clear spot here gets no warning there.
+     */
+    private void placeLabels(Set<PlaceTransitionObject> movable) {
+        List<Rectangle> labels = new ArrayList<>();
+        for (PlaceTransitionObject o : nodes) {
+            if (movable != null && !movable.contains(o)) {
+                Rectangle kept = LayoutWarnings.nameLabel(o);
+                if (kept != null) labels.add(kept);
+            }
+        }
+        for (Arc arc : guiModel.getArcs()) {
+            Rectangle label = LayoutWarnings.arcLabel(arc);
+            if (label != null) labels.add(label);
+        }
+        List<Rectangle> bodies = new ArrayList<>();
+        for (PlaceTransitionObject o : nodes) bodies.add(LayoutWarnings.body(o));
+        for (AnnotationNote note : guiModel.getLabels()) bodies.add(LayoutWarnings.noteBox(note));
+        List<List<Point2D.Double>> paths = new ArrayList<>();
+        for (Arc arc : guiModel.getArcs()) paths.add(LayoutWarnings.path(arc));
+
+        for (PlaceTransitionObject o : nodes) {
+            if (movable != null && !movable.contains(o)) continue;
+            Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
+            int[] best = {Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y};
+            Rectangle bestLabel = null;
+            if (size != null) {
+                int fewest = Integer.MAX_VALUE;
+                for (int[] spot : labelSpots(size)) {
+                    Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
+                    int overlaps = overlaps(label, labels, bodies, paths);
+                    if (overlaps < fewest) {
+                        fewest = overlaps;
+                        best = spot;
+                        bestLabel = label;
+                        if (overlaps == 0) break;
+                    }
+                }
+                labels.add(bestLabel);
+            }
+            if (o.getNameOffsetX() != best[0] || o.getNameOffsetY() != best[1]) {
+                execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
+            }
+        }
+    }
+
+    /**
+     * Name offsets (where the label's right end and its top plus 12 are, relative to the element's corner, as NameLabel
+     * places it) for a label of {@code size}: TAPAAL's default, above, below, left, right, then above left, above right,
+     * below left, below right.
+     */
+    private static List<int[]> labelSpots(Dimension size) {
+        int anchor = Constants.NAMELABEL_OFFSET;
+        int side = Constants.PLACE_TRANSITION_HEIGHT;
+        int centredX = side / 2 + size.width / 2;
+        int centredY = side / 2 - size.height / 2 + anchor;
+        int leftX = -LABEL_GAP;
+        int rightX = side + LABEL_GAP + size.width;
+        int aboveY = -LABEL_GAP - size.height + anchor;
+        int belowY = side + LABEL_GAP + anchor;
+        return List.of(
+            new int[]{Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y},
+            new int[]{centredX, aboveY}, new int[]{centredX, belowY},
+            new int[]{leftX, centredY}, new int[]{rightX, centredY},
+            new int[]{leftX, aboveY}, new int[]{rightX, aboveY},
+            new int[]{leftX, belowY}, new int[]{rightX, belowY});
+    }
+
+    /** How many labels, elements, notes and arcs {@code label} overlaps, plus one when it is off the canvas. */
+    private static int overlaps(Rectangle label, List<Rectangle> labels, List<Rectangle> bodies, List<List<Point2D.Double>> paths) {
+        int count = label.x < 0 || label.y < 0 ? 1 : 0;
+        for (Rectangle r : labels) if (label.intersects(r)) count++;
+        for (Rectangle r : bodies) if (label.intersects(r)) count++;
+        for (List<Point2D.Double> path : paths) if (LayoutWarnings.crosses(path, label)) count++;
+        return count;
     }
 
     /** The arc going the other way between the same two elements, if there is one. */

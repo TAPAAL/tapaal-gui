@@ -39,8 +39,9 @@ public final class LayoutAndReplaceTools {
             new Tool("improveLayout", GROUP,
                 "Rearranges a component of the selected net in a layered left-to-right layout: elements are put in columns by "
                     + "their distance from the start (marked places and elements without input first), ordered within a column "
-                    + "to reduce crossing arcs, on TAPAAL's grid; names go to their default spot and arcs at moved elements "
-                    + "become straight. With `elements`, only those move (next to their connected elements) and everything else "
+                    + "to reduce crossing arcs, on TAPAAL's grid; arcs at moved elements become straight, and each name label goes to the "
+                    + "first spot around its element (TAPAAL's default below left, then above, below, left, right, the corners) "
+                    + "where it overlaps no arc, element, note or other label (when none is clear, the least crowded). With `elements`, only those move (next to their connected elements) and everything else "
                     + "stays put; use that to tidy up elements you just added. Answers with how many elements moved, then the "
                     + "net's problems. One undo step for the user. Use it after adding many elements or when the user asks to "
                     + "tidy up the drawing; it changes only positions, never the net's behaviour.",

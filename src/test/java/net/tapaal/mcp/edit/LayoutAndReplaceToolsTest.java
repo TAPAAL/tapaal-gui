@@ -16,6 +16,7 @@ import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
@@ -155,6 +156,57 @@ class LayoutAndReplaceToolsTest {
             tab.getUndoManager().redo();
             assertEquals(after, positions(tab));
         });
+    }
+
+    /** "Component.Name x,y label offsetX,offsetY" for every drawn place and transition, sorted. */
+    private static List<String> layoutWithLabels(PetriNetTab tab) {
+        List<String> lines = new ArrayList<>();
+        for (Template t : tab.allTemplates()) {
+            for (PetriNetObject o : t.guiModel().getPlaceTransitionObjects()) {
+                PlaceTransitionObject e = (PlaceTransitionObject) o;
+                lines.add(t.model().name() + "." + e.getName() + " " + e.getOriginalX() + "," + e.getOriginalY()
+                    + " label " + e.getNameOffsetX() + "," + e.getNameOffsetY());
+            }
+        }
+        Collections.sort(lines);
+        return lines;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"intro-example.tapn, IntroExample", "alternating-bit-protocol-components.tapn, Sender"})
+    void improveLayoutPutsNameLabelsWhereTheyOverlapNothing(String net, String component) throws Exception {
+        // label spots follow the global grid: pinned on (as TAPAAL starts) and off, then put back
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        try {
+            for (boolean on : new boolean[]{true, false}) {
+                if (on) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+                PetriNetTab tab = TestTabs.load(net);
+                PetriNetTab twin = TestTabs.load(net);
+                TestTabs.runOnEdt(() -> {
+                    List<String> before = layoutWithLabels(tab);
+                    int steps = tab.getUndoManager().undoableCount();
+                    String answer = ok(tab, "improveLayout", Map.of("component", component)).text();
+                    // Before, labels stayed at TAPAAL's default spot, and 4 lay on arcs in either net. No name label is
+                    // reported now; what may remain is an arc's label (left at its arc's midpoint) or a note the elements
+                    // were moved under (improveLayout does not move notes).
+                    assertFalse(answer.lines().anyMatch(l -> l.startsWith("  Label of ") && !l.startsWith("  Label of the arc ")),
+                        "grid " + on + ": " + answer);
+                    List<String> after = layoutWithLabels(tab);
+                    assertTrue(after.stream().anyMatch(l -> !l.endsWith(" label -5,35")), "some label left the default spot: " + after);
+                    assertEquals(steps + 1, tab.getUndoManager().undoableCount(), "one undo step");
+
+                    ok(twin, "improveLayout", Map.of("component", component));
+                    assertEquals(after, layoutWithLabels(twin), "the same net gets the same positions and labels");
+
+                    tab.getUndoManager().undo();
+                    assertEquals(before, layoutWithLabels(tab), "one undo restores positions and labels");
+                    tab.getUndoManager().redo();
+                    assertEquals(after, layoutWithLabels(tab));
+                });
+            }
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+        }
     }
 
     @Test

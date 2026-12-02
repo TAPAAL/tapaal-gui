@@ -1,17 +1,27 @@
 package net.tapaal.mcp.edit;
 
+import java.awt.Rectangle;
+import java.awt.geom.Line2D;
+import java.awt.geom.Point2D;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import net.tapaal.gui.petrinet.Template;
 import net.tapaal.mcp.json.Json;
 import net.tapaal.mcp.model.Ids;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.GuiWorkspace;
+import pipe.gui.Constants;
 import pipe.gui.canvas.Grid;
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.graphicElements.AnnotationNote;
+import pipe.gui.petrinet.graphicElements.Arc;
+import pipe.gui.petrinet.graphicElements.PetriNetObject;
+import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -59,12 +69,13 @@ class LayoutWarningsTest {
     void aLabelOnAnArcIsReportedWithTheArc() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
-            // An arc along y = 315 from x = 2015 to 2215; Process's label is put on it (its right end at x 2140, its top at 307).
+            // An arc along y = 315 from x = 2015 to 2215; Process's label is put on it (its right end at x 2200, its top at
+            // 307), clear of the arc's own label, which ends at the arc's midpoint (x 2120) when it shows [0,inf).
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Source\", \"x\": 2000, \"y\": 300},"
                 + "{\"op\": \"addTransition\", \"name\": \"Sink\", \"x\": 2200, \"y\": 300},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Source\", \"to\": \"Sink\"},"
                 + "{\"op\": \"addPlace\", \"name\": \"Process\", \"x\": 2100, \"y\": 500},"
-                + "{\"op\": \"update\", \"target\": \"Process\", \"nameOffsetX\": 40, \"nameOffsetY\": -181}]}");
+                + "{\"op\": \"update\", \"target\": \"Process\", \"nameOffsetX\": 100, \"nameOffsetY\": -181}]}");
             String process = Ids.of(tab.network(), tab.network().allTemplates().get(0).getPlaceByName("Process"));
             assertTrue(text.contains("  Label of Process (" + process + ") overlaps the arc Source -> Sink: move the label "
                 + "(nameOffsetX/nameOffsetY) or the element.\n"), text);
@@ -95,6 +106,147 @@ class LayoutWarningsTest {
             assertTrue(warnings.contains("Label of P4 (" + p4 + ") overlaps the arc P4 -> T2: move the label (nameOffsetX/nameOffsetY) "
                 + "or the element."), warnings.toString());
             for (String w : warnings) assertTrue(w.contains(" overlaps the arc "), "no label off the canvas or on an element: " + w);
+        });
+    }
+
+    private static Template template(PetriNetTab tab) {
+        return tab.allTemplates().iterator().next();
+    }
+
+    private static Arc arc(PetriNetTab tab, String from, String to) {
+        for (Arc a : template(tab).guiModel().getArcs()) {
+            if (a.getSource().getName().equals(from) && a.getTarget().getName().equals(to)) return a;
+        }
+        throw new AssertionError("no arc " + from + " -> " + to);
+    }
+
+    private static String uid(PetriNetTab tab, PetriNetObject o) {
+        return Ids.of(tab.network(), GuiWorkspace.underlying(o));
+    }
+
+    @Test
+    void aLabelOnTheBulgeOfACurvedArcIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Source\", \"x\": 2000, \"y\": 300},"
+                + "{\"op\": \"addTransition\", \"name\": \"Sink\", \"x\": 2400, \"y\": 300},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Source\", \"to\": \"Sink\"},"
+                + "{\"op\": \"addPlace\", \"name\": \"Q\", \"x\": 1500, \"y\": 1500}]}");
+            edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "Source", "Sink"))
+                + "\", \"bends\": [{\"x\": 2200, \"y\": 500, \"curved\": true}], \"curvedEnd\": true}]}");
+            // The straight lines TAPAAL's curve goes through: Source's centre, the bend point, Sink's centre.
+            List<Point2D.Double> straight = List.of(new Point2D.Double(2015, 315), new Point2D.Double(2200, 500), new Point2D.Double(2415, 315));
+            Point2D.Double far = null;
+            double farthest = 0;
+            for (Point2D.Double p : LayoutWarnings.path(arc(tab, "Source", "Sink"))) {
+                double d = Math.min(Line2D.ptSegDist(2015, 315, 2200, 500, p.x, p.y), Line2D.ptSegDist(2200, 500, 2415, 315, p.x, p.y));
+                if (d > farthest) {
+                    farthest = d;
+                    far = p;
+                }
+            }
+            assertTrue(farthest > 15, "the curve bulges away from the straight lines: " + farthest);
+
+            // Q's label put over that point of the curve, on the side away from the straight lines.
+            PlaceTransitionObject q = template(tab).guiModel().getPlaceByName("Q");
+            java.awt.Dimension size = LayoutWarnings.textSize(q.getNameLabel());
+            String placed = null;
+            // the point near the label's right or left end, near its top or bottom
+            for (int[] corner : new int[][]{{2, -2}, {2, 2 - size.height}, {size.width - 2, -2}, {size.width - 2, 2 - size.height}}) {
+                int offsetX = (int) Math.round(far.x) + corner[0] - q.getOriginalX();
+                int offsetY = (int) Math.round(far.y) + corner[1] + Constants.NAMELABEL_OFFSET - q.getOriginalY();
+                Rectangle label = LayoutWarnings.nameLabel(q, offsetX, offsetY);
+                if (!label.contains(far) || LayoutWarnings.crosses(straight, label)) continue;
+                placed = "{\"operations\": [{\"op\": \"update\", \"target\": \"Q\", \"nameOffsetX\": " + offsetX + ", \"nameOffsetY\": " + offsetY + "}]}";
+                break;
+            }
+            assertTrue(placed != null, "a spot on the curve off the straight lines");
+            String text = edit(tab, placed);
+            assertTrue(text.contains("  Label of Q (" + uid(tab, q) + ") overlaps the arc Source -> Sink: move the label "
+                + "(nameOffsetX/nameOffsetY) or the element.\n"), text);
+
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Q\", \"nameOffsetX\": -5, \"nameOffsetY\": 35}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+        });
+    }
+
+    @Test
+    void anArcLabelOnAPlaceIsReportedUntilItMoves() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // A vertical arc along x = 2015 with its label "[2,5]" ending at its midpoint (y about 455); Blocker lies left
+            // of the arc, under the label.
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"From\", \"x\": 2000, \"y\": 300},"
+                + "{\"op\": \"addTransition\", \"name\": \"To\", \"x\": 2000, \"y\": 600},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"From\", \"to\": \"To\", \"interval\": \"[2,5]\"},"
+                + "{\"op\": \"addPlace\", \"name\": \"Blocker\", \"x\": 1975, \"y\": 435}]}");
+            Arc arc = arc(tab, "From", "To");
+            String blocker = uid(tab, template(tab).guiModel().getPlaceByName("Blocker"));
+            assertTrue(text.contains("  Label of the arc From -> To overlaps place Blocker (" + blocker + "): move the label "
+                + "(the arc's nameOffsetX/nameOffsetY) or the elements.\n"), text);
+            assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of")).count(), "only the arc's label: " + text);
+
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc) + "\", \"nameOffsetX\": 45}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+        });
+    }
+
+    @Test
+    void anArcLabelLeftOfTheCanvasIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // The arc runs down x = 15, so its label, which ends at the midpoint, starts left of the canvas edge.
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"L\", \"x\": 0, \"y\": 1500},"
+                + "{\"op\": \"addTransition\", \"name\": \"M\", \"x\": 0, \"y\": 1800},"
+                + "{\"op\": \"update\", \"target\": \"L\", \"nameOffsetX\": 60},"
+                + "{\"op\": \"update\", \"target\": \"M\", \"nameOffsetX\": 60},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"L\", \"to\": \"M\", \"interval\": \"[2,5]\"}]}");
+            assertTrue(text.contains("Layout warnings (1; the edit is done, but the drawing is hard to read, so fix them):\n"
+                + "  Label of the arc L -> M is left of the canvas edge and not visible: move the arc's elements right or its "
+                + "label right (nameOffsetX).\n"), text);
+
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "L", "M")) + "\", \"nameOffsetX\": 45}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+        });
+    }
+
+    @Test
+    void aNoteOverAPlaceIsReportedButANoteBehindAnArcIsNot() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Under\", \"x\": 2040, \"y\": 320},"
+                + "{\"op\": \"addNote\", \"text\": \"covers\", \"x\": 2000, \"y\": 300, \"width\": 120, \"height\": 60}]}");
+            AnnotationNote note = template(tab).guiModel().getLabels()[template(tab).guiModel().getLabels().length - 1];
+            String under = uid(tab, template(tab).guiModel().getPlaceByName("Under"));
+            String id = Ids.of(tab.network(), note);
+            assertTrue(text.contains("  Note " + id + " overlaps place Under (" + under + "), the label of Under (" + under + "): "
+                + "move the note (x, y, width, height) or what it covers.\n"), text);
+
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + id + "\", \"x\": 2300}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+
+            // An arc along y = 715 runs through this note: that is fine.
+            String behind = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Left\", \"x\": 2000, \"y\": 700},"
+                + "{\"op\": \"addTransition\", \"name\": \"Right\", \"x\": 2300, \"y\": 700},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Left\", \"to\": \"Right\"},"
+                + "{\"op\": \"addNote\", \"text\": \"behind\", \"x\": 2100, \"y\": 690, \"width\": 100, \"height\": 20}]}");
+            assertFalse(behind.contains("Layout warnings"), behind);
+        });
+    }
+
+    @Test
+    void aNotePartlyLeftOfTheCanvasIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // editNet keeps notes on the canvas; the user can drag one off it
+            edit(tab, "{\"operations\": [{\"op\": \"addNote\", \"text\": \"edge\", \"x\": 2000, \"y\": 1500, \"width\": 100, \"height\": 20}]}");
+            AnnotationNote note = template(tab).guiModel().getLabels()[template(tab).guiModel().getLabels().length - 1];
+            Map<String, String> before = LayoutWarnings.keys(tab);
+            note.setOriginalX(-50);
+            assertEquals(List.of("Note " + Ids.of(tab.network(), note) + " is partly left of the canvas edge and not fully visible: move it right."),
+                LayoutWarnings.collect(tab, before));
+            note.setOriginalX(2000);
+            assertEquals(List.of(), LayoutWarnings.collect(tab, before));
         });
     }
 

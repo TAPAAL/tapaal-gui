@@ -149,7 +149,8 @@ class ColorTimeConstraintsTest {
                 + "\"colorIntervals\": [{\"color\": \"Voters1, Voters3\", \"interval\": \"[0,3]\"}]}]}");
             assertTrue(answer.contains("color invariants <= 7 for (Voters1, Voters2)"), answer);
             assertTrue(answer.contains("color intervals [0,3] for (Voters1, Voters3)"), answer);
-            assertTrue(answer.endsWith("No problems.\n"), answer);
+            // then layout warnings: the arc's tall label, at the middle of the short arc, lies on Pairs
+            assertTrue(answer.replaceFirst("(?s)Layout warnings \\(.*$", "").endsWith("No problems.\n"), answer);
         });
     }
 
