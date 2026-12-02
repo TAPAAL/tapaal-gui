@@ -29,6 +29,14 @@ class ChatModelTest {
     }
 
     @Test
+    void fencesAroundAToolsOutputAreDropped() {
+        assertEquals("a\nb", ChatModel.unfenced("```\na\nb\n```"));
+        assertEquals("a", ChatModel.unfenced("```text\na\n```\n"));
+        assertEquals("``` a ```", ChatModel.unfenced("``` a ```"), "one line: kept");
+        assertEquals("plain", ChatModel.unfenced("plain"));
+    }
+
+    @Test
     void theConversationAsTextToCopy() {
         ChatModel model = new ChatModel();
         model.setAgentName("Claude Agent");
@@ -36,10 +44,11 @@ class ChatModelTest {
         model.addUserMessage("highlight the place CS");
         model.apply(chunk("agent_thought_chunk", "m1", "thinking, not copied"));
         model.apply(Map.of("sessionUpdate", "tool_call", "toolCallId", "c1", "title", "tapaal: highlight", "status", "completed"));
-        model.apply(Map.of("sessionUpdate", "tool_call", "toolCallId", "c2", "title", "tapaal: setView", "status", "failed"));
+        model.apply(Map.of("sessionUpdate", "tool_call", "toolCallId", "c2", "title", "tapaal: setView", "status", "failed",
+            "content", List.of(Map.of("type", "content", "content", Map.of("type", "text", "text", "```\nGive zoom or fit,\nnot both.\n```")))));
         model.apply(chunk("agent_message_chunk", "m2", "I highlighted CS (p8).\n\n| a | b |"));
         model.addNote(ChatModel.Note.Level.REFUSED, "Refused: Write secret.txt", null);
-        assertEquals("You:\nhighlight the place CS\n\n  [✓ tapaal: highlight]\n  [✗ tapaal: setView]\n\n"
+        assertEquals("You:\nhighlight the place CS\n\n  [✓ tapaal: highlight]\n  [✗ tapaal: setView]\n      Give zoom or fit,\n      not both.\n\n"
             + "Claude Agent:\nI highlighted CS (p8).\n\n| a | b |\n\n(TAPAAL) Refused: Write ••••.txt\n", model.asText());
     }
 

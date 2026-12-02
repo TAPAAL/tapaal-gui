@@ -153,6 +153,8 @@ final class AgentChatPanel extends JPanel {
         JPanel title = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         title.add(nameLabel);
         title.add(stateLabel);
+        // Stop right after the agent's state: it stops the turn the state says is running.
+        title.add(stopButton);
         JButton newButton = new JButton("New conversation");
         newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
         copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
@@ -192,9 +194,7 @@ final class AgentChatPanel extends JPanel {
         sendButton.setToolTipText("Send the message (Enter); Shift+Enter starts a new line");
         stopButton.setToolTipText("Stop the agent's turn");
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        actions.add(stopButton);
-        actions.add(sendButton);
-        // Close at the far right, set apart from Send.
+
         JButton closeButton = new JButton("Close");
         closeButton.setToolTipText("Close this window (also Escape, or typing exit); the agent and the conversation stay until you open it again");
         closeButton.addActionListener(e -> closeWindow());
@@ -213,8 +213,10 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        actions.add(javax.swing.Box.createHorizontalStrut(12));
+        // Close, set apart from Send, which is at the far right next to the input.
         actions.add(closeButton);
+        actions.add(javax.swing.Box.createHorizontalStrut(12));
+        actions.add(sendButton);
         // The hint wraps to the window's width instead of being cut off.
         JTextArea hint = new JTextArea(HINT);
         hint.setEditable(false);

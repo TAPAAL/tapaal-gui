@@ -268,7 +268,8 @@ public final class ChatModel {
     /**
      * The conversation as plain text, to copy: each message under "You:" or the agent's name, one line per tool call
      * with its state (✓ done, ✗ failed, … running), TAPAAL's notes and the permission requests with their answers.
-     * Thoughts and the tool calls' contents are left out. The token never appears (the redactor applies).
+     * Thoughts and the contents of tool calls that did not fail are left out; a
+     * failed one's content (why it failed) follows it, indented. The token never appears (the redactor applies).
      */
     public String asText() {
         StringBuilder out = new StringBuilder();
@@ -287,6 +288,14 @@ public final class ChatModel {
                     default -> "…";
                 };
                 out.append("  [").append(mark).append(' ').append(text).append("]\n");
+                if ("failed".equals(c.status)) {
+                    // Why it failed (TAPAAL's refusal or error), indented under it; long ones cut.
+                    String why = detail(c).strip();
+                    if (why.length() > 2000) why = why.substring(0, 2000) + " …";
+                    for (String line : why.split("\n")) {
+                        if (!line.isBlank()) out.append("      ").append(line.strip()).append('\n');
+                    }
+                }
             } else if (item instanceof Permission p) {
                 if (out.length() > 0) out.append('\n');
                 out.append("(Permission) ").append(text).append(p.answer == null ? "" : ": " + p.answer).append('\n');
@@ -301,9 +310,19 @@ public final class ChatModel {
         return out.toString();
     }
 
+    /** {@code text} without the ``` fence lines some agents put around a tool's output (claude-agent-acp does). */
+    static String unfenced(String text) {
+        String t = text.strip();
+        if (!t.startsWith("```") || !t.endsWith("```") || t.length() < 6) return text;
+        int firstLine = t.indexOf('\n');
+        int lastLine = t.lastIndexOf('\n');
+        if (firstLine < 0 || lastLine <= firstLine) return text;
+        return t.substring(firstLine + 1, lastLine);
+    }
+
     /** The expandable part: a tool call's content, a note's detail (e.g. the agent's stderr); "" if none. */
     public String detail(Item item) {
-        if (item instanceof ToolCall c) return shown(c.content);
+        if (item instanceof ToolCall c) return shown(unfenced(c.content));
         if (item instanceof Note n) return n.detail == null ? "" : shown(n.detail);
         return "";
     }
