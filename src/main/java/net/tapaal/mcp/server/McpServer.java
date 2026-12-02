@@ -182,7 +182,7 @@ public final class McpServer {
             }
             if (!authorized(headers.getFirst("Authorization"))) {
                 exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-                sendText(exchange, 401, "Missing or wrong bearer token. Copy the connection command from Tools > Connect an agent in TAPAAL.");
+                sendText(exchange, 401, "Missing or wrong bearer token. Copy the connection setup from Tools > Connect an AI agent in TAPAAL.");
                 return;
             }
             if (!"POST".equals(exchange.getRequestMethod())) {
@@ -415,12 +415,12 @@ public final class McpServer {
         return name instanceof String ? (String) name : null;
     }
 
-    /** The Connect an agent dialog's Test connection, which must not show as an agent having connected. */
+    /** The Connect an AI agent dialog's Test connection, which must not show as an agent having connected. */
     private static boolean isConnectionTest(Map<?, ?> params) {
         return CONNECTION_TEST_CLIENT.equals(clientName(params));
     }
 
-    /** The client name of the Connect an agent dialog's Test connection. */
+    /** The client name of the Connect an AI agent dialog's Test connection. */
     public static final String CONNECTION_TEST_CLIENT = "tapaal-connection-test";
 
     // ---- Tool calls ----

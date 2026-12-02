@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The headless parts of the Connect an agent dialog and the activity log window. */
+/** The headless parts of the Connect an AI agent dialog and the activity log window. */
 @Timeout(60)
 class ConnectAgentDialogTest {
     private static final String TOKEN = "dialog-test-token-abcdef";
@@ -24,6 +24,31 @@ class ConnectAgentDialogTest {
             ConnectAgentDialog.claudeCommand(7347, "abc"));
         String masked = ConnectAgentDialog.maskedCommand(8000);
         assertEquals("claude mcp add --transport http tapaal http://127.0.0.1:8000/mcp --header \"Authorization: Bearer ••••••••\"", masked);
+    }
+
+    @Test
+    void everyAgentGetsItsOwnSetupWithTheUrlAndToken() throws Exception {
+        assertEquals(ConnectAgentDialog.claudeCommand(7347, "abc"), AgentSetup.CLAUDE_CODE.snippet(7347, "abc"));
+        assertEquals("export TAPAAL_TOKEN=\"abc\"\n"
+            + "codex mcp add tapaal --url http://127.0.0.1:7347/mcp --bearer-token-env-var TAPAAL_TOKEN",
+            AgentSetup.CODEX.snippet(7347, "abc"));
+        assertTrue(AgentSetup.GEMINI_CLI.snippet(7347, "abc").contains("\"httpUrl\": \"http://127.0.0.1:7347/mcp\""));
+        assertTrue(AgentSetup.CURSOR.snippet(7347, "abc").contains("\"mcpServers\""));
+        String vscode = AgentSetup.VS_CODE.snippet(7347, "abc");
+        assertTrue(vscode.contains("\"servers\"") && vscode.contains("\"type\": \"http\""), vscode);
+        assertEquals("URL:    http://127.0.0.1:7347/mcp\nHeader: Authorization: Bearer abc", AgentSetup.OTHER.snippet(7347, "abc"));
+        for (AgentSetup agent : AgentSetup.values()) {
+            String snippet = agent.snippet(7347, "abc");
+            assertTrue(snippet.contains("http://127.0.0.1:7347/mcp") && snippet.contains("abc"), agent + ": " + snippet);
+            String masked = agent.masked(7347);
+            assertFalse(masked.contains("abc"), agent + ": " + masked);
+            assertTrue(masked.contains(AgentSetup.MASK), agent + ": " + masked);
+            assertFalse(agent.instructions().isBlank(), agent.toString());
+            if (snippet.startsWith("{")) {
+                // the JSON snippets parse, so they can be pasted as they are
+                assertTrue(net.tapaal.mcp.json.Json.parse(snippet) instanceof java.util.Map, agent.toString());
+            }
+        }
     }
 
     @Test

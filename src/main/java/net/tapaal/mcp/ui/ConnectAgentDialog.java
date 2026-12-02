@@ -24,6 +24,7 @@ import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -42,30 +43,34 @@ import net.tapaal.mcp.server.McpServerController;
 import pipe.gui.TAPAALGUI;
 
 /**
- * Tools &gt; Connect an agent: turns the agent endpoint on or off, sets its port, shows the command that connects Claude
- * Code to it (token masked unless Show is on; Copy copies the real one), makes a new token, and tests the connection.
+ * Tools &gt; Connect an AI agent: turns the agent endpoint on or off, sets its port, shows how to connect the chosen MCP
+ * client ({@link AgentSetup}: Claude Code, Codex CLI, Gemini CLI, Cursor, VS Code or any other; token masked unless Show
+ * is on; Copy copies the real one), makes a new token, and tests the connection.
  * Non-modal.
  */
 public final class ConnectAgentDialog extends JDialog {
-    public static final String MASK = "••••••••";
+    public static final String MASK = AgentSetup.MASK;
     public static final String PORT_ERROR = "The port must be a number from 1 to 65535.";
     private static final Color RUNNING_COLOR = new Color(0x1B, 0x7A, 0x2E);
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
     /** Width, in pixels, that the wrapped texts of the dialog are laid out to. */
     private static final int TEXT_WIDTH = 520;
     private static final String HOW_TO = "<html><body style='width: " + TEXT_WIDTH + "px'>"
-        + "<b>Other MCP clients:</b> add an HTTP (streamable) MCP server with the URL shown in Status and the header "
-        + "<code>Authorization: Bearer &lt;token&gt;</code> (copy the command to get the token). "
+        + "Any agent that speaks MCP can connect; choose Other MCP client for one not listed. "
         + "The endpoint only accepts connections from this computer.</body></html>";
     /** Shown once the port or the token changed: TAPAAL cannot change what an agent was set up with. */
     public static final String RECONNECT_NOTICE = "Agents set up for the old port or token can no longer connect. "
-        + "Update them with the command below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
+        + "Update them with the setup below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
         + "below, then /mcp).";
     private static ConnectAgentDialog instance;
+    /** The client chosen last, kept while TAPAAL runs. */
+    private static AgentSetup chosen = AgentSetup.CLAUDE_CODE;
 
     private final JCheckBox enableBox = new JCheckBox("Let AI agents connect");
     private final JTextField portField = new JTextField(6);
     private final JLabel statusLabel = new JLabel();
+    private final JComboBox<AgentSetup> agentBox = new JComboBox<>(AgentSetup.values());
+    private final JLabel instructionsLabel = new JLabel();
     private final JTextArea commandField = new JTextArea(2, 60);
     private final JCheckBox showTokenBox = new JCheckBox("Show token");
     private final JLabel testLabel = new JLabel(" ");
@@ -94,7 +99,7 @@ public final class ConnectAgentDialog extends JDialog {
 
     /** The command that registers this TAPAAL with Claude Code. */
     public static String claudeCommand(int port, String token) {
-        return "claude mcp add --transport http tapaal http://127.0.0.1:" + port + "/mcp --header \"Authorization: Bearer " + token + "\"";
+        return AgentSetup.CLAUDE_CODE.snippet(port, token);
     }
 
     /** The command as the dialog shows it while Show is off: the token replaced by {@link #MASK}. */
@@ -160,7 +165,7 @@ public final class ConnectAgentDialog extends JDialog {
     }
 
     private ConnectAgentDialog(JFrame owner) {
-        super(owner, "Connect an agent", false);
+        super(owner, "Connect an AI agent", false);
         setDefaultCloseOperation(HIDE_ON_CLOSE);
 
         // Endpoint: on/off, port and status, with the labels in one narrow column and the values next to them.
@@ -193,17 +198,24 @@ public final class ConnectAgentDialog extends JDialog {
         c.weightx = 1;
         endpoint.add(statusLabel, c);
 
-        // Claude Code: the whole command (wrapped), what to do with it, and the token actions.
-        JPanel claude = section("Connect Claude Code");
+        // The agent: which client, what to do, its whole command or configuration (wrapped), and the token actions.
+        JPanel claude = section("Connect your agent");
         c = new GridBagConstraints();
         c.insets = new Insets(3, 4, 3, 4);
         c.anchor = GridBagConstraints.WEST;
         c.gridx = 0;
         c.gridy = 0;
         c.weightx = 1;
-        claude.add(new JLabel("Run this command in a terminal, then start claude and ask it about the open net:"), c);
+        JPanel agentRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        agentRow.add(new JLabel("Agent:"));
+        agentBox.setSelectedItem(chosen);
+        agentRow.add(agentBox);
+        claude.add(agentRow, c);
 
         c.gridy = 1;
+        claude.add(instructionsLabel, c);
+
+        c.gridy = 2;
         c.fill = GridBagConstraints.HORIZONTAL;
         commandField.setEditable(false);
         commandField.setLineWrap(true);
@@ -212,11 +224,11 @@ public final class ConnectAgentDialog extends JDialog {
             BorderFactory.createLineBorder(Color.GRAY), BorderFactory.createEmptyBorder(4, 6, 4, 6)));
         claude.add(commandField, c);
 
-        c.gridy = 2;
+        c.gridy = 3;
         c.fill = GridBagConstraints.NONE;
         JPanel commandActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JButton copyButton = new JButton("Copy command");
-        copyButton.setToolTipText("Copy the command with the real token");
+        JButton copyButton = new JButton("Copy");
+        copyButton.setToolTipText("Copy it with the real token");
         JButton regenerateButton = new JButton("Regenerate token…");
         regenerateButton.setToolTipText("Make a new token; agents using the old one are refused");
         JButton testButton = new JButton("Test connection");
@@ -227,7 +239,7 @@ public final class ConnectAgentDialog extends JDialog {
         commandActions.add(testButton);
         claude.add(commandActions, c);
 
-        c.gridy = 3;
+        c.gridy = 4;
         c.fill = GridBagConstraints.HORIZONTAL;
         claude.add(testLabel, c);
 
@@ -266,8 +278,12 @@ public final class ConnectAgentDialog extends JDialog {
         applyButton.addActionListener(e -> applyPort());
         portField.addActionListener(e -> applyPort());
         showTokenBox.addActionListener(e -> refresh());
+        agentBox.addActionListener(e -> {
+            chosen = (AgentSetup) agentBox.getSelectedItem();
+            refresh();
+        });
         copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
-            .setContents(new StringSelection(claudeCommand(currentPort(), Preferences.getInstance().getAgentToken())), null));
+            .setContents(new StringSelection(chosen.snippet(currentPort(), Preferences.getInstance().getAgentToken())), null));
         regenerateButton.addActionListener(e -> regenerateToken());
         testButton.addActionListener(e -> testConnection(testButton));
         closeButton.addActionListener(e -> setVisible(false));
@@ -410,7 +426,10 @@ public final class ConnectAgentDialog extends JDialog {
             statusLabel.setForeground(UIManager.getColor("Label.foreground"));
         }
         int port = currentPort();
-        commandField.setText(showTokenBox.isSelected() ? claudeCommand(port, Preferences.getInstance().getAgentToken()) : maskedCommand(port));
+        String snippet = showTokenBox.isSelected() ? chosen.snippet(port, Preferences.getInstance().getAgentToken()) : chosen.masked(port);
+        instructionsLabel.setText(wrapped(chosen.instructions()));
+        commandField.setText(snippet);
+        commandField.setRows(Math.max(2, (int) snippet.lines().count()));
         pack();
     }
 

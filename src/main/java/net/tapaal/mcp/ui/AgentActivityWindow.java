@@ -110,7 +110,7 @@ public final class AgentActivityWindow extends JDialog {
 
     private void refresh() {
         String status = McpServerController.getInstance().isRunning()
-            ? activity.status(System.currentTimeMillis()) : "Agent endpoint is off (Tools > Connect an agent…)";
+            ? activity.status(System.currentTimeMillis()) : "Agent endpoint is off (Tools > Connect an AI agent…)";
         String client = activity.clientName();
         statusLabel.setText(client == null ? status : status + " (" + client + ")");
         stopButton.setEnabled(!activity.isStopped());

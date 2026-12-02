@@ -241,7 +241,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
             guiFrameController.ifPresent(GuiFrameControllerActions::showEngineDialog);
         }
     };
-    private final GuiAction connectAgentAction = new GuiAction("Connect an agent…", "Let AI agents such as Claude Code read and edit the open net") {
+    private final GuiAction connectAgentAction = new GuiAction("Connect an AI agent…", "Let AI agents such as Claude Code, Codex or Gemini CLI read and edit the open net") {
         public void actionPerformed(ActionEvent e) {
             ConnectAgentDialog.showDialog();
         }
