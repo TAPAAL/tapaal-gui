@@ -51,13 +51,14 @@ import net.tapaal.mcp.tools.reading.GuiWorkspace;
  * {@link ChatModel} and its {@link AcpSession}. Shown by {@link AgentChatWindow}. Call on the EDT.
  */
 final class AgentChatPanel extends JPanel {
-    private final JButton copyButton = new JButton("Copy conversation");
+    private static final String COPY_LABEL = "Copy all";
+    private final JButton copyButton = new JButton(COPY_LABEL);
 
     /** Copies {@link ChatModel#asText()} to the clipboard; the button says "Copied" for a moment. */
     private void copyConversation() {
         copy(model.asText());
         copyButton.setText("Copied");
-        javax.swing.Timer back = new javax.swing.Timer(1500, e -> copyButton.setText("Copy conversation"));
+        javax.swing.Timer back = new javax.swing.Timer(1500, e -> copyButton.setText(COPY_LABEL));
         back.setRepeats(false);
         back.start();
     }
@@ -154,19 +155,13 @@ final class AgentChatPanel extends JPanel {
         title.add(stateLabel);
         JButton newButton = new JButton("New conversation");
         newButton.setToolTipText("Start over with the same agent; this conversation is not kept");
-        copyButton.setToolTipText("Copy the whole conversation as text (to select part of a message, drag over it and press "
+        copyButton.setToolTipText("Copy the whole conversation as text, to paste elsewhere (to select part of a message, drag over it and press "
             + (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘C" : "Ctrl+C") + ")");
         copyButton.addActionListener(e -> copyConversation());
         JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         headerButtons.add(copyButton);
         headerButtons.add(newButton);
-        JButton closeButton = new JButton("Close");
-        closeButton.setToolTipText("Close this window; the agent and the conversation stay until you open it again");
-        closeButton.addActionListener(e -> {
-            java.awt.Window window = SwingUtilities.getWindowAncestor(this);
-            if (window != null) window.setVisible(false);
-        });
-        headerButtons.add(closeButton);
+
         header.add(title, BorderLayout.CENTER);
         header.add(headerButtons, BorderLayout.EAST);
 
@@ -199,6 +194,27 @@ final class AgentChatPanel extends JPanel {
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         actions.add(stopButton);
         actions.add(sendButton);
+        // Close at the far right, set apart from Send.
+        JButton closeButton = new JButton("Close");
+        closeButton.setToolTipText("Close this window (also Escape, or typing exit); the agent and the conversation stay until you open it again");
+        closeButton.addActionListener(e -> closeWindow());
+        // Escape, or Ctrl+D in an empty input (a terminal's end of input), close the window too.
+        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "tapaal-close");
+        getActionMap().put("tapaal-close", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                closeWindow();
+            }
+        });
+        input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_D, InputEvent.CTRL_DOWN_MASK), "tapaal-eof");
+        input.getActionMap().put("tapaal-eof", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (input.getText().isBlank()) closeWindow();
+            }
+        });
+        actions.add(javax.swing.Box.createHorizontalStrut(12));
+        actions.add(closeButton);
         // The hint wraps to the window's width instead of being cut off.
         JTextArea hint = new JTextArea(HINT);
         hint.setEditable(false);
@@ -299,9 +315,26 @@ final class AgentChatPanel extends JPanel {
 
     private void send() {
         String text = input.getText().strip();
+        if (isExit(text)) {
+            // As in a terminal: exit, quit, /exit or /quit end the chat; here they close the window like Close.
+            input.setText("");
+            closeWindow();
+            return;
+        }
         if (text.isEmpty() || session.isTurnRunning()) return;
         if (!session.isAlive()) startIfNeeded(true);
         if (session.prompt(text)) input.setText("");
+    }
+
+    /** Whether the user typed one of the terminal's ways to leave: exit, quit, /exit or /quit (any case). */
+    static boolean isExit(String text) {
+        return text.strip().toLowerCase(java.util.Locale.ROOT).matches("/?(exit|quit)");
+    }
+
+    /** Hides the window; the agent and the conversation stay for the next Open AI agent. */
+    private void closeWindow() {
+        java.awt.Window window = SwingUtilities.getWindowAncestor(this);
+        if (window != null) window.setVisible(false);
     }
 
     private void newConversation() {

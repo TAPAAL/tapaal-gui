@@ -38,6 +38,12 @@ class AgentChatPanelTest {
     }
 
     @Test
+    void exitAndQuitCloseTheWindowInsteadOfGoingToTheAgent() {
+        for (String exit : List.of("exit", "/exit", " Quit ", "/QUIT")) assertTrue(AgentChatPanel.isExit(exit), exit);
+        for (String not : List.of("exit now", "\\exit", "please quit", "", "exits")) assertFalse(AgentChatPanel.isExit(not), not);
+    }
+
+    @Test
     void theTranscriptShowsEveryKindOfEntryAndNeverTheAgentsHtml() throws Exception {
         onEdt(() -> {
             ChatModel model = new ChatModel();

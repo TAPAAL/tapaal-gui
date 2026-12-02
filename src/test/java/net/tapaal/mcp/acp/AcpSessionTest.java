@@ -178,7 +178,8 @@ class AcpSessionTest {
         assertEquals(Map.of("claudeCode", Map.of("options", Map.of(
                 "allowedTools", List.of("mcp__tapaal"),
                 "disallowedTools", AcpSession.CLAUDE_CHANGING_TOOLS,
-                "allowDangerouslySkipPermissions", false))),
+                "allowDangerouslySkipPermissions", false)),
+                "systemPrompt", Map.of("append", AcpSession.CHAT_CONTEXT)),
             newSession.get("_meta"), "Claude Code's file and shell tools are forbidden while changes are refused");
         assertTrue(AcpSession.CLAUDE_CHANGING_TOOLS.containsAll(List.of("Bash", "PowerShell", "Monitor", "Write", "Edit",
             "MultiEdit", "NotebookEdit")), AcpSession.CLAUDE_CHANGING_TOOLS.toString());
@@ -530,7 +531,8 @@ class AcpSessionTest {
     void withoutRefusalAModeThatDoesNotAskIsWarnedAboutAndNotChanged() throws Exception {
         start("modes", false);
         await("ready", () -> model.state() == State.READY);
-        assertEquals(Map.of("claudeCode", Map.of("options", Map.of("allowedTools", List.of("mcp__tapaal")))),
+        assertEquals(Map.of("claudeCode", Map.of("options", Map.of("allowedTools", List.of("mcp__tapaal"))),
+                "systemPrompt", Map.of("append", AcpSession.CHAT_CONTEXT)),
             paramsOf("session/new").get("_meta"), "TAPAAL's tools allowed, none forbidden");
         on(() -> session.prompt("go"));
         awaitTurnEnd();

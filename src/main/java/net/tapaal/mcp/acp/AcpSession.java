@@ -573,8 +573,8 @@ public final class AcpSession {
     }
 
     /**
-     * The _meta of session/new, for claude-agent-acp (other agents ignore it): TAPAAL's own tools are allowed without
-     * asking; while changes are refused, Claude Code's changing tools are forbidden and there is no bypass mode.
+     * The _meta of session/new, for claude-agent-acp (other agents ignore it): where the agent runs (appended to its
+     * system prompt); TAPAAL's own tools are allowed without asking; while changes are refused, Claude Code's changing tools are forbidden and there is no bypass mode.
      */
     static Map<String, Object> sessionMeta(boolean refuse) {
         Map<String, Object> options = new LinkedHashMap<>();
@@ -583,8 +583,18 @@ public final class AcpSession {
             options.put("disallowedTools", CLAUDE_CHANGING_TOOLS);
             options.put("allowDangerouslySkipPermissions", false);
         }
-        return Map.of("claudeCode", Map.of("options", options));
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("claudeCode", Map.of("options", options));
+        meta.put("systemPrompt", Map.of("append", CHAT_CONTEXT));
+        return meta;
     }
+
+    /** Told to the agent (claude-agent-acp appends it to Claude Code's system prompt): where it runs, how to leave. */
+    static final String CHAT_CONTEXT = "You are running inside the AI agent chat window of TAPAAL, a GUI for modelling "
+        + "and verifying timed-arc Petri nets, not in a terminal. The user types in that window; slash commands such as "
+        + "/exit do not exist there. To leave, the user presses Close (or Escape, or types exit); New conversation starts "
+        + "over. TAPAAL's tools (the tapaal MCP server) act on the nets open in TAPAAL. Element ids such as p6 or t3 that "
+        + "you write are shown as links that select the element in the net.";
 
     private void resetSession() {
         sessionId = null;
