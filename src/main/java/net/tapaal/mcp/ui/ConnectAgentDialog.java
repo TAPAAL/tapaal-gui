@@ -60,7 +60,7 @@ public final class ConnectAgentDialog extends JDialog {
         + "The endpoint only accepts connections from this computer.</body></html>";
     /** Shown once the port or the token changed: TAPAAL cannot change what an agent was set up with. */
     public static final String RECONNECT_NOTICE = "Agents set up for the old port or token can no longer connect. "
-        + "Update them with the setup below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
+        + "Update them with the setup below and reconnect (in Claude Code: run claude mcp remove --scope user tapaal, then the command "
         + "below, then /mcp).";
     private static ConnectAgentDialog instance;
     /** The client chosen last (saved, so Open terminal starts it too). */

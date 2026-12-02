@@ -20,10 +20,10 @@ class ConnectAgentDialogTest {
 
     @Test
     void commandAndMaskedCommand() {
-        assertEquals("claude mcp add --transport http tapaal http://127.0.0.1:7347/mcp --header \"Authorization: Bearer abc\"",
+        assertEquals("claude mcp add --scope user --transport http tapaal http://127.0.0.1:7347/mcp --header \"Authorization: Bearer abc\"",
             ConnectAgentDialog.claudeCommand(7347, "abc"));
         String masked = ConnectAgentDialog.maskedCommand(8000);
-        assertEquals("claude mcp add --transport http tapaal http://127.0.0.1:8000/mcp --header \"Authorization: Bearer ••••••••\"", masked);
+        assertEquals("claude mcp add --scope user --transport http tapaal http://127.0.0.1:8000/mcp --header \"Authorization: Bearer ••••••••\"", masked);
     }
 
     @Test

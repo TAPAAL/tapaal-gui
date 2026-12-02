@@ -7,10 +7,11 @@ package net.tapaal.mcp.ui;
  */
 public enum AgentSetup {
     CLAUDE_CODE("Claude Code", "claude",
-        "Run this command in a terminal, then start claude and ask it about the open net:") {
+        "Run this command once in a terminal; it connects Claude Code in every folder (--scope user). Then start claude and "
+            + "ask it about the open net:") {
         @Override
         public String snippet(int port, String token) {
-            return "claude mcp add --transport http tapaal " + url(port) + " --header \"Authorization: Bearer " + token + "\"";
+            return "claude mcp add --scope user --transport http tapaal " + url(port) + " --header \"Authorization: Bearer " + token + "\"";
         }
     },
     CODEX("Codex CLI", "codex",
