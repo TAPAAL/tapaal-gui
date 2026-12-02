@@ -6,6 +6,7 @@ import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.Ids;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
@@ -49,6 +50,42 @@ public final class ViewTool {
                 NetDocument doc = ws.selected();
                 return ToolResult.ok(setView(tab, doc, ws.ids(doc), args));
             });
+    }
+
+    /**
+     * Whether {@code id} is the id of an element, component, annotation note or query of the selected net (for the chat
+     * panel's links). Call on the EDT.
+     */
+    public static boolean hasId(Workspace ws, String id) {
+        try {
+            NetDocument doc = ws.selected();
+            return Ids.find(doc.network(), doc.queries(), id).isPresent() || Ids.findNote(doc.templates(), id).isPresent();
+        } catch (ToolException | RuntimeException none) {
+            return false;
+        }
+    }
+
+    /**
+     * Shows the element with {@code id} as setView's show does (its component, scrolled to the middle), or selects the
+     * query with it in the query list. Call on the EDT.
+     *
+     * @return false when {@code id} is not one of the selected net's
+     */
+    public static boolean showId(Workspace ws, String id) {
+        if (!hasId(ws, id)) return false;
+        try {
+            PetriNetTab tab = ws.selectedTab();
+            NetDocument doc = ws.selected();
+            if (id.startsWith("q")) {
+                Object query = Ids.find(doc.network(), doc.queries(), id).orElse(null);
+                if (tab.getQueryPane() != null) tab.getQueryPane().getJList().setSelectedValue(query, true);
+                return true;
+            }
+            setView(tab, doc, ws.ids(doc), Map.of("show", id));
+            return true;
+        } catch (ToolException | RuntimeException cannot) {
+            return false;
+        }
     }
 
     static String setView(PetriNetTab tab, NetDocument doc, IdSource ids, Map<String, Object> args) throws ToolException {

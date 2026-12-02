@@ -123,4 +123,27 @@ class ViewToolTest {
             assertTrue(call(registry, "{\"show\": \"" + ids.of(receiver) + "\"}").contains("Zoom is 120%."));
         });
     }
+
+    @Test
+    void theChatPanelsIdLinksShowOnlyElementsOfTheSelectedNet() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        var ws = TestTabs.workspace(tab);
+        TestTabs.runOnEdt(() -> {
+            TimedArcPetriNet sender = component(tab, "Sender");
+            TimedArcPetriNet receiver = component(tab, "Receiver");
+            IdSource ids = IdSource.forNetwork(tab.network());
+            String place = ids.of(receiver.getPlaceByName("Receiver_A"));
+            assertTrue(ViewTool.hasId(ws, place));
+            assertTrue(ViewTool.hasId(ws, ids.of(sender)));
+            assertFalse(ViewTool.hasId(ws, "p99999"));
+            assertFalse(ViewTool.hasId(ws, "x1"));
+            assertFalse(ViewTool.showId(ws, "p99999"));
+            assertSame(sender, tab.currentTemplate().model());
+            int steps = tab.getUndoManager().undoableCount();
+            assertTrue(ViewTool.showId(ws, place));
+            assertSame(receiver, tab.currentTemplate().model(), "switched to the element's component");
+            assertEquals(steps, tab.getUndoManager().undoableCount(), "no edit");
+            assertFalse(tab.getNetChanged());
+        });
+    }
 }
