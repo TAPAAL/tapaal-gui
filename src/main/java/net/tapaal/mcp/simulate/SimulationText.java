@@ -97,9 +97,7 @@ final class SimulationText {
                 + "stopSimulation, then startSimulation without trace.\n");
             String shown = SimulatingTools.shownTraceName(tab);
             if (shown != null) {
-                out.append("Loaded traces (one per trace of the HyperLTL query): ")
-                    .append(SimulatingTools.tracesText(animator.getTraceMap(), shown))
-                    .append("; goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n");
+                out.append("Loaded traces: ").append(SimulatingTools.tracesText(animator.getTraceMap(), shown)).append(".\n");
             }
         } else if (animator.isDisplayingUntimedTrace()) {
             out.append("An untimed trace is loaded (the user loaded it); fire follows it, and a firing that does not is refused.\n");

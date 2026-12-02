@@ -141,7 +141,7 @@ class HyperLtlTracesTest {
         t.ok("startSimulation", "{}");
         String imported = t.ok("importTrace", "{\"text\": " + json(list) + "}");
         assertTrue(imported.contains("Imported 2 traces from the text, as TAPAAL's Import trace does: T1 (1 step, shown), T2 (2 steps)"), imported);
-        assertTrue(imported.contains("Loaded traces (one per trace of the HyperLTL query): T1 (1 step, shown), T2 (2 steps)"), imported);
+        assertTrue(imported.contains("Loaded traces: T1 (1 step, shown), T2 (2 steps)."), imported);
         assertEquals("T1", t.shown());
         assertEquals(1, t.steps());
 

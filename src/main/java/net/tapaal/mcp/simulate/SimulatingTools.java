@@ -1110,7 +1110,8 @@ public final class SimulatingTools {
      */
     static String switchAfterLoading(PetriNetTab tab, String name) {
         try {
-            return selectTrace(tab, name);
+            selectTrace(tab, name);
+            return ""; // the list of loaded traces says which one is shown
         } catch (ToolException e) {
             return "The traces are loaded, but showing " + shownTraceName(tab) + ": " + e.getMessage() + "\n";
         }
