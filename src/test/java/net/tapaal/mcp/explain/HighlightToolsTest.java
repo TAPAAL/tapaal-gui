@@ -261,6 +261,34 @@ class HighlightToolsTest {
     }
 
     @Test
+    void aHighlightFollowsItsUidWhenTheUserUndoesAShare() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolRegistry registry = ToolCatalog.build(TestTabs.workspace(tab));
+            TimedArcPetriNet sender = component(tab, "Sender");
+            ok(registry, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"Sender.Sender_A\"}]}");
+            ok(registry, "highlight", "{\"items\": [{\"target\": \"Sender_A\"}]}");
+            Highlights h = Highlights.existing(tab);
+            SharedPlace shared = (SharedPlace) tab.network().getSharedPlaceByName("Sender_A");
+            assertSame(shared, h.items().get(0).target());
+            tab.getUndoManager().undo(); // as the user's Undo does
+        });
+        TestTabs.runOnEdt(() -> {
+            Highlights h = Highlights.existing(tab);
+            TimedArcPetriNet sender = component(tab, "Sender");
+            assertSame(sender.getPlaceByName("Sender_A"), h.items().get(0).target(), "the uid is the local place's again");
+            assertSame(sender, h.items().get(0).component());
+            assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+            tab.getUndoManager().redo();
+        });
+        TestTabs.runOnEdt(() -> {
+            Highlights h = Highlights.existing(tab);
+            assertSame(tab.network().getSharedPlaceByName("Sender_A"), h.items().get(0).target());
+            assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+        });
+    }
+
+    @Test
     void aSharedPlaceKeepsItsBadgeWhenTheUserUnsharesAndUndoes() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {

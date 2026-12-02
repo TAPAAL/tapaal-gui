@@ -13,6 +13,7 @@ import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.widgets.QueryPane;
 import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.Ids;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
@@ -291,7 +292,36 @@ public final class Highlights {
      * and around every agent tool call. The panel follows.
      */
     void itemsMayHaveChanged() {
+        followUids();
         if (panel != null) panel.update();
+    }
+
+    /**
+     * An item whose object is gone follows its uid to the element that has it now: sharing a place keeps its uid on the
+     * shared place, and undoing the share gives the uid back to the local place.
+     */
+    private void followUids() {
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            if (item.target() instanceof TAPNQuery || exists(item)) continue;
+            int space = item.label().indexOf(' ');
+            String uid = space < 0 ? item.label() : item.label().substring(0, space);
+            Object found = Ids.find(tab.network(), tab.queries(), uid).orElse(null);
+            if (found == null || found instanceof TAPNQuery) continue;
+            Item followed = null;
+            if (found instanceof SharedPlace || found instanceof SharedTransition || found instanceof TimedArcPetriNet) {
+                followed = new Item(item.number(), found, null, item.passage(), item.note(), item.label());
+            } else {
+                for (Template t : tab.allTemplates()) {
+                    Item candidate = new Item(item.number(), found, t.model(), item.passage(), item.note(), item.label());
+                    if (exists(candidate)) {
+                        followed = candidate;
+                        break;
+                    }
+                }
+            }
+            if (followed != null && exists(followed)) items.set(i, followed);
+        }
     }
 
     /** {@link #itemsMayHaveChanged} for the selected tab's highlights, if any. Call on the EDT. */
