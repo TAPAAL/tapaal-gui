@@ -133,7 +133,7 @@ public final class HighlightNotesPanel extends JPanel {
             note.setOpaque(false);
             note.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
             note.setFont(font);
-            if (entry.deleted()) note.setForeground(GREY);
+            if (entry.deleted() || entry.changed()) note.setForeground(GREY);
             note.addMouseListener(clickShows(item));
             note.setCursor(Cursor.getPredefinedCursor(entry.deleted() ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
             text.add(note, BorderLayout.CENTER);

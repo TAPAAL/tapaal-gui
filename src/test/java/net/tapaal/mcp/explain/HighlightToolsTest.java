@@ -279,12 +279,17 @@ class HighlightToolsTest {
             assertSame(sender.getPlaceByName("Sender_A"), h.items().get(0).target(), "the uid is the local place's again");
             assertSame(sender, h.items().get(0).component());
             assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+            Highlights.Entry entry = h.entry(h.items().get(0));
+            assertTrue(entry.changed(), "the note was about the shared place");
+            assertTrue(entry.detail().endsWith(" · Sender · " + Highlights.CHANGED), entry.detail());
+            assertTrue(h.label(h.items().get(0)).endsWith("(" + Highlights.CHANGED + ")"), h.label(h.items().get(0)));
             tab.getUndoManager().redo();
         });
         TestTabs.runOnEdt(() -> {
             Highlights h = Highlights.existing(tab);
             assertSame(tab.network().getSharedPlaceByName("Sender_A"), h.items().get(0).target());
             assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
+            assertFalse(h.entry(h.items().get(0)).changed(), "the highlighted shared place is back");
         });
     }
 

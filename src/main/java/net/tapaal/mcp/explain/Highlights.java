@@ -51,6 +51,8 @@ public final class Highlights {
 
     private final PetriNetTab tab;
     private final List<Item> items = new ArrayList<>();
+    /** The object each item (by number) pointed at when it was highlighted. */
+    private final java.util.Map<Integer, Object> highlighted = new java.util.HashMap<>();
     private HighlightOverlay overlay;
     private HighlightNotesPanel panel;
 
@@ -96,15 +98,18 @@ public final class Highlights {
     void set(List<Item> newItems, boolean add) {
         if (!add) {
             items.clear();
+            highlighted.clear();
             if (overlay != null) overlay.stopWatching();
         }
         items.addAll(newItems);
+        for (Item item : newItems) highlighted.put(item.number(), item.target());
         refresh();
     }
 
     /** Removes every item and everything shown for them. */
     public void clear() {
         items.clear();
+        highlighted.clear();
         refresh();
     }
 
@@ -179,7 +184,13 @@ public final class Highlights {
     public String label(Item item) {
         if (!exists(item)) return item.label() + " (deleted)";
         if (passageGone(item)) return item.label() + " (" + PASSAGE_GONE + ")";
-        return describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
+        return describe(target(item), item.passage(), IdSource.forNetwork(tab.network())) + (changed(item) ? " (" + CHANGED + ")" : "");
+    }
+
+    /** Whether the (existing) item now points at another element than the one highlighted. */
+    private boolean changed(Item item) {
+        Object original = highlighted.get(item.number());
+        return original != null && original != item.target() && exists(item);
     }
 
     /** "1 · p12 Buffer — the note". */
@@ -194,9 +205,17 @@ public final class Highlights {
      * @param detail  the id and where it is: "p6 · Sender", "c1 · component", "q2 · query", "p3 · shared"
      * @param note    the agent's note, or null
      * @param deleted whether the item's object is gone
+     * @param changed whether the item now points at another element than the one highlighted (an undo replaced it by
+     *                the element with its id), so the note may no longer hold
      */
-    public record Entry(int number, String title, String detail, String note, boolean deleted) {
+    public record Entry(int number, String title, String detail, String note, boolean deleted, boolean changed) {
+        public Entry(int number, String title, String detail, String note, boolean deleted) {
+            this(number, title, detail, note, deleted, false);
+        }
     }
+
+    /** Shown for an item that points at another element than the one highlighted. */
+    public static final String CHANGED = "changed since highlighted";
 
     /** Shown for a passage item whose passage is no longer in its query (after an edit or an undo). */
     public static final String PASSAGE_GONE = "passage no longer in the query";
@@ -227,7 +246,8 @@ public final class Highlights {
         else if (target instanceof TimedArcPetriNet) where = "component";
         else if (item.component() != null) where = item.component().name();
         else where = "shared" + notInShown(target);
-        return new Entry(item.number(), title, uid + " · " + where, item.note(), deleted);
+        boolean changed = !deleted && changed(item);
+        return new Entry(item.number(), title, uid + " · " + where + (changed ? " · " + CHANGED : ""), item.note(), deleted, changed);
     }
 
     /** " (not in Sender)" when a shared place or transition is not in the component on the canvas, else "". */
@@ -308,6 +328,8 @@ public final class Highlights {
     void itemsMayHaveChanged() {
         followUids();
         if (panel != null) panel.update();
+        // a passage may have gone from its query, or come back
+        if (tab.getQueryPane() != null) tab.getQueryPane().repaintAgentMarks();
     }
 
     /**

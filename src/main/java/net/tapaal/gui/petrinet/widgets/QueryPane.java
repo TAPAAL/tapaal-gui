@@ -420,6 +420,11 @@ public class QueryPane extends JPanel implements SidePane {
 		queryList.repaint();
 	}
 
+	/** Repaints the agent's marks after the net changed (they may now show differently). */
+	public void repaintAgentMarks() {
+		queryList.repaint();
+	}
+
 	/**
 	 * The query as HTML (without the html tags) with every occurrence of the passages in bold and underlined, wrapped
 	 * like TAPAAL's query tooltip (a line break at the first space after every 100 characters). The passages are found
