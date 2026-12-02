@@ -91,6 +91,31 @@ class ConnectAgentDialogTest {
     }
 
     @Test
+    void anErrorAnswerThatEchoesTheTokenIsShownWithTheTokenMasked() throws Exception {
+        // a stub that is not TAPAAL: it answers 500 with the request's Authorization header in its body
+        com.sun.net.httpserver.HttpServer stub = com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        stub.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = ("bad request with " + exchange.getRequestHeaders().getFirst("Authorization") + "\nmore")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(500, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        stub.start();
+        try {
+            int port = stub.getAddress().getPort();
+            String shown = ConnectAgentDialog.testConnection(port, TOKEN);
+            assertEquals("Error: the endpoint at http://127.0.0.1:" + port + "/mcp answered HTTP 500: bad request with Bearer "
+                + ConnectAgentDialog.MASK, shown);
+            assertFalse(shown.contains(TOKEN), shown);
+        } finally {
+            stub.stop(0);
+        }
+    }
+
+    @Test
     void durations() {
         assertEquals("850 ms", AgentActivityWindow.duration(850));
         assertEquals("2.4 s", AgentActivityWindow.duration(2400));

@@ -20,6 +20,19 @@ class BadgeIconTest {
         java.awt.Graphics2D g = image.createGraphics();
         two.paintIcon(null, g, 0, 0);
         g.dispose();
-        assertEquals(BadgeIcon.FILL.getRGB(), image.getRGB(4, 8)); // inside the first pill, left of its number
+        // each pill is mostly the fill colour (its number, antialiased in any font, covers only part of it)
+        int w = one.getIconWidth();
+        assertTrue(fillShare(image, 0, w) > 0.2, "the first pill: " + fillShare(image, 0, w));
+        assertTrue(fillShare(image, w + 2, 2 * w + 2) > 0.2, "the second pill: " + fillShare(image, w + 2, 2 * w + 2));
+        assertEquals(0.0, fillShare(image, w, w + 2), "the gap between them");
+    }
+
+    /** The share of the pixels in columns [from, to) that are exactly the badge's fill colour. */
+    private static double fillShare(BufferedImage image, int from, int to) {
+        int fill = 0;
+        for (int x = from; x < to; x++) {
+            for (int y = 0; y < image.getHeight(); y++) if (image.getRGB(x, y) == BadgeIcon.FILL.getRGB()) fill++;
+        }
+        return fill / (double) ((to - from) * image.getHeight());
     }
 }

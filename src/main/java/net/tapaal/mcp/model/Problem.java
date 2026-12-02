@@ -14,7 +14,7 @@ public record Problem(Severity severity, String message, String uid, String name
         ERROR, WARNING;
 
         @Override
-        public String toString() { return name().toLowerCase(); }
+        public String toString() { return name().toLowerCase(java.util.Locale.ROOT); }
     }
 
     public static Problem error(String message, String uid, String name, String component) {

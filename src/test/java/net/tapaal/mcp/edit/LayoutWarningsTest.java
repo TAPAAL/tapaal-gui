@@ -69,13 +69,14 @@ class LayoutWarningsTest {
     void aLabelOnAnArcIsReportedWithTheArc() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
-            // An arc along y = 315 from x = 2015 to 2215; Process's label is put on it (its right end at x 2200, its top at
-            // 307), clear of the arc's own label, which ends at the arc's midpoint (x 2120) when it shows [0,inf).
+            // An arc along y = 315 from x = 2015 to 2415; Process's label is put on it (its right end at x 2150, its top at
+            // 307), well clear of Source (which ends at x 2030, so a label up to 120 px wide fits) and of the arc's own
+            // label, which ends at the arc's midpoint (x about 2220) when it shows [0,inf).
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Source\", \"x\": 2000, \"y\": 300},"
-                + "{\"op\": \"addTransition\", \"name\": \"Sink\", \"x\": 2200, \"y\": 300},"
+                + "{\"op\": \"addTransition\", \"name\": \"Sink\", \"x\": 2400, \"y\": 300},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Source\", \"to\": \"Sink\"},"
                 + "{\"op\": \"addPlace\", \"name\": \"Process\", \"x\": 2100, \"y\": 500},"
-                + "{\"op\": \"update\", \"target\": \"Process\", \"nameOffsetX\": 100, \"nameOffsetY\": -181}]}");
+                + "{\"op\": \"update\", \"target\": \"Process\", \"nameOffsetX\": 50, \"nameOffsetY\": -181}]}");
             String process = Ids.of(tab.network(), tab.network().allTemplates().get(0).getPlaceByName("Process"));
             assertTrue(text.contains("  Label of Process (" + process + ") overlaps the arc Source -> Sink: move the label "
                 + "(nameOffsetX/nameOffsetY) or the element.\n"), text);
@@ -103,9 +104,14 @@ class LayoutWarningsTest {
             // corner through the label), and with most fonts T0's and T1's labels touch the arcs to P1 and P3 too.
             List<String> warnings = LayoutWarnings.collect(tab, null);
             String p4 = Ids.of(tab.network(), tab.network().allTemplates().get(0).getPlaceByName("P4"));
-            assertTrue(warnings.contains("Label of P4 (" + p4 + ") overlaps the arc P4 -> T2: move the label (nameOffsetX/nameOffsetY) "
-                + "or the element."), warnings.toString());
-            for (String w : warnings) assertTrue(w.contains(" overlaps the arc "), "no label off the canvas or on an element: " + w);
+            // with wider fonts it may overlap more besides
+            assertTrue(warnings.stream().anyMatch(w -> w.startsWith("Label of P4 (" + p4 + ") overlaps ") && w.contains("the arc P4 -> T2")
+                && w.endsWith(": move the label (nameOffsetX/nameOffsetY) or the element.")), warnings.toString());
+            // the others depend on the fonts (wider text reaches further); none is off the canvas
+            for (String w : warnings) {
+                assertTrue(w.contains(" overlaps "), w);
+                assertFalse(w.contains("canvas edge"), w);
+            }
         });
     }
 
@@ -179,7 +185,9 @@ class LayoutWarningsTest {
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"From\", \"x\": 2000, \"y\": 300},"
                 + "{\"op\": \"addTransition\", \"name\": \"To\", \"x\": 2000, \"y\": 600},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"From\", \"to\": \"To\", \"interval\": \"[2,5]\"},"
-                + "{\"op\": \"addPlace\", \"name\": \"Blocker\", \"x\": 1975, \"y\": 435}]}");
+                + "{\"op\": \"addPlace\", \"name\": \"Blocker\", \"x\": 1975, \"y\": 435},"
+                // Blocker's own label well above, away from the arc's label whatever the font
+                + "{\"op\": \"update\", \"target\": \"Blocker\", \"nameOffsetX\": 30, \"nameOffsetY\": -20}]}");
             Arc arc = arc(tab, "From", "To");
             String blocker = uid(tab, template(tab).guiModel().getPlaceByName("Blocker"));
             assertTrue(text.contains("  Label of the arc From -> To overlaps place Blocker (" + blocker + "): move the label "

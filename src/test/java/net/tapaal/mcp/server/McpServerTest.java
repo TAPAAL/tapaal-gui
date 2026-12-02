@@ -42,6 +42,7 @@ import net.tapaal.mcp.tools.ToolResult;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -79,8 +80,11 @@ class McpServerTest {
                 return ToolResult.ok("slow done");
             }));
         registry.register(new Tool("failingTool", "editing", "Fails.",
-            "{\"type\":\"object\",\"properties\":{\"expected\":{\"type\":\"boolean\"}}}", ThreadMark.EDT,
+            "{\"type\":\"object\",\"properties\":{\"expected\":{\"type\":\"boolean\"},\"quote\":{\"type\":\"string\"}}}", ThreadMark.EDT,
             args -> {
+                if (args.get("quote") instanceof String quoted) {
+                    throw new ToolException("There is no file " + quoted + ".");
+                }
                 if (Boolean.TRUE.equals(args.get("expected"))) {
                     throw new ToolException("No net is open.");
                 }
@@ -160,10 +164,16 @@ class McpServerTest {
 
     /** Sends raw bytes (for headers HttpClient will not let us set) and returns the whole response. */
     private static String raw(String head) throws Exception {
+        return raw(head, new byte[0]);
+    }
+
+    /** {@link #raw(String)}, with {@code body} written after the head. */
+    private static String raw(String head, byte[] body) throws Exception {
         try (Socket socket = new Socket("127.0.0.1", server.port())) {
             socket.setSoTimeout(10_000);
             OutputStream out = socket.getOutputStream();
             out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(body);
             out.flush();
             socket.shutdownOutput();
             InputStream in = socket.getInputStream();
@@ -313,6 +323,11 @@ class McpServerTest {
         assertFalse(text.contains("\n"), text);
         assertFalse(text.contains("second line"), text);
         assertFalse(text.contains("\tat "), text);
+
+        // an error quoting what it was given never sends the token back
+        r = call("failingTool", "{\"quote\":\"/tmp/" + TOKEN + ".tapn\"}");
+        assertEquals(true, r[1]);
+        assertEquals("There is no file /tmp/••••.tapn.", r[0]);
     }
 
     @Test
@@ -437,8 +452,14 @@ class McpServerTest {
             caller.start();
             assertTrue(started.await(5, TimeUnit.SECONDS));
             caller.interrupt(); // the EDT already claimed the call: the caller must not report it as interrupted
-            caller.join(300);
+            // the caller took the interrupt (its flag is cleared) and waits again, for the running call
+            long end = System.currentTimeMillis() + 10_000;
+            while (caller.isInterrupted() || caller.getState() != Thread.State.WAITING) {
+                assertTrue(System.currentTimeMillis() < end, "the caller never waited again: " + caller.getState());
+                Thread.sleep(5);
+            }
             assertTrue(caller.isAlive(), "the caller waits for the running call");
+            assertNull(result[0], "no answer before the call ends");
             release.countDown();
             caller.join(5000);
             assertFalse(result[0].isError());
@@ -711,10 +732,17 @@ class McpServerTest {
 
     @Test
     void chunkedBodyOver4MiBIs413() throws Exception {
-        byte[] big = new byte[McpServer.MAX_BODY_BYTES + 10];
-        java.util.Arrays.fill(big, (byte) ' ');
-        HttpResponse<String> response = send(request("").POST(HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(big))).build());
-        assertEquals(413, response.statusCode());
+        // One chunk just over the limit, all of whose bytes the server reads before it answers: nothing is left unread
+        // that would make the server's close reset the connection before the answer arrives.
+        int size = McpServer.MAX_BODY_BYTES + 1;
+        byte[] chunk = new byte[size + 2];
+        java.util.Arrays.fill(chunk, (byte) ' ');
+        chunk[size] = '\r'; // the chunk's end; no last (empty) chunk follows
+        chunk[size + 1] = '\n';
+        String response = raw("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nAuthorization: Bearer " + TOKEN
+            + "\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            + Integer.toHexString(size) + "\r\n", chunk);
+        assertTrue(response.startsWith("HTTP/1.1 413"), response);
     }
 
     @Test

@@ -408,7 +408,7 @@ public final class SimulatingTools {
         }
         QueryOutcome o = found.get();
         if (o.status() != QueryOutcome.Status.FINISHED) {
-            throw new ToolException("The verification of " + uid + " in run " + o.runId() + " is " + o.status().name().toLowerCase()
+            throw new ToolException("The verification of " + uid + " in run " + o.runId() + " is " + o.status().name().toLowerCase(java.util.Locale.ROOT)
                 + ", so there is no trace to load" + (o.status() == QueryOutcome.Status.QUEUED || o.status() == QueryOutcome.Status.RUNNING
                 ? "; wait for it with getVerificationResults." : "."));
         }

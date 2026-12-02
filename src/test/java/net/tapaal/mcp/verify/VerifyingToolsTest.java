@@ -184,6 +184,7 @@ class VerifyingToolsTest {
     @Tag("engine")
     void introExampleAnswersInline() throws Exception {
         useEngines();
+        List<File> reducedBefore = reducedNetFiles();
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         Tools tools = new Tools(tab);
         TAPNQuery target = query(tab, "Target Reachable");
@@ -209,8 +210,15 @@ class VerifyingToolsTest {
         assertEquals(o, tools.runner.find(runId(text), q).orElseThrow());
         assertEquals(List.of(), engineProcesses());
         // the run had its own reduced-net file, not the one of the user's verifications, and removed it
-        File[] left = new File(System.getProperty("java.io.tmpdir")).listFiles(f -> f.getName().startsWith("agent-reduced-"));
-        assertEquals(List.of(), left == null ? List.of() : List.of(left));
+        List<File> left = reducedNetFiles();
+        left.removeAll(reducedBefore);
+        assertEquals(List.of(), left);
+    }
+
+    /** The agent runs' reduced-net files in the temporary folder (other runs' may be there: compare with an earlier list). */
+    private static List<File> reducedNetFiles() {
+        File[] files = new File(System.getProperty("java.io.tmpdir")).listFiles(f -> f.getName().startsWith("agent-reduced-"));
+        return new ArrayList<>(files == null ? List.of() : List.of(files));
     }
 
     @Test
@@ -534,9 +542,8 @@ class VerifyingToolsTest {
     }
 
     @Test
-    @Tag("engine")
     void missingEngineIsAnErrorWithoutDialog() throws Exception {
-        useEngines();
+        // needs no engine: verifydtapn is made missing
         Field path = VerifyDTAPN.class.getDeclaredField("verifydtapnpath");
         path.setAccessible(true);
         Object saved = path.get(null);

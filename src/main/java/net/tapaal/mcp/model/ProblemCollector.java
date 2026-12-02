@@ -467,7 +467,7 @@ public final class ProblemCollector {
 
     private static String featureNames(Set<EngineFeature> features) {
         List<String> names = new ArrayList<>();
-        for (EngineFeature f : features) names.add(f.name().toLowerCase().replace('_', ' '));
+        for (EngineFeature f : features) names.add(f.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' '));
         return String.join(", ", names);
     }
 

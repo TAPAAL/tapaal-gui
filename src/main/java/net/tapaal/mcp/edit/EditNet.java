@@ -547,7 +547,7 @@ public final class EditNet {
             case ARC -> isArc(element);
             default -> !(element instanceof TAPNQuery);
         };
-        if (!ok) throw new ToolException("`" + ref + "` is " + describe(element) + ", not a " + kind.name().toLowerCase() + ".");
+        if (!ok) throw new ToolException("`" + ref + "` is " + describe(element) + ", not a " + kind.name().toLowerCase(java.util.Locale.ROOT) + ".");
     }
 
     private static boolean isArc(Object element) {

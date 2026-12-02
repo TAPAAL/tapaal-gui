@@ -17,37 +17,53 @@ import static org.junit.jupiter.api.Assertions.*;
 /** OnEdt: an abandoned call never runs, and the server's hooks run in the same EDT task as the call. */
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class OnEdtTest {
-    @Test
-    void aCallInterruptedWhileQueuedNeverRuns() throws Exception {
-        CountDownLatch edtBlocked = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
+    /** Blocks the EDT until {@code release} (at most 10 s, so a failed test never leaves it blocked); returns once it is. */
+    private static void blockEdt(CountDownLatch blocked, CountDownLatch release) throws InterruptedException {
         SwingUtilities.invokeLater(() -> {
-            edtBlocked.countDown();
+            blocked.countDown();
             try {
-                release.await();
+                release.await(10, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         });
-        edtBlocked.await();
+        assertTrue(blocked.await(10, TimeUnit.SECONDS), "the EDT took the blocking task");
+    }
 
+    /** Waits until {@code caller} waits (for the queued EDT task), rather than for a fixed time. */
+    private static void awaitWaiting(Thread caller) throws InterruptedException {
+        long end = System.currentTimeMillis() + 10_000;
+        while (caller.getState() != Thread.State.WAITING) {
+            assertTrue(System.currentTimeMillis() < end, "the caller never waited: " + caller.getState());
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void aCallInterruptedWhileQueuedNeverRuns() throws Exception {
+        CountDownLatch edtBlocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean ran = new AtomicBoolean();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
-        Thread caller = new Thread(() -> {
-            try {
-                OnEdt.call(() -> {
-                    ran.set(true);
-                    return "changed";
-                });
-            } catch (Throwable t) {
-                thrown.set(t);
-            }
-        });
-        caller.start();
-        Thread.sleep(200); // the call is queued behind the blocked EDT
-        caller.interrupt();
-        caller.join(5_000);
-        release.countDown();
+        blockEdt(edtBlocked, release);
+        try {
+            Thread caller = new Thread(() -> {
+                try {
+                    OnEdt.call(() -> {
+                        ran.set(true);
+                        return "changed";
+                    });
+                } catch (Throwable t) {
+                    thrown.set(t);
+                }
+            });
+            caller.start();
+            awaitWaiting(caller); // the call is queued behind the blocked EDT
+            caller.interrupt();
+            caller.join(5_000);
+        } finally {
+            release.countDown();
+        }
         SwingUtilities.invokeAndWait(() -> { }); // let the EDT run what is queued
         SwingUtilities.invokeAndWait(() -> { });
 
@@ -96,28 +112,23 @@ class OnEdtTest {
         Tool startSimulation = start;
         CountDownLatch edtBlocked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        SwingUtilities.invokeLater(() -> {
-            edtBlocked.countDown();
-            try {
-                release.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        edtBlocked.await();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
-        Thread caller = new Thread(() -> {
-            try {
-                startSimulation.handler().call(java.util.Map.of());
-            } catch (Throwable t) {
-                thrown.set(t);
-            }
-        });
-        caller.start();
-        Thread.sleep(200);
-        caller.interrupt();
-        caller.join(5_000);
-        release.countDown();
+        blockEdt(edtBlocked, release);
+        try {
+            Thread caller = new Thread(() -> {
+                try {
+                    startSimulation.handler().call(java.util.Map.of());
+                } catch (Throwable t) {
+                    thrown.set(t);
+                }
+            });
+            caller.start();
+            awaitWaiting(caller);
+            caller.interrupt();
+            caller.join(5_000);
+        } finally {
+            release.countDown();
+        }
         SwingUtilities.invokeAndWait(() -> { });
         SwingUtilities.invokeAndWait(() -> { });
         assertInstanceOf(ToolException.class, thrown.get());

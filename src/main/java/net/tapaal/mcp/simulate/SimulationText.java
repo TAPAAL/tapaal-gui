@@ -113,7 +113,7 @@ final class SimulationText {
 
     String tokenChoice() {
         var mode = animator.getFiringmode();
-        return mode == null ? "manual (the user chose it)" : mode.toString().toLowerCase();
+        return mode == null ? "manual (the user chose it)" : mode.toString().toLowerCase(java.util.Locale.ROOT);
     }
 
     private void appendEnabled(StringBuilder out) {

@@ -14,7 +14,6 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.List;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import net.tapaal.Preferences;
@@ -235,7 +234,7 @@ class AgentChatDockTest {
     @Test
     void theChatIsDockedByDefaultAndFloatAndDockSwitchAndAreSaved() throws Exception {
         java.util.prefs.Preferences node = java.util.prefs.Preferences.userRoot()
-            .node(System.getProperty(Preferences.NODE_PROPERTY)).node("agent");
+            .node(System.getProperty(Preferences.NODE_PROPERTY, "tapaal-test")).node("agent");
         Preferences prefs = Preferences.getInstance();
         boolean saved = prefs.getAgentChatDocked();
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
@@ -419,9 +418,12 @@ class AgentChatDockTest {
             assertTrue(panel.headerButtons.getInsets().right > 0, "Close keeps some room from the edge");
 
             int narrow = AgentSideArea.MIN_WIDTH - 8; // the area's narrowest, less its drag edge
+            // fixed sizes, so the test does not depend on the fonts of the machine it runs on
+            fixSizes(panel.header);
+            fixSizes(panel.buttonRow);
             int needed = panel.buttonRow.getPreferredSize().width;
             for (Component c : panel.header.getComponents()) needed = Math.max(needed, c.getPreferredSize().width);
-            Assumptions.assumeTrue(needed <= narrow - 20, "the fonts here make the buttons wider than the narrowest chat: " + needed);
+            assertTrue(needed <= narrow - 20, "the fixed sizes fit the narrowest chat: " + needed);
             panel.setSize(narrow, 700);
             layOut(panel);
             for (Container row : new Container[] {panel.header, panel.buttonRow}) {
@@ -442,6 +444,18 @@ class AgentChatDockTest {
             }
             assertTrue(model.items().isEmpty());
         });
+    }
+
+    /** Gives every button and label in {@code root} a small fixed preferred size. */
+    private static void fixSizes(Container root) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof javax.swing.AbstractButton || c instanceof javax.swing.JLabel) {
+                c.setPreferredSize(new java.awt.Dimension(44, 22));
+            } else if (c instanceof Container inner) {
+                fixSizes(inner);
+            }
+        }
+        root.invalidate();
     }
 
     /** The chat's input: its one editable text area. */

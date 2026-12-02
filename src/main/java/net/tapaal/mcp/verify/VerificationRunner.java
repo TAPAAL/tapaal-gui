@@ -1008,7 +1008,7 @@ public final class VerificationRunner implements TraceSource {
         if (run.batch != null) return "run " + run.id + ": " + run.batch.summary();
         List<String> parts = new ArrayList<>();
         for (QueryOutcome o : run.outcomes()) {
-            String what = o.status() == QueryOutcome.Status.FINISHED ? o.result() : o.status().name().toLowerCase();
+            String what = o.status() == QueryOutcome.Status.FINISHED ? o.result() : o.status().name().toLowerCase(java.util.Locale.ROOT);
             parts.add(o.queryUid() + " " + what);
         }
         String text = String.join(", ", parts.size() > 4 ? parts.subList(0, 4) : parts) + (parts.size() > 4 ? ", ..." : "");

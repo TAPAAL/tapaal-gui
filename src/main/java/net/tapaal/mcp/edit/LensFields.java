@@ -715,7 +715,7 @@ final class LensFields {
     }
 
     private static String normalized(String name) {
-        return name.replace(" ", "").replace("_", "").toLowerCase();
+        return name.replace(" ", "").replace("_", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     private static void checkParameters(String type, List<String> names, double[] v) throws ToolException {

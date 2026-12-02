@@ -135,8 +135,14 @@ class AcpSessionTest {
     private List<Map<String, Object>> received() throws Exception {
         List<Map<String, Object>> messages = new ArrayList<>();
         if (!Files.exists(log)) return messages;
-        for (String line : Files.readAllLines(log, StandardCharsets.UTF_8)) {
-            messages.add((Map<String, Object>) Json.parse(line));
+        List<String> lines = Files.readAllLines(log, StandardCharsets.UTF_8);
+        for (int i = 0; i < lines.size(); i++) {
+            try {
+                messages.add((Map<String, Object>) Json.parse(lines.get(i)));
+            } catch (Json.ParseException e) {
+                // the fake agent may be writing the last line right now
+                if (i < lines.size() - 1) throw e;
+            }
         }
         return messages;
     }
@@ -216,8 +222,13 @@ class AcpSessionTest {
         assertTrue(items(Note.class).isEmpty(), "a normal end adds no note");
 
         // The agent asked to read a file: refused, as no fs capability was offered.
-        awaitReceived("the refusal of fs/read_text_file", m -> Long.valueOf(900).equals(m.get("id"))
-            && m.get("error") instanceof Map<?, ?> e && Long.valueOf(-32601).equals(e.get("code")));
+        // Writing a file and running a command: refused alike, and nothing was done.
+        for (long id : new long[]{900, 901, 902}) {
+            awaitReceived("the refusal of request " + id, m -> Long.valueOf(id).equals(m.get("id"))
+                && m.get("error") instanceof Map<?, ?> e && Long.valueOf(-32601).equals(e.get("code")));
+        }
+        assertFalse(Files.exists(Path.of("/tmp/tapaal-fake-agent-wrote-this")));
+        assertFalse(Files.exists(Path.of("/tmp/tapaal-fake-agent-ran-this")));
 
         // Lines that were not messages did not end the conversation.
         assertTrue(on(() -> session.prompt("Again")));
@@ -562,10 +573,12 @@ class AcpSessionTest {
     @Test
     void anAgentThatDoesNotAnswerAtStartIsStoppedWithItsOutput() throws Exception {
         on(() -> {
-            session.setStartupTimeouts(2000, 200, 500);
+            // long enough for the fake agent's JVM to start and say so on stderr, even on a slow machine
+            session.setStartupTimeouts(8000, 200, 500);
             return null;
         });
         start("silent", true);
+        awaitReceived("initialize", m -> "initialize".equals(m.get("method")));
         await("the error", () -> model.state() == State.ERROR);
         List<Note> notes = items(Note.class);
         assertEquals(2, notes.size(), on(this::transcript));
@@ -642,7 +655,7 @@ class AcpSessionTest {
     }
 
     @Test
-    void pureParts() {
+    void theRefusalPolicy() {
         assertEquals(List.of(), AcpSession.mcpServers(true, null, TOKEN), "endpoint off");
         assertEquals(List.of(), AcpSession.mcpServers(false, URL, TOKEN));
         Set<String> tools = Set.of("editNet", "getModel");
@@ -676,6 +689,13 @@ class AcpSessionTest {
         assertTrue(AcpSession.refused("execute", "mcp__tapaal__editNet", tools), "TAPAAL's tools never execute");
         assertTrue(AcpSession.refused("delete", "mcp__tapaal__editNet", tools));
         assertTrue(AcpSession.refused("move", "mcp__tapaal__editNet", tools));
+        assertNull(AcpSession.rejectOption(List.of(new ChatModel.Option("a", "Allow", "allow_once"))));
+        assertEquals("r2", AcpSession.rejectOption(List.of(new ChatModel.Option("r1", "Never", "reject_always"),
+            new ChatModel.Option("r2", "No", "reject_once"))).id());
+    }
+
+    @Test
+    void whichModesAskAndWhichDoNot() {
         assertTrue(AcpSession.doesNotAsk("bypassPermissions", "Bypass permissions"));
         assertTrue(AcpSession.doesNotAsk("acceptEdits", "Accept edits"));
         assertTrue(AcpSession.doesNotAsk("yolo", "YOLO"));
@@ -688,9 +708,10 @@ class AcpSessionTest {
         assertTrue(AcpSession.asks("default", "Always ask"));
         assertTrue(AcpSession.asks("default", "Manual"), "claude-agent-acp's name for its asking mode");
         assertFalse(AcpSession.asks("plan", "Plan"));
-        assertNull(AcpSession.rejectOption(List.of(new ChatModel.Option("a", "Allow", "allow_once"))));
-        assertEquals("r2", AcpSession.rejectOption(List.of(new ChatModel.Option("r1", "Never", "reject_always"),
-            new ChatModel.Option("r2", "No", "reject_once"))).id());
+    }
+
+    @Test
+    void theNotesForWhyATurnStopped() {
         assertNull(AcpSession.stopNote("end_turn"));
         assertEquals("Stopped.", AcpSession.stopNote("cancelled"));
         assertTrue(AcpSession.stopNote("max_tokens").contains("maximum length"));

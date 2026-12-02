@@ -579,7 +579,7 @@ public final class NetSummary {
                 fields.add("weight " + weight.nameForSaving(true));
             }
             if (firingMode != null && !firingMode.equals(new RandomFiringMode().toString())) {
-                fields.add("firing " + firingMode.toLowerCase());
+                fields.add("firing " + firingMode.toLowerCase(java.util.Locale.ROOT));
             }
         }
         return fields;

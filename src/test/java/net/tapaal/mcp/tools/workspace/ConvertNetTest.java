@@ -106,6 +106,32 @@ class ConvertNetTest {
     }
 
     @Test
+    void convertNetAndMergeComponentsLeaveEveryOpenTabUnchanged() throws Exception {
+        call("openNet", Map.of("example", "intro-example.tapn"));
+        call("openNet", Map.of("example", "alternating-bit-protocol-components.tapn"));
+        call("openNet", Map.of("example", "cpn-packet.tapn"));
+        List<PetriNetTab> open = List.copyOf(ws.tabs);
+        List<String> before = saved(open);
+
+        call("selectTab", Map.of("tab", "intro-example"));
+        call("convertNet", Map.of("timed", false));
+        call("selectTab", Map.of("tab", "alternating-bit-protocol-components"));
+        call("mergeComponents", Map.of());
+        assertEquals(open.size() + 2, ws.tabs.size(), "two new tabs");
+        assertEquals(before, saved(open), "the tabs that were open are exactly as they were");
+        for (PetriNetTab tab : open) assertFalse(tab.getNetChanged(), tab.getTabTitle());
+    }
+
+    /** Each tab's net, drawing and queries as TAPAAL saves them, with the element counts. */
+    private static List<String> saved(List<PetriNetTab> tabs) throws Exception {
+        return TestTabs.onEdt(() -> {
+            List<String> out = new java.util.ArrayList<>();
+            for (PetriNetTab tab : tabs) out.add(TestTabs.snapshot(tab) + net.tapaal.mcp.model.NetDocument.fromTab(tab).toXml());
+            return out;
+        });
+    }
+
+    @Test
     void timedAddsTime() throws Exception {
         String answer = convert("home-construction.tapn", Map.of("timed", true));
         assertTrue(answer.startsWith("Net: home-construction-timed.tapn\n"), answer);

@@ -117,6 +117,9 @@ class McpServerControllerTest {
             assertEquals(200, status(c.url(), fresh));
         } finally {
             c.stop();
+            // the saved token as it was (the test preferences node, see Preferences.NODE_PROPERTY)
+            java.util.prefs.Preferences.userRoot().node(System.getProperty(Preferences.NODE_PROPERTY, "tapaal-test")).node("agent")
+                .put("agentEndpoint.token", old);
         }
     }
 

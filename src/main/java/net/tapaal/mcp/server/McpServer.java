@@ -425,7 +425,10 @@ public final class McpServer {
 
     // ---- Tool calls ----
 
-    /** Runs the tool call and records it in the activity log (with no token in what is recorded). */
+    /**
+     * Runs the tool call and records it in the activity log (with no token in what is recorded); an error answer has the
+     * token masked too.
+     */
     ToolResult callTool(String name, Object arguments) {
         long startedAt = System.currentTimeMillis();
         long[] began = {0};
@@ -434,6 +437,10 @@ public final class McpServer {
         ToolResult result = null;
         try {
             result = runTool(name, arguments, began);
+            // an error may quote what it was given, e.g. a path or text holding the token: never send the token back
+            if (result != null && result.isError() && result.text() != null && result.text().contains(token)) {
+                result = ToolResult.error(redact(result.text()));
+            }
             return result;
         } finally {
             if (outer == null) CALLING.remove(); else CALLING.set(outer);

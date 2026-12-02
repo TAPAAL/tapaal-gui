@@ -204,6 +204,10 @@ public final class FakeAcpAgent {
             Map.of("sessionId", "another-session", "update", chunk("agent_message_chunk", "x", "not for you"))));
         send(Map.of("jsonrpc", "2.0", "id", 900, "method", "fs/read_text_file", "params",
             Map.of("sessionId", sessionId, "path", "/etc/hosts")));
+        send(Map.of("jsonrpc", "2.0", "id", 901, "method", "fs/write_text_file", "params",
+            Map.of("sessionId", sessionId, "path", "/tmp/tapaal-fake-agent-wrote-this", "content", "x")));
+        send(Map.of("jsonrpc", "2.0", "id", 902, "method", "terminal/create", "params",
+            Map.of("sessionId", sessionId, "command", "touch", "args", java.util.List.of("/tmp/tapaal-fake-agent-ran-this"))));
         update(chunk("agent_message_chunk", "m2", "Second message"));
         endTurn("end_turn");
     }
