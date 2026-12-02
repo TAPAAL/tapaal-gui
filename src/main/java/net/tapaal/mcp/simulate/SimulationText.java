@@ -95,6 +95,12 @@ final class SimulationText {
                         + "), and goToStep or fire and delay along it continue it. " : ". "));
             out.append("fire and delay only follow its next step; randomSteps is refused while it is loaded; to simulate freely call "
                 + "stopSimulation, then startSimulation without trace.\n");
+            String shown = SimulatingTools.shownTraceName(tab);
+            if (shown != null) {
+                out.append("Loaded traces (one per trace of the HyperLTL query): ")
+                    .append(SimulatingTools.tracesText(animator.getTraceMap(), shown))
+                    .append("; goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n");
+            }
         } else if (animator.isDisplayingUntimedTrace()) {
             out.append("An untimed trace is loaded (the user loaded it); fire follows it, and a firing that does not is refused.\n");
         } else if (now < history.size()) {

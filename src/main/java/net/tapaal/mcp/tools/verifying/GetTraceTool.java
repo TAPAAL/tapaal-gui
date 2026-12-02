@@ -1,5 +1,6 @@
 package net.tapaal.mcp.tools.verifying;
 
+import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
@@ -30,7 +31,9 @@ public final class GetTraceTool {
         + "it changed. "
         + "Each page starts with the full marking; full=true shows the full marking after every step. "
         + "Without runId it uses the query's latest finished run. For a workflow analysis (analyzeWorkflow), give the "
-        + "trace's name as query (soundness, minimumDuration, strongSoundness or maximumDuration) and the run as runId.";
+        + "trace's name as query (soundness, minimumDuration, strongSoundness or maximumDuration) and the run as runId. "
+        + "A HyperLTL query has one trace per trace of the query (T1, T2, ...): without traceName each is shown in turn "
+        + "(the same page of each), with traceName only that one.";
 
     private static final String SCHEMA = "{\"type\": \"object\", \"properties\": {"
         + "\"query\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name; for a workflow analysis "
@@ -40,7 +43,8 @@ public final class GetTraceTool {
         + "\"pageSize\": {\"type\": \"integer\", \"minimum\": 1, \"maximum\": " + TraceText.MAX_PAGE_SIZE + ", \"default\": "
         + TraceText.DEFAULT_PAGE_SIZE + ", \"description\": \"Steps per page.\"}, "
         + "\"full\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Show the full marking after every step, "
-        + "not only the places that changed.\"}}, "
+        + "not only the places that changed.\"}, "
+        + "\"traceName\": {\"type\": \"string\", \"description\": \"HyperLTL: the trace to show (like T2); default all of them.\"}}, "
         + "\"required\": [\"query\"], \"additionalProperties\": false}";
 
     private GetTraceTool() {}
@@ -63,6 +67,7 @@ public final class GetTraceTool {
         int page = args.get("page") == null ? 0 : ((Number) args.get("page")).intValue();
         int pageSize = args.get("pageSize") == null ? TraceText.DEFAULT_PAGE_SIZE : ((Number) args.get("pageSize")).intValue();
         boolean full = Boolean.TRUE.equals(args.get("full"));
+        String traceName = (String) args.get("traceName");
 
         if (runId != null && traces != null && VerifyingTools.WORKFLOW_TRACES.contains(ref) && traces.isWorkflowAnalysis(runId)) {
             // a trace of a workflow analysis run, which verified no query of the net; in other runs the name is a query's
@@ -113,7 +118,32 @@ public final class GetTraceTool {
         // A run verifies a copy of the net made when it started, with the same uids as the user's net
         IdSource traceIds = outcome.traceOnUnfoldedNet() ? null
             : outcome.traceNetwork() == doc.network() ? ids : IdSource.forNetwork(outcome.traceNetwork());
-        return TraceText.render(outcome, traceIds, page, pageSize, full);
+        if (!outcome.hasTraces()) {
+            if (traceName != null) {
+                throw new ToolException(uid + " has a single trace (traceName is for the several traces of a HyperLTL query); leave out traceName.");
+            }
+            return TraceText.render(outcome, traceIds, page, pageSize, full);
+        }
+        Map<String, TAPNNetworkTrace> all = outcome.traces();
+        String names = String.join(", ", all.keySet());
+        if (traceName != null) {
+            TAPNNetworkTrace t = all.get(traceName.strip());
+            if (t == null) throw new ToolException(uid + " has no trace " + traceName.strip() + "; its traces are " + names + ".");
+            return "Trace " + traceName.strip() + " (one of the " + all.size() + " traces " + names + "):\n"
+                + TraceText.render(outcome.withTrace(t), traceIds, page, pageSize, full);
+        }
+        StringBuilder out = new StringBuilder(uid + " has " + all.size() + " traces, one per trace of the HyperLTL query: " + names
+            + ". getTrace with traceName shows one of them.\n");
+        int i = 0;
+        for (Map.Entry<String, TAPNNetworkTrace> e : all.entrySet()) {
+            out.append("\nTrace ").append(e.getKey()).append(" (").append(++i).append(" of ").append(all.size()).append("):\n");
+            try {
+                out.append(TraceText.render(outcome.withTrace(e.getValue()), traceIds, page, pageSize, full));
+            } catch (ToolException noPage) {
+                out.append(noPage.getMessage()).append('\n');
+            }
+        }
+        return out.toString();
     }
 
     /** Why a finished verification has no trace. */

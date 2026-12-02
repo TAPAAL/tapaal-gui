@@ -95,13 +95,17 @@ public final class SimulatingTools {
                     + "itself. Optionally loads the trace of a query the agent verified (trace: the query; runId: which run, default "
                     + "its latest), which then can be followed with goToStep; for a workflow analysis (analyzeWorkflow), trace is the "
                     + "trace's name (soundness, minimumDuration, strongSoundness, maximumDuration) and runId the run, as the "
-                    + "workflow dialog's Show trace does. tokenChoice sets which tokens firings consume "
+                    + "workflow dialog's Show trace does. A HyperLTL query has one trace per trace of the query: all are loaded, as "
+                    + "TAPAAL does after verifying, the first (or traceName) shown and the others offered by the simulator's "
+                    + "\"Select a trace\" box; goToStep traceName switches. tokenChoice sets which tokens firings consume "
                     + "(default oldest). In simulation mode already, it only sets tokenChoice and loads the trace if given. "
                     + "Answers with the state (see getSimulationState). Edits are refused while simulating. " + STOP_RULE,
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"trace\": {\"type\": \"string\", \"description\": \"Query id (like q1) or name whose verification trace to "
                     + "load; for a workflow analysis run, the trace's name.\"}, "
                     + "\"runId\": {\"type\": \"string\", \"description\": \"The run (like r3) whose trace to load; default: the query's latest finished run.\"}, "
+                    + "\"traceName\": {\"type\": \"string\", \"description\": \"HyperLTL: which of the query's traces to show first "
+                    + "(like T2); default the first, as TAPAAL. All are loaded.\"}, "
                     + "\"tokenChoice\": {\"type\": \"string\", \"enum\": [\"oldest\", \"youngest\", \"random\"], \"description\": "
                     + "\"Which tokens a firing consumes when it can choose; default oldest.\"}}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE, args -> startSimulation(workspace, traces, args)),
@@ -149,10 +153,13 @@ public final class SimulatingTools {
             new Tool("goToStep", GROUP,
                 "Goes to a step of the simulation history (0 = the initial marking), back or forward, as clicking it in the "
                     + "simulator's history does; with a loaded trace, forward follows the trace, and past its listed steps continues a "
-                    + "trace that repeats a loop or delays forever. Answers with the state.",
+                    + "trace that repeats a loop or delays forever. With several loaded traces (a HyperLTL query's, one per trace "
+                    + "of the query), traceName shows another of them, as the simulator's \"Select a trace\" box does (first, then "
+                    + "step if given). Give step, traceName or both. Answers with the state.",
                 "{\"type\": \"object\", \"properties\": {\"step\": {\"type\": \"integer\", \"minimum\": 0, \"description\": "
-                    + "\"The step to go to.\"}}, \"required\": [\"step\"], \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> goToStep(tab, ((Number) args.get("step")).intValue()))),
+                    + "\"The step to go to.\"}, \"traceName\": {\"type\": \"string\", \"description\": \"The loaded trace to show "
+                    + "(like T2), when several are loaded.\"}}, \"additionalProperties\": false}",
+                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> goToStepOrTrace(tab, args))),
             new Tool("getSimulationState", GROUP,
                 "The simulator's current state: the step and global time, the marking (token ages; colors), the transitions "
                     + "enabled now (colored: with valid bindings) and after a delay, how much time can pass, whether a loaded "
@@ -257,19 +264,42 @@ public final class SimulatingTools {
 
         // Everything that can be refused is checked before entering simulation mode.
         TAPNNetworkTrace trace = null;
+        Map<String, TAPNNetworkTrace> traceMap = null;
+        String traceName = (String) args.get("traceName");
         String traceLine = null;
         if (args.get("trace") != null) {
             checkNoRandomSimulation();
             QueryOutcome outcome = outcome(tab, traces, (String) args.get("trace"), (String) args.get("runId"));
             NetworkMarking initial = entering ? tab.network().marking() : animator.getInitialMarking();
-            trace = userTrace(tab, outcome, initial);
-            check(tab, outcome, trace, initial);
-            int n = trace.length();
-            traceLine = "Loaded the trace of " + outcome.queryUid() + " \"" + outcome.queryName() + "\" (run " + outcome.runId()
-                + (outcome.result() == null ? "" : ", " + outcome.result()) + "): " + n + (n == 1 ? " step" : " steps")
-                + "; goToStep follows it.\n";
-        } else if (args.get("runId") != null) {
-            throw new ToolException("runId needs trace: the query whose trace to load.");
+            String of = outcome.queryUid() + " \"" + outcome.queryName() + "\" (run " + outcome.runId()
+                + (outcome.result() == null ? "" : ", " + outcome.result()) + ")";
+            if (outcome.hasTraces()) {
+                // as TAPAAL's RunVerification: all traces, the first shown, the others in the "Select a trace" box
+                traceMap = new LinkedHashMap<>();
+                for (Map.Entry<String, TAPNNetworkTrace> e : outcome.traces().entrySet()) {
+                    QueryOutcome one = outcome.withTrace(e.getValue());
+                    TAPNNetworkTrace t = userTrace(tab, one, initial);
+                    check(tab, one, t, initial);
+                    traceMap.put(e.getKey(), t);
+                }
+                if (traceName != null && !traceMap.containsKey(traceName.strip())) {
+                    throw new ToolException(outcome.queryUid() + " has no trace " + traceName.strip() + "; its traces are "
+                        + String.join(", ", traceMap.keySet()) + ".");
+                }
+                trace = traceMap.values().iterator().next();
+                traceLine = "Loaded the " + traceMap.size() + " traces of " + of + ", one per trace of the HyperLTL query: ";
+            } else {
+                if (traceName != null) {
+                    throw new ToolException(outcome.queryUid() + " has a single trace (traceName is for the several traces of a "
+                        + "HyperLTL query); leave out traceName.");
+                }
+                trace = userTrace(tab, outcome, initial);
+                check(tab, outcome, trace, initial);
+                int n = trace.length();
+                traceLine = "Loaded the trace of " + of + ": " + n + (n == 1 ? " step" : " steps") + "; goToStep follows it.\n";
+            }
+        } else if (args.get("runId") != null || traceName != null) {
+            throw new ToolException((args.get("runId") != null ? "runId" : "traceName") + " needs trace: the query whose trace to load.");
         }
 
         StringBuilder out = new StringBuilder();
@@ -296,7 +326,12 @@ public final class SimulatingTools {
             if (choice != null) animator.setFiringmode(capitalized(choice));
             out.append("Already in simulation mode").append(trace == null ? "; nothing else changed" : "").append(".\n");
         }
-        if (trace != null) {
+        if (traceMap != null) {
+            animator.setTrace(trace, traceMap);
+            String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : selectTrace(tab, traceName.strip());
+            out.append(traceLine).append(tracesText(traceMap, shownTraceName(tab))).append(". goToStep follows the shown one, and "
+                + "goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n").append(switched);
+        } else if (trace != null) {
             animator.setTrace(trace);
             out.append(traceLine);
         }
@@ -1003,6 +1038,64 @@ public final class SimulatingTools {
     }
 
     // ---- goToStep / randomSteps ----
+
+    private static String goToStepOrTrace(PetriNetTab tab, Map<String, Object> args) throws ToolException {
+        Object step = args.get("step");
+        String name = (String) args.get("traceName");
+        if (step == null && name == null) throw new ToolException("Give step, traceName or both.");
+        if (name == null) return goToStep(tab, ((Number) step).intValue());
+        String switched = selectTrace(tab, name.strip());
+        if (step == null) return switched + new SimulationText(tab).state();
+        return switched + goToStep(tab, ((Number) step).intValue());
+    }
+
+    // ---- several traces (HyperLTL) ----
+
+    /** The name of the loaded trace the simulator shows, when several are loaded (its "Select a trace" box), else null. */
+    static String shownTraceName(PetriNetTab tab) {
+        Map<String, TAPNNetworkTrace> map = tab.getAnimator().getTraceMap();
+        if (map == null || map.size() < 2 || tab.getAnimationController() == null) return null;
+        Object selected = tab.getAnimationController().getTraceBox().getSelectedItem();
+        return selected == null ? null : selected.toString();
+    }
+
+    /**
+     * Shows the loaded trace {@code name}, as picking it in the simulator's "Select a trace" box does (the box's own
+     * listener switches the trace, so the box and the simulator agree). Refused, with the reason, when it would make
+     * TAPAAL show an error dialog. Answers with a line saying what happened.
+     */
+    static String selectTrace(PetriNetTab tab, String name) throws ToolException {
+        Animator animator = tab.getAnimator();
+        Map<String, TAPNNetworkTrace> map = animator.getTraceMap();
+        if (map == null || map.size() < 2) {
+            throw new ToolException("Only one trace is loaded, so there is no other to show; traceName is for the several traces "
+                + "of a HyperLTL query (startSimulation with its trace, or importTrace of a file with several).");
+        }
+        TAPNNetworkTrace trace = map.get(name);
+        if (trace == null) throw new ToolException("There is no loaded trace " + name + "; the loaded traces are " + String.join(", ", map.keySet()) + ".");
+        if (name.equals(shownTraceName(tab))) return "Trace " + name + " is shown already.\n";
+        Misfit misfit = misfit(tab, trace, animator.getInitialMarking());
+        if (misfit != null) {
+            throw new ToolException("Trace " + name + " does not fit the net as it is now: step " + misfit.step() + " fails"
+                + (misfit.reason() == null || misfit.reason().isBlank() ? "" : " (" + misfit.reason() + ")") + ".");
+        }
+        checkNoRandomSimulation();
+        tab.getAnimationController().getTraceBox().setSelectedItem(name); // its listener calls animator.switchTrace
+        if (!name.equals(shownTraceName(tab)) || !tab.isInAnimationMode()) {
+            throw new ToolException("TAPAAL did not switch to trace " + name + ".");
+        }
+        return "Showing trace " + name + " (of " + String.join(", ", map.keySet()) + ").\n";
+    }
+
+    /** "T1 (5 steps, shown), T2 (3 steps)". */
+    static String tracesText(Map<String, TAPNNetworkTrace> traces, String shown) {
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, TAPNNetworkTrace> e : traces.entrySet()) {
+            int n = e.getValue().length();
+            parts.add(e.getKey() + " (" + n + (n == 1 ? " step" : " steps") + (e.getKey().equals(shown) ? ", shown" : "") + ")");
+        }
+        return String.join(", ", parts);
+    }
 
     private static String goToStep(PetriNetTab tab, int step) throws ToolException {
         Animator animator = tab.getAnimator();

@@ -4,6 +4,10 @@ import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * The outcome of verifying one query in an agent verification run. Contract for phase 3: produced by the
  * verification runner, read by verifyQueries/getVerificationResults and by getTrace.
@@ -21,6 +25,8 @@ import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
  * @param initialMarking the marking the trace starts from (copied when the run started)
  * @param traceOnUnfoldedNet true when the trace refers to an unfolded copy rather than the user's net
  * @param error          a plain explanation when status is ERROR, else null
+ * @param traces         for a HyperLTL query, its traces by trace name in TAPAAL's order (the first is {@code trace}),
+ *                       as TAPAAL's simulator offers them in its "Select a trace" box; null for a single trace
  */
 public record QueryOutcome(
     String runId,
@@ -34,7 +40,30 @@ public record QueryOutcome(
     TimedArcPetriNetNetwork traceNetwork,
     NetworkMarking initialMarking,
     boolean traceOnUnfoldedNet,
-    String error
+    String error,
+    Map<String, TAPNNetworkTrace> traces
 ) {
     public enum Status { QUEUED, RUNNING, FINISHED, ERROR, STOPPED }
+
+    /** An outcome with a single trace (or none). */
+    public QueryOutcome(String runId, String queryUid, String queryName, Status status, String result, long millis, String stats,
+                        TAPNNetworkTrace trace, TimedArcPetriNetNetwork traceNetwork, NetworkMarking initialMarking,
+                        boolean traceOnUnfoldedNet, String error) {
+        this(runId, queryUid, queryName, status, result, millis, stats, trace, traceNetwork, initialMarking, traceOnUnfoldedNet, error, null);
+    }
+
+    public QueryOutcome {
+        traces = traces == null || traces.isEmpty() ? null : Collections.unmodifiableMap(new LinkedHashMap<>(traces));
+    }
+
+    /** Whether the query has several traces (HyperLTL: one per trace name). */
+    public boolean hasTraces() {
+        return traces != null && traces.size() > 1;
+    }
+
+    /** This outcome with {@code t} as its trace (one of {@link #traces}), for code that reads one trace. */
+    public QueryOutcome withTrace(TAPNNetworkTrace t) {
+        return new QueryOutcome(runId, queryUid, queryName, status, result, millis, stats, t, traceNetwork, initialMarking,
+            traceOnUnfoldedNet, error, traces);
+    }
 }

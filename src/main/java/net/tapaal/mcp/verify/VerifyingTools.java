@@ -666,7 +666,12 @@ public final class VerifyingTools {
             case ERROR -> "error: " + o.error();
             case FINISHED -> {
                 String details = String.format(java.util.Locale.ROOT, "%.2f s", o.millis() / 1000.0) + (o.stats() == null ? "" : "; " + o.stats());
-                yield o.result() + " (" + details + ")" + (o.trace() != null ? "; trace available (getTrace " + o.queryUid() + ")" : "");
+                String traces = o.hasTraces()
+                    ? "; " + o.traces().size() + " traces available, one per trace of the query: " + String.join(", ", o.traces().keySet())
+                        + " (getTrace " + o.queryUid() + " shows them, traceName one of them; startSimulation trace " + o.queryUid()
+                        + " loads them all)"
+                    : o.trace() != null ? "; trace available (getTrace " + o.queryUid() + ")" : "";
+                yield o.result() + " (" + details + ")" + traces;
             }
         };
     }

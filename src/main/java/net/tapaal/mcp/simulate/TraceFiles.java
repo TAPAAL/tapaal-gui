@@ -54,7 +54,8 @@ public final class TraceFiles {
                 "Answers with a trace in TAPAAL's trace file format (.trc: the XML of the verification engines' traces), made "
                     + "by TAPAAL's Export trace: without query, the simulator's current trace (its whole history, or the loaded "
                     + "traces), as the simulator's Export trace writes it; with query (and runId), the trace getTrace shows for "
-                    + "that query or workflow analysis, on the net as it is now. The text is NOT saved anywhere: the user can "
+                    + "that query or workflow analysis, on the net as it is now (a HyperLTL query's traces all, by name, in one "
+                    + "<trace-list>). The text is NOT saved anywhere: the user can "
                     + "save it, and importTrace loads it back into the simulator. An export longer than "
                     + ExportTool.MAX_CHARACTERS + " characters is refused with its size.",
                 "{\"type\": \"object\", \"properties\": {"
@@ -81,14 +82,19 @@ public final class TraceFiles {
                     + "only while they are loaded; one that does not fit then ends the simulation). Refused while TAPAAL's own "
                     + "random simulation runs. The trace replaces the simulation's history, which TAPAAL's "
                     + "Import trace asks the user about: ask the user before replacing a run they made. Then goToStep follows "
-                    + "the trace. Answers with the trace's length and the state.",
+                    + "the trace. A file with several traces (a <trace-list>, e.g. of a HyperLTL query) loads them all, as "
+                    + "TAPAAL does: the first (or traceName) is shown and the simulator's \"Select a trace\" box offers the others; "
+                    + "goToStep traceName switches. Answers with the trace's length and the state.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"text\": {\"type\": \"string\", \"description\": \"The trace file's text: <trace> (or <trace-list>) with "
                     + "<transition> and <delay> steps.\"}, "
-                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a trace file to read instead.\"}}, "
+                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a trace file to read instead.\"}, "
+                    + "\"traceName\": {\"type\": \"string\", \"description\": \"Of a file with several traces, the one to show first "
+                    + "(its name attribute, like T2); default the first.\"}}, "
                     + "\"additionalProperties\": false}",
                 ThreadMark.ENGINE, args -> {
                     String text = (String) args.get("text");
+                    String traceName = args.get("traceName") == null ? null : ((String) args.get("traceName")).strip();
                     String path = (String) args.get("path");
                     // The file is read off the EDT (a slow disk must not freeze TAPAAL); a refusal is answered with the net's name.
                     String read = null;
@@ -106,7 +112,7 @@ public final class TraceFiles {
                         String header = header(tab);
                         try {
                             if (refusal != null) throw refusal;
-                            return ToolResult.ok(header + importTrace(tab, content, path));
+                            return ToolResult.ok(header + importTrace(tab, content, path, traceName));
                         } catch (ToolException e) {
                             throw new ToolException(header + e.getMessage());
                         }
@@ -145,19 +151,28 @@ public final class TraceFiles {
             QueryOutcome outcome = SimulatingTools.outcome(tab, source, query, runId);
             // In simulation mode the net's marking is the simulated one; the trace starts from the initial marking.
             initial = tab.isInAnimationMode() ? animator.getInitialMarking() : tab.network().marking();
-            loaded = SimulatingTools.userTrace(tab, outcome, initial);
-            for (TAPNNetworkTraceStep step : loaded) {
-                if (step instanceof TAPNNetworkColoredTransitionStep colored && colored.getMarking() == null) {
-                    throw new ToolException("The trace of " + outcome.queryUid() + " gives the bindings of its firings but not the "
-                        + "markings after them, which TAPAAL's trace format holds; load it into the simulator with startSimulation "
-                        + "trace " + outcome.queryUid() + " (which computes them), then call exportTrace without query.");
+            // a HyperLTL query's traces all, by name, as TAPAAL's Export trace writes the traces loaded together
+            Map<String, TAPNNetworkTrace> outcomeTraces = outcome.hasTraces() ? outcome.traces() : Map.of("T1", outcome.trace());
+            loaded = null;
+            for (Map.Entry<String, TAPNNetworkTrace> e : outcomeTraces.entrySet()) {
+                TAPNNetworkTrace t = SimulatingTools.userTrace(tab, outcome.withTrace(e.getValue()), initial);
+                for (TAPNNetworkTraceStep step : t) {
+                    if (step instanceof TAPNNetworkColoredTransitionStep colored && colored.getMarking() == null) {
+                        throw new ToolException("The trace of " + outcome.queryUid() + " gives the bindings of its firings but not the "
+                            + "markings after them, which TAPAAL's trace format holds; load it into the simulator with startSimulation "
+                            + "trace " + outcome.queryUid() + " (which computes them), then call exportTrace without query.");
+                    }
                 }
+                traces.put(e.getKey(), t);
+                if (loaded == null) loaded = t;
             }
-            traces.put("T1", loaded);
             steps = 0;
             for (TAPNNetworkTraceStep ignored : loaded) steps++;
-            what = "The trace of " + outcome.queryUid() + " \"" + outcome.queryName() + "\" (run " + outcome.runId()
-                + (outcome.result() == null ? "" : ", " + outcome.result()) + "; " + steps + (steps == 1 ? " step" : " steps") + ")";
+            String of = outcome.queryUid() + " \"" + outcome.queryName() + "\" (run " + outcome.runId()
+                + (outcome.result() == null ? "" : ", " + outcome.result());
+            what = outcome.hasTraces()
+                ? "The " + traces.size() + " traces of " + of + "; " + String.join(", ", traces.keySet()) + ")"
+                : "The trace of " + of + "; " + steps + (steps == 1 ? " step" : " steps") + ")";
         }
 
         List<String> notes = new ArrayList<>();
@@ -189,6 +204,11 @@ public final class TraceFiles {
      * @param path the file it was read from, or null
      */
     static String importTrace(PetriNetTab tab, String text, String path) throws ToolException {
+        return importTrace(tab, text, path, null);
+    }
+
+    /** @param traceName of a file with several traces, the one to show first; null for the first, as TAPAAL */
+    static String importTrace(PetriNetTab tab, String text, String path, String traceName) throws ToolException {
         if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.NOT_SIMULATING);
         String dialog = McpServer.visibleModalDialogTitle();
         if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
@@ -212,6 +232,10 @@ public final class TraceFiles {
         }
         NetworkMarking initial = animator.getInitialMarking();
         Map<String, TAPNNetworkTrace> all = parsed.value2();
+        if (traceName != null && (all.size() < 2 || !all.containsKey(traceName))) {
+            throw new ToolException(all.size() < 2 ? "The text has a single trace; leave out traceName."
+                : "The text has no trace " + traceName + "; its traces are " + String.join(", ", all.keySet()) + ".");
+        }
         for (Map.Entry<String, TAPNNetworkTrace> e : all.entrySet()) {
             SimulatingTools.Misfit misfit = SimulatingTools.misfit(tab, e.getValue(), initial);
             if (misfit != null) {
@@ -233,11 +257,19 @@ public final class TraceFiles {
         if (!tab.isInAnimationMode() || animator.getTrace() == null) {
             throw new ToolException("TAPAAL could not load the trace into the simulator.");
         }
+        String switched = traceName == null || traceName.equals(SimulatingTools.shownTraceName(tab)) ? ""
+            : SimulatingTools.selectTrace(tab, traceName);
         int n = animator.getActionHistory().size();
-        StringBuilder out = new StringBuilder("Imported a trace of " + n + (n == 1 ? " step" : " steps") + " from " + source);
-        if (all.size() > 1) out.append(" (the first of its ").append(all.size()).append(" traces: ").append(String.join(", ", all.keySet())).append(")");
+        StringBuilder out = new StringBuilder();
+        if (all.size() > 1) {
+            out.append("Imported ").append(all.size()).append(" traces from ").append(source).append(", as TAPAAL's Import trace does: ")
+                .append(SimulatingTools.tracesText(all, SimulatingTools.shownTraceName(tab)));
+        } else {
+            out.append("Imported a trace of ").append(n).append(n == 1 ? " step" : " steps").append(" from ").append(source);
+        }
         out.append(replaced > 0 ? "; it replaced the history of " + replaced + (replaced == 1 ? " step" : " steps") + "." : ".")
-            .append(" goToStep follows it.\n");
+            .append(all.size() > 1 ? " goToStep follows the shown one, and goToStep traceName shows another, as the simulator's "
+                + "\"Select a trace\" box does.\n" : " goToStep follows it.\n").append(switched);
         for (String note : notes) out.append("Note: ").append(note.strip().replaceAll("\\s+", " ")).append('\n');
         return out.append(new SimulationText(tab).state()).toString();
     }

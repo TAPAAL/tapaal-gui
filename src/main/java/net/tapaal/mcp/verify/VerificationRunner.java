@@ -60,6 +60,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -770,7 +771,7 @@ public final class VerificationRunner implements TraceSource {
                 run.worker = null;
             }
         }
-        run.set(i, toOutcome(run, queued, result, engine, messenger));
+        run.set(i, toOutcome(run, queued, query, result, engine, messenger));
     }
 
     /** Starts TAPAAL's verification worker for the query on the EDT; null when the run was stopped first. */
@@ -811,7 +812,8 @@ public final class VerificationRunner implements TraceSource {
         }
     }
 
-    private static QueryOutcome toOutcome(Run run, QueryOutcome queued, VerificationResult<TAPNNetworkTrace> result, ModelChecker engine, AgentMessenger messenger) {
+    private static QueryOutcome toOutcome(Run run, QueryOutcome queued, TAPNQuery query, VerificationResult<TAPNNetworkTrace> result,
+                                          ModelChecker engine, AgentMessenger messenger) {
         String uid = queued.queryUid();
         String name = queued.queryName();
         if (result == null) {
@@ -833,8 +835,29 @@ public final class VerificationRunner implements TraceSource {
             initial = traceNetwork.marking().clone();
             if (traceNetwork == run.network) addColoredMarkings(run, trace, initial);
         }
+        Map<String, TAPNNetworkTrace> traces = traces(result, query);
+        if (traces != null && traceNetwork == run.network) {
+            for (TAPNNetworkTrace t : traces.values()) if (t != trace) addColoredMarkings(run, t, initial);
+        }
         return new QueryOutcome(run.id, uid, name, QueryOutcome.Status.FINISHED, describe(result), result.verificationTime(),
-            stats(result, engine), trace, traceNetwork, initial, trace != null && traceNetwork != run.network, null);
+            stats(result, engine), trace, traceNetwork, initial, trace != null && traceNetwork != run.network, null, traces);
+    }
+
+    /**
+     * The traces of a HyperLTL query by trace name, as TAPAAL's RunVerification gives them to the simulator: those whose
+     * name the query names, in the engine's order; null when there is at most one. The first is shown, like
+     * {@code result.getTrace()}, which TAPAAL decomposes from the engine's first trace too.
+     */
+    static Map<String, TAPNNetworkTrace> traces(VerificationResult<TAPNNetworkTrace> result, TAPNQuery query) {
+        Map<String, TAPNNetworkTrace> all = result.getTraceMap();
+        // stochastic simulations have trace maps too; the agent tools keep their first trace, as before
+        if (all == null || result.getTrace() == null || query.getCategory() != TAPNQuery.QueryCategory.HyperLTL) return null;
+        Map<String, TAPNNetworkTrace> traces = new LinkedHashMap<>();
+        String text = query.getProperty().toString();
+        for (Map.Entry<String, TAPNNetworkTrace> e : all.entrySet()) {
+            if (e.getValue() != null && text.contains(e.getKey())) traces.put(e.getKey(), e.getValue());
+        }
+        return traces.size() > 1 ? traces : null;
     }
 
     /**

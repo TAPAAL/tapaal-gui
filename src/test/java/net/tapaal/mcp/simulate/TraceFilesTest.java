@@ -259,7 +259,7 @@ class TraceFilesTest {
         t.ok("stopSimulation", Map.of());
         t.ok("startSimulation", Map.of());
         String imported = t.ok("importTrace", args("text", list));
-        assertTrue(imported.contains("(the first of its 2 traces: T1, T2)"), imported);
+        assertTrue(imported.contains("Imported 2 traces from the text, as TAPAAL's Import trace does: T1 (8 steps, shown), T2 (8 steps)"), imported);
         assertTrue(t.ok("exportTrace", Map.of()).contains("<trace-list>"));
 
         // a new simulation: its own history, not the trace list loaded before
