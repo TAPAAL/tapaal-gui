@@ -70,4 +70,9 @@ class AgentTerminalTest {
         assertFalse(AgentActivityIndicator.showTerminal(true, true, false), "stopped by the user");
         assertFalse(AgentActivityIndicator.showTerminal(false, false, false), "endpoint off");
     }
+
+    @Test
+    void withNoNetOpenTheTerminalOpensInTheHomeFolder() {
+        assertEquals(new File(System.getProperty("user.home")), AgentTerminal.folder());
+    }
 }

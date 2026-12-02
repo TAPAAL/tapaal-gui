@@ -10,6 +10,8 @@ import java.util.function.Predicate;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
 
@@ -55,10 +57,16 @@ public final class AgentTerminal {
 
     /** The selected net's folder, or the home folder for a net that was never saved. */
     static File folder() {
-        PetriNetTab tab = TAPAALGUI.getCurrentTab();
-        File file = tab == null ? null : tab.getFile();
+        File home = new File(System.getProperty("user.home"));
+        PetriNetTab tab;
+        try {
+            tab = new GuiWorkspace().selectedTab();
+        } catch (ToolException noNetOpen) {
+            return home;
+        }
+        File file = tab.getFile();
         File parent = file == null ? null : file.getAbsoluteFile().getParentFile();
-        return parent != null && parent.isDirectory() ? parent : new File(System.getProperty("user.home"));
+        return parent != null && parent.isDirectory() ? parent : home;
     }
 
     /**
