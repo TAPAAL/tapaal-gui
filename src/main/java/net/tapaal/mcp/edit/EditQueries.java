@@ -54,8 +54,8 @@ public final class EditQueries {
         + "category? (untimed nets only: CTL (default), LTL or HyperLTL)}; update {query, text?, name?}; "
         + "delete {query}; move {query, and one of: to (0-based position in the list), before (a query), after (a query)}. "
         + "Refer to queries by id (q3) or name; a new query's \"as\" name works in later operations of the same call. Query "
-        + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !deadlock, "
-        + "or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
+        + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !(deadlock) - "
+        + "a negation needs parentheses: !(...) or not(...) -, or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
         + "the net may stand alone. HyperLTL (untimed nets, not games) quantifies named traces at the start, all A or "
         + "all E, and prefixes every place and transition with its trace; " + HYPER_NAMES + "; " + HYPER_OPERATORS + ", like A T1 (A T2 (G (T1.Sender.Buf = "
         + "T2.Sender.Buf))). Text is parsed and checked like in the query dialog: a parse error or an unknown place "
@@ -379,7 +379,7 @@ public final class EditQueries {
         try {
             property = ProblemCollector.parseQuery(doc.lens(), category, text);
         } catch (Throwable e) {
-            throw new ToolException("the query text `" + text + "` does not parse: " + message(e) + hyperHint(category));
+            throw new ToolException("the query text `" + text + "` does not parse: " + message(e) + hyperHint(category) + negationHint(text));
         }
         if (property == null) throw new ToolException("the query text is empty.");
         List<String> errors = ProblemCollector.queryTextErrors(doc, property, category);
@@ -390,6 +390,12 @@ public final class EditQueries {
     }
 
     /** For a HyperLTL query's parse error: a reminder of its names and operators, else "". */
+    /** For text with a negation without parentheses (CTL and timed queries need them): how to write it. */
+    static String negationHint(String text) {
+        return java.util.regex.Pattern.compile("(!|\\bnot\\b)\\s*(?!\\(|=)").matcher(text).find()
+            ? " A negation needs parentheses: !(deadlock), not(Sender.Buf > 2)." : "";
+    }
+
     static String hyperHint(TAPNQuery.QueryCategory category) {
         return category == TAPNQuery.QueryCategory.HyperLTL ? " (in HyperLTL " + HYPER_NAMES + "; " + HYPER_OPERATORS + ")" : "";
     }

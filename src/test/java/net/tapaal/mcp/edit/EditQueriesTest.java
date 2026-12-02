@@ -176,6 +176,13 @@ class EditQueriesTest {
                 + "{\"op\": \"add\", \"name\": \"Broken\", \"text\": \"EF ((IntroExample.P1\"}]}");
             assertTrue(error.startsWith("Nothing was changed: Operation 2 (add): the query text `EF ((IntroExample.P1` does not parse: "), error);
         });
+        TestTabs.runOnEdt(() -> {
+            String error = assertRefused(tab, "editQueries",
+                "{\"operations\": [{\"op\": \"add\", \"name\": \"Live\", \"text\": \"AG !deadlock\"}]}");
+            assertTrue(error.endsWith("A negation needs parentheses: !(deadlock), not(Sender.Buf > 2)."), error);
+            ok(tab, "{\"operations\": [{\"op\": \"add\", \"name\": \"Live\", \"text\": \"AG !(deadlock)\"}]}");
+        });
+        org.junit.jupiter.api.Assertions.assertEquals("", EditQueries.negationHint("EF (P1 != 2 and !(deadlock))"));
     }
 
     @Test
