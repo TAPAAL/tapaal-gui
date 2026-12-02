@@ -154,6 +154,14 @@ class HyperLtlTracesTest {
         assertTrue(t.ok("goToStep", "{\"traceName\": \"T2\", \"step\": 1}").contains("Trace T2 is shown already."));
         assertTrue(t.refused("goToStep", "{\"traceName\": \"T9\"}").contains("There is no loaded trace T9; the loaded traces are T1, T2."));
         assertTrue(t.refused("goToStep", "{}").contains("Give step, traceName or both."));
+        // a step the other trace does not have is refused before switching: nothing changes
+        TestTabs.runOnEdt(() -> tab.getAnimationController().getTraceBox().setSelectedItem("T1"));
+        int at = TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex());
+        String noStep = t.refused("goToStep", "{\"traceName\": \"T2\", \"step\": 5}");
+        assertTrue(noStep.contains("There is no step 5: the history has steps 0-2"), noStep);
+        assertEquals("T1", t.shown());
+        assertEquals(at, (int) TestTabs.onEdt(() -> tab.getAnimator().getCurrentMarkingIndex()));
+        assertEquals(1, t.steps());
 
         // the user picks a trace in the box: the state follows
         TestTabs.runOnEdt(() -> tab.getAnimationController().getTraceBox().setSelectedItem("T1"));
@@ -215,6 +223,42 @@ class HyperLtlTracesTest {
         String exported = withOutcome.ok("exportTrace", "{\"query\": \"" + q + "\"}");
         assertTrue(exported.contains("The 2 traces of " + q + " \"Hyper\" (run r1, satisfied; T1, T2) in TAPAAL's trace format"), exported);
         assertTrue(exported.contains("<trace-list>") && exported.contains("name=\"T2\""), exported);
+
+        // the outcome's trace is the first of its traces, the one TAPAAL shows first
+        QueryOutcome other = new QueryOutcome("r1", q, "Hyper", QueryOutcome.Status.FINISHED, "satisfied", 10, null,
+            traces.get("T2"), null, null, false, null, traces);
+        assertSame(traces.get("T2"), other.trace(), "a trace of the map stays");
+        QueryOutcome copy = new QueryOutcome("r1", q, "Hyper", QueryOutcome.Status.FINISHED, "satisfied", 10, null,
+            new dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace(-1), null, null, false, null, traces);
+        assertSame(traces.get("T1"), copy.trace(), "another trace object becomes the first of the map");
+
+        // a trace that no longer fits is refused by its name
+        withOutcome.ok("editNet", "{\"operations\": [{\"op\": \"update\", \"target\": \"Raf1Star\", \"tokens\": 0}, "
+            + "{\"op\": \"update\", \"target\": \"RKIP\", \"tokens\": 0}, {\"op\": \"update\", \"target\": \"MEKPP\", \"tokens\": 0}, "
+            + "{\"op\": \"update\", \"target\": \"ERK\", \"tokens\": 0}, {\"op\": \"update\", \"target\": \"RP\", \"tokens\": 0}]}");
+        String misfit = withOutcome.refused("startSimulation", "{\"trace\": \"" + q + "\"}");
+        assertTrue(misfit.matches("(?s).*The trace T1 of " + q + " \\(run r1\\) does not fit the net as it is now: step 1 fails.*"), misfit);
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+    }
+
+    @Test
+    void aWorkflowTraceTakesNoTraceName() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        var trace = new dk.aau.cs.model.tapn.simulation.TimedTAPNNetworkTrace(-1);
+        trace.add(new dk.aau.cs.model.tapn.simulation.TAPNNetworkTimeDelayStep(java.math.BigDecimal.ONE));
+        QueryOutcome workflow = TestTabs.onEdt(() -> new QueryOutcome("r2", "soundness", "Workflow soundness: counterexample",
+            QueryOutcome.Status.FINISHED, "not sound", -1, null, trace, tab.network(), tab.network().marking(), false, null));
+        TraceSource source = new TraceSource() {
+            @Override public Optional<QueryOutcome> latestFor(String uid) { return Optional.empty(); }
+            @Override public Optional<QueryOutcome> find(String runId, String uid) {
+                return runId.equals("r2") && uid.equals("soundness") ? Optional.of(workflow) : Optional.empty();
+            }
+            @Override public boolean isWorkflowAnalysis(String runId) { return runId.equals("r2"); }
+        };
+        Tools t = new Tools(tab, source);
+        assertTrue(t.ok("getTrace", "{\"query\": \"soundness\", \"runId\": \"r2\"}").contains("1 step"));
+        assertTrue(t.refused("getTrace", "{\"query\": \"soundness\", \"runId\": \"r2\", \"traceName\": \"T1\"}")
+            .contains("is a single trace (traceName is for the several traces of a HyperLTL query)"));
     }
 
     @Test

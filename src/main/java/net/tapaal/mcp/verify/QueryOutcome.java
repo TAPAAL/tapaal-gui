@@ -25,8 +25,9 @@ import java.util.Map;
  * @param initialMarking the marking the trace starts from (copied when the run started)
  * @param traceOnUnfoldedNet true when the trace refers to an unfolded copy rather than the user's net
  * @param error          a plain explanation when status is ERROR, else null
- * @param traces         for a HyperLTL query, its traces by trace name in TAPAAL's order (the first is {@code trace}),
- *                       as TAPAAL's simulator offers them in its "Select a trace" box; null for a single trace
+ * @param traces         for a HyperLTL query, its traces by trace name in TAPAAL's order, as TAPAAL's simulator offers
+ *                       them in its "Select a trace" box; null for a single trace. When set, {@code trace} is its first
+ *                       value: the trace TAPAAL shows first
  */
 public record QueryOutcome(
     String runId,
@@ -54,6 +55,7 @@ public record QueryOutcome(
 
     public QueryOutcome {
         traces = traces == null || traces.isEmpty() ? null : Collections.unmodifiableMap(new LinkedHashMap<>(traces));
+        if (traces != null && !(trace != null && traces.containsValue(trace))) trace = traces.values().iterator().next();
     }
 
     /** Whether the query has several traces (HyperLTL: one per trace name). */

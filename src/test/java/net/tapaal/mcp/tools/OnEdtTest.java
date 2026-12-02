@@ -85,4 +85,43 @@ class OnEdtTest {
         OnEdt.withHooks(unused, () -> "nothing on the EDT");
         assertFalse(unused.used());
     }
+
+    @Test
+    void aStartSimulationCancelledWhileQueuedDoesNotStartTheSimulation() throws Exception {
+        pipe.gui.petrinet.PetriNetTab tab = net.tapaal.mcp.edit.TestTabs.load("intro-example.tapn");
+        Tool start = null;
+        for (Tool t : net.tapaal.mcp.simulate.SimulatingTools.all(net.tapaal.mcp.edit.TestTabs.workspace(tab), () -> null)) {
+            if (t.name().equals("startSimulation")) start = t;
+        }
+        Tool startSimulation = start;
+        CountDownLatch edtBlocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        SwingUtilities.invokeLater(() -> {
+            edtBlocked.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        edtBlocked.await();
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try {
+                startSimulation.handler().call(java.util.Map.of());
+            } catch (Throwable t) {
+                thrown.set(t);
+            }
+        });
+        caller.start();
+        Thread.sleep(200);
+        caller.interrupt();
+        caller.join(5_000);
+        release.countDown();
+        SwingUtilities.invokeAndWait(() -> { });
+        SwingUtilities.invokeAndWait(() -> { });
+        assertInstanceOf(ToolException.class, thrown.get());
+        assertEquals("The call was interrupted.", thrown.get().getMessage());
+        assertFalse(net.tapaal.mcp.edit.TestTabs.onEdt(tab::isInAnimationMode), "the cancelled call never entered simulation mode");
+    }
 }

@@ -31,6 +31,7 @@ import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.server.McpServer;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
@@ -47,8 +48,6 @@ import pipe.gui.petrinet.animation.AnimationHistoryList;
 import pipe.gui.petrinet.animation.Animator;
 import pipe.gui.petrinet.animation.SimulationControl;
 
-import javax.swing.SwingUtilities;
-import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -279,7 +278,14 @@ public final class SimulatingTools {
                 for (Map.Entry<String, TAPNNetworkTrace> e : outcome.traces().entrySet()) {
                     QueryOutcome one = outcome.withTrace(e.getValue());
                     TAPNNetworkTrace t = userTrace(tab, one, initial);
-                    check(tab, one, t, initial);
+                    Misfit misfit = misfit(tab, t, initial);
+                    if (misfit != null) {
+                        throw new ToolException("The trace " + e.getKey() + " of " + outcome.queryUid() + " (run " + outcome.runId()
+                            + ") does not fit the net as it is now: step " + misfit.step() + " fails"
+                            + (misfit.reason() == null || misfit.reason().isBlank() ? "" : " (" + misfit.reason() + ")") + ". "
+                            + Character.toUpperCase(TraceMapper.again(outcome).charAt(0)) + TraceMapper.again(outcome).substring(1)
+                            + " and load the new traces.");
+                    }
                     traceMap.put(e.getKey(), t);
                 }
                 if (traceName != null && !traceMap.containsKey(traceName.strip())) {
@@ -328,7 +334,7 @@ public final class SimulatingTools {
         }
         if (traceMap != null) {
             animator.setTrace(trace, traceMap);
-            String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : selectTrace(tab, traceName.strip());
+            String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : switchAfterLoading(tab, traceName.strip());
             out.append(traceLine).append(tracesText(traceMap, shownTraceName(tab))).append(". goToStep follows the shown one, and "
                 + "goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n").append(switched);
         } else if (trace != null) {
@@ -1044,6 +1050,12 @@ public final class SimulatingTools {
         String name = (String) args.get("traceName");
         if (step == null && name == null) throw new ToolException("Give step, traceName or both.");
         if (name == null) return goToStep(tab, ((Number) step).intValue());
+        if (step != null) {
+            // the step is checked against the trace to show before switching, so a refused step changes nothing
+            Map<String, TAPNNetworkTrace> map = tab.getAnimator().getTraceMap();
+            TAPNNetworkTrace target = map == null ? null : map.get(name.strip());
+            if (target != null) checkStep(target, target.length(), ((Number) step).intValue());
+        }
         String switched = selectTrace(tab, name.strip());
         if (step == null) return switched + new SimulationText(tab).state();
         return switched + goToStep(tab, ((Number) step).intValue());
@@ -1087,6 +1099,18 @@ public final class SimulatingTools {
         return "Showing trace " + name + " (of " + String.join(", ", map.keySet()) + ").\n";
     }
 
+    /**
+     * Shows {@code name} right after the traces were loaded; a failure is not a refusal then (the traces are loaded), so
+     * it says what is shown instead.
+     */
+    static String switchAfterLoading(PetriNetTab tab, String name) {
+        try {
+            return selectTrace(tab, name);
+        } catch (ToolException e) {
+            return "The traces are loaded, but showing " + shownTraceName(tab) + ": " + e.getMessage() + "\n";
+        }
+    }
+
     /** "T1 (5 steps, shown), T2 (3 steps)". */
     static String tracesText(Map<String, TAPNNetworkTrace> traces, String shown) {
         List<String> parts = new ArrayList<>();
@@ -1095,6 +1119,18 @@ public final class SimulatingTools {
             parts.add(e.getKey() + " (" + n + (n == 1 ? " step" : " steps") + (e.getKey().equals(shown) ? ", shown" : "") + ")");
         }
         return String.join(", ", parts);
+    }
+
+    /** Refuses a step past a trace of {@code total} steps, unless the trace goes on (a loop or delaying forever) by at most {@link #MAX_RANDOM_STEPS}. */
+    private static void checkStep(TAPNNetworkTrace trace, int total, int step) throws ToolException {
+        if (step <= total) return;
+        if (!continuesForever(trace)) {
+            throw new ToolException("There is no step " + step + ": the history has steps 0-" + total + " (0 is the initial marking).");
+        }
+        if (step - total > MAX_RANDOM_STEPS) {
+            throw new ToolException("goToStep continues the loaded trace past its listed steps (0-" + total + ") by at most "
+                + MAX_RANDOM_STEPS + " steps at a time.");
+        }
     }
 
     private static String goToStep(PetriNetTab tab, int step) throws ToolException {
@@ -1173,12 +1209,12 @@ public final class SimulatingTools {
                 // The endpoint was restarted (port or token changed), which cancels the call: no step after it.
                 throw new ToolException("The call was cancelled: TAPAAL's agent endpoint restarted. getSimulationState shows the steps taken.");
             }
-            onEdt(() -> {
+            onEdtEvenWithDialog(() -> {
                 randomStep(workspace, run, maxDelay);
                 return null;
             });
         }
-        return onEdt(() -> ToolResult.ok(header(run.tab) + randomStepsAnswer(run)));
+        return onEdtEvenWithDialog(() -> ToolResult.ok(header(run.tab) + randomStepsAnswer(run)));
     }
 
     /** Why the run cannot go on from the live state, or null. */
@@ -1365,28 +1401,18 @@ public final class SimulatingTools {
     }
 
     /** Runs {@code call} on the EDT and returns its result; its ToolException is rethrown here. */
+    /**
+     * Runs a part of an ENGINE tool on the EDT through {@link OnEdt#call}: a call cancelled while queued never runs (so a
+     * cancelled startSimulation does not start the simulation afterwards), refused while TAPAAL shows a modal dialog,
+     * and with the server's change-tracking hooks in the same EDT task, so the agent's change is not the user's.
+     */
     private static <T> T onEdt(EdtCall<T> call) throws ToolException {
-        if (SwingUtilities.isEventDispatchThread()) return call.call();
-        AtomicReference<T> result = new AtomicReference<>();
-        AtomicReference<ToolException> failure = new AtomicReference<>();
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                try {
-                    result.set(call.call());
-                } catch (ToolException e) {
-                    failure.set(e);
-                }
-            });
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ToolException("The call was interrupted.");
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException r) throw r;
-            if (cause instanceof Error err) throw err;
-            throw new IllegalStateException(cause);
-        }
-        if (failure.get() != null) throw failure.get();
-        return result.get();
+        return OnEdt.call(call::call);
     }
+
+    /** As {@link #onEdt}, also while TAPAAL shows a modal dialog: the steps of a randomSteps run that has begun. */
+    private static <T> T onEdtEvenWithDialog(EdtCall<T> call) throws ToolException {
+        return OnEdt.callEvenWithDialog(call::call);
+    }
+
 }

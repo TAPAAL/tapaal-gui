@@ -258,7 +258,7 @@ public final class TraceFiles {
             throw new ToolException("TAPAAL could not load the trace into the simulator.");
         }
         String switched = traceName == null || traceName.equals(SimulatingTools.shownTraceName(tab)) ? ""
-            : SimulatingTools.selectTrace(tab, traceName);
+            : SimulatingTools.switchAfterLoading(tab, traceName);
         int n = animator.getActionHistory().size();
         StringBuilder out = new StringBuilder();
         if (all.size() > 1) {

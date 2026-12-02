@@ -68,19 +68,32 @@ public final class OnEdt {
      * {@link #withHooks}, the server's change-tracking hooks run before and after it in the same EDT task.
      */
     public static <T> T call(Call<T> call) throws ToolException {
+        return call(call, true);
+    }
+
+    /**
+     * As {@link #call}, also while TAPAAL shows a modal dialog: for the steps of a run that has begun already
+     * (randomSteps), which TAPAAL's own controls also take while a dialog is open.
+     */
+    public static <T> T callEvenWithDialog(Call<T> call) throws ToolException {
+        return call(call, false);
+    }
+
+    private static <T> T call(Call<T> call, boolean refuseWithDialog) throws ToolException {
+        Call<T> part = refuseWithDialog ? () -> checked(call) : call;
         Hooks hooks = HOOKS.get();
         if (hooks != null) {
             return run(() -> {
                 hooks.used = true;
                 hooks.before.run();
                 try {
-                    return checked(call);
+                    return part.call();
                 } finally {
                     hooks.after.run();
                 }
             });
         }
-        return run(() -> checked(call));
+        return run(part);
     }
 
     private static <T> T checked(Call<T> call) throws ToolException {
