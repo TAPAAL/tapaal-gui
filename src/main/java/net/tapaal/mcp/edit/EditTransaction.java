@@ -27,6 +27,8 @@ import java.util.function.Predicate;
  * Added: Buffer → p40, Move → t41          (only when {@link #added} was called; "as" name or element name → uid)
  * Problems (2):                            (or "No problems.", rendered by ProblemCollector)
  *   error t5 Send: ...
+ * Layout warnings (1; ...):                (only for what the edit laid out; see LayoutWarnings)
+ *   Label of Flush (t4) is above the canvas edge and not visible: ...
  * </pre>
  * When the body throws, nothing of the edit remains (model and undo history are as before) and the tool result is an
  * error whose text is the "Net:" line, then the exception's message prefixed by "Nothing was changed: ".
@@ -55,6 +57,8 @@ public final class EditTransaction {
     private final PetriNetTab tab;
     private final List<String> lines = new ArrayList<>();
     private final List<String> added = new ArrayList<>();
+    /** The drawing of each component before the edit, to tell which ones it laid out. */
+    private java.util.Map<String, String> layoutBefore;
 
     private EditTransaction(PetriNetTab tab) {
         this.tab = tab;
@@ -75,6 +79,7 @@ public final class EditTransaction {
         GuiModelManager manager = tab.guiModelManager;
         Template shown = tab.currentTemplate();
         EditTransaction tx = new EditTransaction(tab);
+        tx.layoutBefore = LayoutWarnings.keys(tab);
         manager.startTransaction();
         boolean done = false;
         try {
@@ -159,6 +164,7 @@ public final class EditTransaction {
         if (lines.isEmpty()) out.append("Nothing needed changing.\n");
         if (!added.isEmpty()) out.append("Added: ").append(String.join(", ", added)).append('\n');
         out.append(ProblemCollector.render(ProblemCollector.collect(doc, ids()), doc.components().size() > 1));
+        out.append(LayoutWarnings.render(LayoutWarnings.collect(tab, layoutBefore)));
         return out.toString();
     }
 

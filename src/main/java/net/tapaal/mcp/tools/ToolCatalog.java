@@ -109,7 +109,9 @@ public final class ToolCatalog {
             + "arrange it in a logical way (the flow running left to right or top to bottom, related elements grouped, "
             + "cycles drawn as loops, alike parts drawn alike, arcs crossing as little as possible, on the grid), and put "
             + "every name label where it overlaps no arc and no other element (move it with nameOffsetX/nameOffsetY); "
-            + "check this from the coordinates in getComponent. Split a larger net into several components, one per "
+            + "check this from the coordinates in getComponent. Editing answers end with layout warnings where a name "
+            + "label or element is outside the canvas (left of or above its edge, so not shown) or a label overlaps an arc, "
+            + "an element or another label; fix them. Split a larger net into several components, one per "
             + "process, resource or role, connected by shared places and transitions (share), as TAPAAL models are "
             + "usually built. improveLayout gives a first arrangement to refine. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";

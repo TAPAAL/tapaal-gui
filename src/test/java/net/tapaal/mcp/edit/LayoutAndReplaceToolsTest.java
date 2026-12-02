@@ -67,7 +67,9 @@ class LayoutAndReplaceToolsTest {
         ToolResult result = call(tab, tool, args);
         assertFalse(result.isError(), result.text());
         assertTrue(result.text().startsWith("Net: " + tab.getTabTitle() + "\n"), result.text());
-        assertTrue(result.text().endsWith("No problems.\n") || result.text().contains("\nProblems ("), result.text());
+        // the problems, then layout warnings where the drawing is hard to read (advice; LayoutWarningsTest covers them)
+        String problems = result.text().replaceFirst("(?s)Layout warnings \\(.*$", "");
+        assertTrue(problems.endsWith("No problems.\n") || problems.contains("\nProblems ("), result.text());
         return result;
     }
 
