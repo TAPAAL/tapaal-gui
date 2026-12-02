@@ -595,8 +595,9 @@ public final class AcpSession {
     static final String CHAT_CONTEXT = "You are running inside the AI agent chat window of TAPAAL, a GUI for modelling "
         + "and verifying timed-arc Petri nets, not in a terminal. The user types in that window; slash commands such as "
         + "/exit do not exist there. To leave, the user presses Close (or Escape, or types exit); New conversation starts "
-        + "over. TAPAAL's tools (the tapaal MCP server) act on the nets open in TAPAAL. Element ids such as p6 or t3 that "
-        + "you write are shown as links that select the element in the net.";
+        + "over. TAPAAL's tools (the tapaal MCP server) act on the nets open in TAPAAL. Name elements by their names, "
+        + "not by ids, which the user does not see; an element's name in bold (**Start**) is shown as a link that "
+        + "selects the element in the net.";
 
     private void resetSession() {
         sessionId = null;

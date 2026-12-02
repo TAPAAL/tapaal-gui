@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /**
  * The agent's text as the HTML the chat panel shows: paragraphs, bullet and numbered lists, tables ("| a | b |" rows
  * under a "|---|---|" line, with the columns' alignment), fenced code blocks (wrapping) and `code` in monospace, **bold**, and element ids (p6, t12, a33, c5, q73, n4, s2) as links "id:p6" when they are
- * elements of the selected net. Everything else is escaped, so the agent's text can never add HTML of its own.
+ * elements of the selected net, and so are element names written in bold or as `code` (link "id:Start"). Everything else is escaped, so the agent's text can never add HTML of its own.
  */
 public final class ChatFormat {
     /** An element id standing alone: not part of a longer word, number or name like "Sender.p6". */
@@ -19,6 +19,8 @@ public final class ChatFormat {
     /** The line under a table's header: cells of dashes, each with an optional colon at either end. */
     private static final Pattern TABLE_RULE = Pattern.compile("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$");
     private static final Pattern BOLD = Pattern.compile("\\*\\*([^*]+)\\*\\*");
+    /** An element's name as TAPAAL allows it, alone or as Component.Name. */
+    private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
     /** The link target of an element id. */
     public static final String LINK_PREFIX = "id:";
 
@@ -180,14 +182,34 @@ public final class ChatFormat {
                 break;
             }
             out.append(plain(line.substring(at, open), isId));
-            out.append("<code>").append(links(escape(line.substring(open + 1, close)), isId)).append("</code>");
+            out.append("<code>").append(nameLink(escape(line.substring(open + 1, close)), isId)).append("</code>");
             at = close + 1;
         }
         return out.toString();
     }
 
     private static String plain(String text, Predicate<String> isId) {
-        String html = BOLD.matcher(escape(text)).replaceAll("<b>$1</b>");
+        String escaped = escape(text);
+        Matcher bold = BOLD.matcher(escaped);
+        StringBuilder html = new StringBuilder();
+        int at = 0;
+        while (bold.find()) {
+            html.append(links(escaped.substring(at, bold.start()), isId))
+                .append("<b>").append(nameLink(bold.group(1), isId)).append("</b>");
+            at = bold.end();
+        }
+        return html.append(links(escaped.substring(at), isId)).toString();
+    }
+
+    /**
+     * Escaped {@code html} (bold or `code`) as a link when it is exactly an element's name (or Component.Name) in the
+     * selected net; else with its ids linked. Names are letters, digits, _ and one dot, which escaping leaves alone.
+     */
+    private static String nameLink(String html, Predicate<String> isId) {
+        String t = html.strip();
+        if (NAME.matcher(t).matches() && !ID.matcher(t).matches() && isId.test(t)) {
+            return "<a href=\"" + LINK_PREFIX + t + "\">" + t + "</a>";
+        }
         return links(html, isId);
     }
 

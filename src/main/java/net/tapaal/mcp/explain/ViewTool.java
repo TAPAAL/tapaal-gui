@@ -53,26 +53,33 @@ public final class ViewTool {
     }
 
     /**
-     * Whether {@code id} is the id of an element, component, annotation note or query of the selected net (for the chat
-     * panel's links). Call on the EDT.
+     * Whether {@code ref} is an element, component, annotation note or query of the selected net, by id or by a name
+     * that names one element (Component.Name, or a name unique in the net), for the chat panel's links. Call on the EDT.
      */
-    public static boolean hasId(Workspace ws, String id) {
+    public static boolean hasId(Workspace ws, String ref) {
+        return idOf(ws, ref) != null;
+    }
+
+    /** The id {@code ref} stands for in the selected net (see {@link #hasId}); null if none or ambiguous. */
+    static String idOf(Workspace ws, String ref) {
         try {
             NetDocument doc = ws.selected();
-            return Ids.find(doc.network(), doc.queries(), id).isPresent() || Ids.findNote(doc.templates(), id).isPresent();
+            if (Ids.find(doc.network(), doc.queries(), ref).isPresent() || Ids.findNote(doc.templates(), ref).isPresent()) return ref;
+            return new ElementResolver(doc, ws.ids(doc)).resolve(ref, ElementResolver.Kind.ELEMENT).uid();
         } catch (ToolException | RuntimeException none) {
-            return false;
+            return null;
         }
     }
 
     /**
-     * Shows the element with {@code id} as setView's show does (its component, scrolled to the middle), or selects the
+     * Shows the element with id or name {@code ref} as setView's show does (its component, scrolled to the middle), or selects the
      * query with it in the query list. An element is also selected on the canvas. Call on the EDT.
      *
-     * @return false when {@code id} is not one of the selected net's
+     * @return false when {@code ref} is not one of the selected net's
      */
-    public static boolean showId(Workspace ws, String id) {
-        if (!hasId(ws, id)) return false;
+    public static boolean showId(Workspace ws, String ref) {
+        String id = idOf(ws, ref);
+        if (id == null) return false;
         try {
             PetriNetTab tab = ws.selectedTab();
             NetDocument doc = ws.selected();

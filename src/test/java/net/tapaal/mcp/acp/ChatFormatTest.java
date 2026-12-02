@@ -56,6 +56,16 @@ class ChatFormatTest {
     }
 
     @Test
+    void namesInBoldOrCodeBecomeLinks() {
+        Predicate<String> net = Set.of("Start", "Sender.Buf", "p6")::contains;
+        assertEquals("<p><b><a href=\"id:Start\">Start</a></b> holds a token; so does <code><a href=\"id:Sender.Buf\">Sender.Buf</a></code>.</p>",
+            ChatFormat.toHtml("**Start** holds a token; so does `Sender.Buf`.", net));
+        assertEquals("<p>Start, <b>End</b>, <b>Start here</b>, <b>a &lt; b</b></p>",
+            ChatFormat.toHtml("Start, **End**, **Start here**, **a < b**", net), "only a whole bold name of the net, no plain words");
+        assertEquals("<p><b><a href=\"id:p6\">p6</a></b></p>", ChatFormat.toHtml("**p6**", net), "an id in bold is linked once");
+    }
+
+    @Test
     void idsOfTheNetBecomeLinks() {
         Predicate<String> net = Set.of("p6", "t12", "q73", "c5")::contains;
         assertEquals("<p>See <a href=\"id:p6\">p6</a> and <a href=\"id:t12\">t12</a>, not p7.</p>",

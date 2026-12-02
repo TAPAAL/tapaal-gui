@@ -137,6 +137,8 @@ class ViewToolTest {
             assertTrue(ViewTool.hasId(ws, ids.of(sender)));
             assertFalse(ViewTool.hasId(ws, "p99999"));
             assertFalse(ViewTool.hasId(ws, "x1"));
+            assertTrue(ViewTool.hasId(ws, "Receiver.Receiver_A"), "a name works too");
+            assertFalse(ViewTool.hasId(ws, "Nowhere.Nothing"));
             assertFalse(ViewTool.showId(ws, "p99999"));
             assertSame(sender, tab.currentTemplate().model());
             int steps = tab.getUndoManager().undoableCount();

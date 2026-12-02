@@ -102,8 +102,8 @@ final class AgentChatPanel extends JPanel {
     private static final String COPY_MESSAGE = "tapaal.copyMessage";
 
     /** The hint under the input: how to send, what the id links do, and that the conversation is not kept. */
-    static final String HINT = "Enter sends; Shift+Enter starts a new line. Element ids in blue, like p6 or t3, are links: "
-        + "click one to select and show that element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
+    static final String HINT = "Enter sends; Shift+Enter starts a new line. Element names in blue are links: click one to "
+        + "select and show that element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
         + "saved to a file.";
 
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
