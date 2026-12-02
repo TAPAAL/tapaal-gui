@@ -305,9 +305,22 @@ final class LayoutWarnings {
      * midpoint plus the arc's name offset, at zoom 100.
      */
     static Rectangle arcLabel(Arc a) {
+        return arcLabel(a, a.getNameOffsetX(), a.getNameOffsetY());
+    }
+
+    /** Where the arc's label would be with the given name offsets; see {@link #arcLabel(Arc)}. */
+    static Rectangle arcLabel(Arc a, int offsetX, int offsetY) {
         if (!a.getNameLabel().isVisible()) return null;
-        Point2D.Double mid = midpoint(a);
-        return box(a.getNameLabel(), (int) mid.x + a.getNameOffsetX(), (int) mid.y + a.getNameOffsetY());
+        Point2D.Double mid = middle(a).point();
+        return box(a.getNameLabel(), (int) mid.x + offsetX, (int) mid.y + offsetY);
+    }
+
+    /** The point an arc's label hangs from, and the direction (unit length, or 0) of the arc's line there. */
+    record Middle(Point2D.Double point, double dx, double dy) {
+        static Middle of(Point2D.Double point, Point2D.Double from, Point2D.Double to) {
+            double length = from.distance(to);
+            return length == 0 ? new Middle(point, 0, 0) : new Middle(point, (to.x - from.x) / length, (to.y - from.y) / length);
+        }
     }
 
     /**
@@ -317,7 +330,7 @@ final class LayoutWarnings {
      * centre to the next point leaves the place's circle or the transition's bar. Worked out here rather than read from
      * ArcPath.midPoint, which is only set once TAPAAL draws the arc.
      */
-    private static Point2D.Double midpoint(Arc a) {
+    static Middle middle(Arc a) {
         List<Point2D.Double> points = new ArrayList<>();
         List<ArcPathPoint> bends = a.getArcPath().getArcPathPoints();
         for (int i = 1; i < bends.size() - 1; i++) points.add(new Point2D.Double(bends.get(i).getOriginalX(), bends.get(i).getOriginalY()));
@@ -328,7 +341,7 @@ final class LayoutWarnings {
         points.add(drawn ? model(end.getPoint(), end) : edge(a.getTarget(), points.get(points.size() - 1)));
         Point2D.Double first = points.get(0);
         Point2D.Double last = points.get(points.size() - 1);
-        if (points.size() < 3) return new Point2D.Double((first.x + last.x) / 2, (first.y + last.y) / 2);
+        if (points.size() < 3) return Middle.of(new Point2D.Double((first.x + last.x) / 2, (first.y + last.y) / 2), first, last);
         double half = 0;
         for (int i = 1; i < points.size(); i++) half += points.get(i).distance(points.get(i - 1));
         half /= 2;
@@ -339,11 +352,11 @@ final class LayoutWarnings {
             double step = q.distance(p);
             if (walked + step > half) {
                 double share = (half - walked) / step;
-                return new Point2D.Double(p.x + (q.x - p.x) * share, p.y + (q.y - p.y) * share);
+                return Middle.of(new Point2D.Double(p.x + (q.x - p.x) * share, p.y + (q.y - p.y) * share), p, q);
             }
             walked += step;
         }
-        return last;
+        return Middle.of(last, points.get(points.size() - 2), last);
     }
 
     /** Whether the arc's drawn end is at (the square of) its element. */

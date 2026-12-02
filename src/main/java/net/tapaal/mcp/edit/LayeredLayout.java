@@ -34,8 +34,8 @@ import java.util.Set;
  * A simple layered (Sugiyama-style) left-to-right layout of one component: layers by longest path from the sources
  * (marked places and elements without input first; cycles are broken by a depth-first search from them), order within
  * a layer by barycenter sweeps to reduce crossings, then grid positions. Every change is an executed command recorded
- * in the transaction, so one undo restores the old layout. Then each name label gets the first of a few spots around
- * its element where it overlaps nothing (see {@link #placeLabels}). Deterministic: the same net gives the same positions.
+ * in the transaction, so one undo restores the old layout. Then each arc's label and each name label gets the first of a
+ * few spots near its arc or element where it overlaps nothing (see {@link #placeLabels}). Deterministic: the same net gives the same positions.
  */
 public final class LayeredLayout {
     /** Distance between layers (x) and between elements of a layer (y); multiples of the grid. */
@@ -49,6 +49,8 @@ public final class LayeredLayout {
     private static final int BEND = 15;
     /** Space between an element and a name label put beside, above or below it. */
     private static final int LABEL_GAP = 5;
+    /** How far along its arc an arc's label is tried away from the midpoint. */
+    private static final int[] ARC_LABEL_SHIFTS = {20, 40};
 
     private final EditTransaction tx;
     private final DataLayer guiModel;
@@ -331,16 +333,22 @@ public final class LayeredLayout {
         return moved.size();
     }
 
-    // --- name labels -------------------------------------------------------------------------------------------
+    // --- labels ----------------------------------------------------------------------------------------------------
 
     /**
-     * Gives the name label of every element that could move (all, or {@code movable}) the first spot around it, in net
-     * order, whose label overlaps no arc, no place or transition, no note, no label placed so far or kept, and is on the
-     * canvas: TAPAAL's default spot, then above, below, left, right and the diagonals; when none is clear, the one with
-     * the fewest overlaps (the first of those). A hidden or empty label goes to the default spot. Uses the geometry of
-     * {@link LayoutWarnings}, so a label put on a clear spot here gets no warning there.
+     * Places the labels of what could move (all, or the elements in {@code movable} and the arcs at them), in net order:
+     * first each arc's label (weight, interval, expression), then each element's name label, on the first of a few spots
+     * whose label overlaps no place or transition, no note, no arc (an arc's own excepted), no label placed so far or
+     * kept, and is on the canvas; when none is clear, the one with the fewest overlaps (the first of those). A hidden or
+     * empty label goes to the default spot. Notes stay where they are. Uses the geometry of {@link LayoutWarnings}, so a
+     * label put on a clear spot here gets no warning there.
      */
     private void placeLabels(Set<PlaceTransitionObject> movable) {
+        List<Arc> arcs = List.of(guiModel.getArcs());
+        List<Arc> placedArcs = new ArrayList<>();
+        for (Arc arc : arcs) {
+            if (movable == null || movable.contains(arc.getSource()) || movable.contains(arc.getTarget())) placedArcs.add(arc);
+        }
         List<Rectangle> labels = new ArrayList<>();
         for (PlaceTransitionObject o : nodes) {
             if (movable != null && !movable.contains(o)) {
@@ -348,26 +356,53 @@ public final class LayeredLayout {
                 if (kept != null) labels.add(kept);
             }
         }
-        for (Arc arc : guiModel.getArcs()) {
-            Rectangle label = LayoutWarnings.arcLabel(arc);
-            if (label != null) labels.add(label);
+        for (Arc arc : arcs) {
+            Rectangle kept = placedArcs.contains(arc) ? null : LayoutWarnings.arcLabel(arc);
+            if (kept != null) labels.add(kept);
         }
         List<Rectangle> bodies = new ArrayList<>();
         for (PlaceTransitionObject o : nodes) bodies.add(LayoutWarnings.body(o));
         for (AnnotationNote note : guiModel.getLabels()) bodies.add(LayoutWarnings.noteBox(note));
-        List<List<Point2D.Double>> paths = new ArrayList<>();
-        for (Arc arc : guiModel.getArcs()) paths.add(LayoutWarnings.path(arc));
+        Map<Arc, List<Point2D.Double>> paths = new IdentityHashMap<>();
+        for (Arc arc : arcs) paths.put(arc, LayoutWarnings.path(arc));
 
+        for (Arc arc : placedArcs) {
+            Dimension size = arc.getNameLabel().isVisible() ? LayoutWarnings.textSize(arc.getNameLabel()) : null;
+            int[] best = {0, 0};
+            if (size != null) {
+                List<List<Point2D.Double>> others = new ArrayList<>();
+                for (Arc other : arcs) if (other != arc) others.add(paths.get(other));
+                int fewest = Integer.MAX_VALUE;
+                Rectangle bestLabel = null;
+                for (int[] spot : arcLabelSpots(LayoutWarnings.middle(arc), size)) {
+                    Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
+                    int overlaps = overlaps(label, labels, bodies, others);
+                    if (overlaps < fewest) {
+                        fewest = overlaps;
+                        best = spot;
+                        bestLabel = label;
+                        if (overlaps == 0) break;
+                    }
+                }
+                labels.add(bestLabel);
+            }
+            if (arc.getNameOffsetX() != best[0] || arc.getNameOffsetY() != best[1]) {
+                execute(new UpdateNameLabelOffsetCommand(best[0], best[1], arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
+            }
+        }
+
+        List<List<Point2D.Double>> allPaths = new ArrayList<>();
+        for (Arc arc : arcs) allPaths.add(paths.get(arc));
         for (PlaceTransitionObject o : nodes) {
             if (movable != null && !movable.contains(o)) continue;
             Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
             int[] best = {Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y};
-            Rectangle bestLabel = null;
             if (size != null) {
                 int fewest = Integer.MAX_VALUE;
+                Rectangle bestLabel = null;
                 for (int[] spot : labelSpots(size)) {
                     Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
-                    int overlaps = overlaps(label, labels, bodies, paths);
+                    int overlaps = overlaps(label, labels, bodies, allPaths);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
@@ -381,6 +416,43 @@ public final class LayeredLayout {
                 execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
             }
         }
+    }
+
+    /**
+     * Name offsets for an arc's label of {@code size} (relative to the arc's midpoint, where the label's right end and its
+     * top plus 12 are): TAPAAL's default (0, 0), then beside the arc on either side, then moved along the arc by
+     * {@link #ARC_LABEL_SHIFTS} each way, beside it on either side and on it.
+     */
+    private static List<int[]> arcLabelSpots(LayoutWarnings.Middle middle, Dimension size) {
+        double dx = middle.dx();
+        double dy = middle.dy();
+        if (dx == 0 && dy == 0) dx = 1;
+        double nx = -dy;
+        double ny = dx;
+        // from the label's centre to its edge across the arc and along it, plus a gap
+        double across = (Math.abs(nx) * size.width + Math.abs(ny) * size.height) / 2.0 + LABEL_GAP;
+        int midX = (int) middle.point().x;
+        int midY = (int) middle.point().y;
+        List<int[]> spots = new ArrayList<>();
+        spots.add(new int[]{0, 0});
+        List<double[]> moves = new ArrayList<>();
+        moves.add(new double[]{0, across});
+        moves.add(new double[]{0, -across});
+        for (int shift : ARC_LABEL_SHIFTS) {
+            for (int sign : new int[]{1, -1}) {
+                moves.add(new double[]{sign * shift, across});
+                moves.add(new double[]{sign * shift, -across});
+                moves.add(new double[]{sign * shift, 0});
+            }
+        }
+        for (double[] move : moves) {
+            double centreX = middle.point().x + move[0] * dx + move[1] * nx;
+            double centreY = middle.point().y + move[0] * dy + move[1] * ny;
+            spots.add(new int[]{
+                (int) Math.round(centreX + size.width / 2.0) - midX,
+                (int) Math.round(centreY - size.height / 2.0) + Constants.NAMELABEL_OFFSET - midY});
+        }
+        return spots;
     }
 
     /**
