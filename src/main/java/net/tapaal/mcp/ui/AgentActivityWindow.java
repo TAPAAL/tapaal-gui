@@ -117,11 +117,11 @@ public final class AgentActivityWindow extends JDialog {
         terminalButton.addActionListener(e -> {
             AgentTerminal.open(this);
         });
-        stopButtons.add(terminalButton);
         // As wide as its longer text, so the row does not shift when it toggles.
         stopButton.setPreferredSize(stopButton.getPreferredSize());
         stopButton.setText("Stop agent");
         stopButtons.add(stopButton);
+        stopButtons.add(terminalButton);
         top.add(stopButtons, c);
         c.gridx = 0;
         c.gridy = 1;
