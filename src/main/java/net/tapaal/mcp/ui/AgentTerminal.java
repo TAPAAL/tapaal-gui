@@ -114,9 +114,16 @@ public final class AgentTerminal {
         if (name.contains("mac")) {
             // exit ends the shell; Terminal.app then closes the window unless its profile keeps windows of ended shells
             String shell = "cd " + shellQuoted(dir) + (agent == null ? "" : " && " + agent + " && exit");
+            // activate would bring every Terminal window forward, above TAPAAL; making Terminal frontmost through System
+            // Events brings only its front window, the new one, so TAPAAL stays right under it. Without the permission
+            // to control System Events, activate is the fallback.
             return List.of("osascript",
                 "-e", "tell application \"Terminal\" to do script \"" + appleScriptEscaped(shell) + "\"",
-                "-e", "tell application \"Terminal\" to activate");
+                "-e", "try",
+                "-e", "tell application \"System Events\" to set frontmost of process \"Terminal\" to true",
+                "-e", "on error",
+                "-e", "tell application \"Terminal\" to activate",
+                "-e", "end try");
         }
         if (name.contains("win")) {
             List<String> cmd = new ArrayList<>();

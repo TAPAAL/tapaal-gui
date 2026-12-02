@@ -21,7 +21,12 @@ class AgentTerminalTest {
         String dir = DIR.getAbsolutePath();
         String shell = "cd " + AgentTerminal.shellQuoted(dir) + " && claude && exit";
         assertEquals(List.of("osascript", "-e", "tell application \"Terminal\" to do script \""
-            + shell.replace("\\", "\\\\").replace("\"", "\\\"") + "\"", "-e", "tell application \"Terminal\" to activate"), cmd);
+            + shell.replace("\\", "\\\\").replace("\"", "\\\"") + "\"",
+            "-e", "try",
+            "-e", "tell application \"System Events\" to set frontmost of process \"Terminal\" to true",
+            "-e", "on error",
+            "-e", "tell application \"Terminal\" to activate",
+            "-e", "end try"), cmd);
         assertEquals("'a'\\''b'", AgentTerminal.shellQuoted("a'b"), "a quote in the folder name stays a quote");
     }
 
