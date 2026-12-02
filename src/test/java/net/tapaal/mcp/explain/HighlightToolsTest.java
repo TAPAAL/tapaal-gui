@@ -118,9 +118,11 @@ class HighlightToolsTest {
                 "3 · " + qUid + " (passage \"EF\") — reachability", "4 · " + qUid + " \"" + q.getName() + "\""),
                 h.panel().entries());
             // the panel shows the name in bold, the id and component in grey, and the note under them
-            assertEquals(new Highlights.Entry(1, "P1", p1Uid + " · IntroExample", "the buffer", false), h.entry(h.items().get(0)));
-            assertEquals(new Highlights.Entry(3, "passage \"EF\"", qUid + " · query", "reachability", false), h.entry(h.items().get(2)));
-            assertEquals(new Highlights.Entry(4, q.getName(), qUid + " · query", null, false), h.entry(h.items().get(3)));
+            // by names, as the user knows them: no ids
+            assertEquals(new Highlights.Entry(1, "P1", "IntroExample", "the buffer", false), h.entry(h.items().get(0)));
+            assertEquals(new Highlights.Entry(3, "passage \"EF\"", "\"" + q.getName() + "\" · query", "reachability", false),
+                h.entry(h.items().get(2)));
+            assertEquals(new Highlights.Entry(4, q.getName(), "query", null, false), h.entry(h.items().get(3)));
             assertSame(h.panel(), tab.getAgentSidePanel());
             assertSame(h.overlay(), tab.drawingSurface().getOverlay());
             assertEquals(new QueryPane.AgentMark("3, 4", List.of("EF")), h.queryMark(q));
@@ -193,7 +195,7 @@ class HighlightToolsTest {
             Highlights h = Highlights.existing(tab);
             assertFalse(h.exists(h.items().get(0)));
             assertEquals("1 · " + p1 + " P1 (deleted) — gone soon", h.panel().entries().get(0));
-            assertEquals(new Highlights.Entry(1, "P1", p1 + " · IntroExample", "gone soon", true), h.entry(h.items().get(0)));
+            assertEquals(new Highlights.Entry(1, "P1", "IntroExample", "gone soon", true), h.entry(h.items().get(0)));
             assertEquals(List.of(2), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList());
 
             tab.getUndoManager().undo();
@@ -281,7 +283,7 @@ class HighlightToolsTest {
             assertFalse(h.panel().entries().get(0).contains("(deleted)"), h.panel().entries().toString());
             Highlights.Entry entry = h.entry(h.items().get(0));
             assertTrue(entry.changed(), "the note was about the shared place");
-            assertTrue(entry.detail().endsWith(" · Sender · " + Highlights.CHANGED), entry.detail());
+            assertEquals("Sender · " + Highlights.CHANGED, entry.detail(), "by its name: no id");
             assertTrue(h.label(h.items().get(0)).endsWith("(" + Highlights.CHANGED + ")"), h.label(h.items().get(0)));
             tab.getUndoManager().redo();
         });
@@ -311,7 +313,7 @@ class HighlightToolsTest {
             tab.getUndoManager().undo(); // the query reads Sender.Sender_A again
             Highlights.Entry entry = h.entry(h.items().get(0));
             assertTrue(entry.deleted(), "greyed");
-            assertEquals(qUid + " · query · " + Highlights.PASSAGE_GONE, entry.detail());
+            assertEquals("\"" + q.getName() + "\" · query · " + Highlights.PASSAGE_GONE, entry.detail(), "the query by its name");
             assertNull(h.queryMark(q), "no badge on the query");
             tab.getUndoManager().redo();
             assertFalse(h.entry(h.items().get(0)).deleted());
@@ -338,10 +340,10 @@ class HighlightToolsTest {
             Command unshare = new UnsharePlaceCommand(sender, mediumC, new LocalTimedPlace("MediumC_local"), drawn, tab::queries);
             unshare.redo();
             assertEquals(List.of(), h.overlay().badges(), "the local place is not the highlighted shared place");
-            assertTrue(h.entry(h.items().get(0)).detail().endsWith(" · shared (not in Sender)"), h.entry(h.items().get(0)).detail());
+            assertEquals("shared (not in Sender)", h.entry(h.items().get(0)).detail());
             unshare.undo();
             assertSame(mediumC, drawn.underlyingPlace());
-            assertTrue(h.entry(h.items().get(0)).detail().endsWith(" · shared"), h.entry(h.items().get(0)).detail());
+            assertEquals("shared", h.entry(h.items().get(0)).detail());
             assertEquals(List.of(1), h.overlay().badges().stream().map(HighlightOverlay.Badge::number).toList(),
                 "the shared place is drawn again and has its badge");
         });

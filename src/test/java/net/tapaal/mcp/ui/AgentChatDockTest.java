@@ -9,6 +9,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.KeyStroke;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.util.List;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -128,7 +132,7 @@ class AgentChatDockTest {
             assertEquals("Highlights (3)", area.tabTitle(1), "new highlights are counted");
             assertSame(chat.panel(), area.shown(), "and do not take the selection from the chat");
 
-            area.tabs().setSelectedIndex(1); // the user looks at the highlights
+            area.clickHighlightsTab(); // the user looks at the highlights
             highlight(tab, "{\"items\": [{\"target\": \"P1\"}], \"mode\": \"add\"}");
             assertEquals("Highlights (4)", area.tabTitle(1));
             assertSame(tab.getAgentSidePanel(), area.shown(), "the user's choice stays");
@@ -175,7 +179,7 @@ class AgentChatDockTest {
             assertSame(panel, area.shown(), "the same chat panel throughout");
             assertSame(host, panel.getParent());
 
-            area.tabs().setSelectedIndex(1); // the user looks at the highlights
+            area.clickHighlightsTab(); // the user looks at the highlights
             assertSame(first.getAgentSidePanel(), area.shown());
             selected.set(second);
             chat.selectedTabChanged();
@@ -421,6 +425,72 @@ class AgentChatDockTest {
                     panel.headerButtons.getX() + panel.headerButtons.getWidth(), "at the right");
             }
             assertTrue(model.items().isEmpty());
+        });
+    }
+
+    /** The chat's input: its one editable text area. */
+    private static javax.swing.JTextArea input(Container root) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof javax.swing.JTextArea t && t.isEditable()) return t;
+            if (c instanceof Container inner) {
+                javax.swing.JTextArea found = input(inner);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static KeyEvent press(Component on, int key, int modifiers) {
+        return new KeyEvent(on, KeyEvent.KEY_PRESSED, 0, modifiers, key, KeyEvent.CHAR_UNDEFINED);
+    }
+
+    @Test
+    void keysTypedInTheChatNeverReachTapaalsShortcuts() throws Exception {
+        TestTabs.runOnEdt(() -> {
+            // TAPAAL's window: a shortcut on G, Shift+G and Delete, bound above the chat.
+            int[] fired = {0};
+            JPanel window = new JPanel(new java.awt.BorderLayout());
+            for (KeyStroke k : List.of(KeyStroke.getKeyStroke("G"), KeyStroke.getKeyStroke("shift G"), KeyStroke.getKeyStroke("DELETE"),
+                KeyStroke.getKeyStroke("ESCAPE"))) {
+                window.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(k, "shortcut");
+            }
+            window.getActionMap().put("shortcut", new javax.swing.AbstractAction() {
+                @Override
+                public void actionPerformed(java.awt.event.ActionEvent e) {
+                    fired[0]++;
+                }
+            });
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            int[] closed = {0};
+            panel.onClose = () -> closed[0]++;
+            window.add(panel);
+            javax.swing.JTextArea input = input(panel);
+            assertNotNull(input);
+
+            // Proof that the bindings reach the window from a text area that does not take the keys.
+            javax.swing.JTextArea outside = new javax.swing.JTextArea();
+            window.add(outside, java.awt.BorderLayout.SOUTH);
+            assertTrue(javax.swing.SwingUtilities.processKeyBindings(press(outside, KeyEvent.VK_G, 0)));
+            assertEquals(1, fired[0]);
+
+            for (KeyEvent e : List.of(press(input, KeyEvent.VK_G, 0), press(input, KeyEvent.VK_G, InputEvent.SHIFT_DOWN_MASK),
+                press(input, KeyEvent.VK_DELETE, 0), press(input, KeyEvent.VK_1, 0), press(input, KeyEvent.VK_SPACE, 0))) {
+                javax.swing.SwingUtilities.processKeyBindings(e);
+            }
+            assertEquals(1, fired[0], "no shortcut fired from the chat");
+
+            KeyEvent typed = new KeyEvent(input, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, 'g');
+            javax.swing.SwingUtilities.processKeyBindings(typed);
+            assertEquals("g", input.getText(), "the typed character still arrives");
+
+            javax.swing.SwingUtilities.processKeyBindings(press(input, KeyEvent.VK_ESCAPE, 0));
+            assertEquals(1, closed[0], "Escape still closes the chat");
+            assertEquals(1, fired[0]);
+
+            javax.swing.InputMap map = panel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+            assertNull(map.get(KeyStroke.getKeyStroke("ctrl G")), "Ctrl combinations are left alone");
+            assertEquals("tapaal-close", map.get(KeyStroke.getKeyStroke("ESCAPE")), "Escape is not taken");
         });
     }
 

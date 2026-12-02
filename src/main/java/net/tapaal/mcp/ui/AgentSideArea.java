@@ -12,13 +12,13 @@ import java.beans.PropertyChangeListener;
 
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.JTabbedPane;
+import javax.swing.JToggleButton;
 
 import net.tapaal.mcp.explain.HighlightNotesPanel;
 
 /**
  * The AI agent's area in TAPAAL's window, right of the net tabs, while the chat is docked: the chat, with the selected
- * net's highlights when it has any. One of them is shown alone; with both, tabs "AI agent" and "Highlights" above them
+ * net's highlights when it has any. One of them is shown alone; with both, buttons "AI agent" and "Highlights" above them
  * choose which. New highlights never take the selection from the chat: the Highlights tab's title counts them instead.
  * The chat keeps its place (its own card) while highlights come and go and while the user switches nets, so it never
  * loses the keyboard focus. The user drags the area's left edge to change its width, which is kept for the session.
@@ -34,8 +34,10 @@ public final class AgentSideArea extends JPanel {
     /** The width for the session. */
     private static int width = 420;
 
-    /** Only the tab strip: its pages are empty, the cards below show the chosen panel. Shown while there are both. */
-    private final JTabbedPane tabs = new JTabbedPane();
+    /** The two buttons that choose the card, side by side (segmented on macOS). Shown while there are both. */
+    private final JPanel tabs = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 4));
+    private final JToggleButton chatTab = new JToggleButton(CHAT_TITLE);
+    private final JToggleButton highlightsTab = new JToggleButton(HIGHLIGHTS_TITLE);
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel cards = new JPanel(cardLayout);
     private final JPanel chatCard = new JPanel(new BorderLayout());
@@ -50,15 +52,22 @@ public final class AgentSideArea extends JPanel {
     public AgentSideArea() {
         super(new BorderLayout());
         add(new Grip(), BorderLayout.LINE_START);
-        tabs.addTab(CHAT_TITLE, page());
-        tabs.addTab(HIGHLIGHTS_TITLE, page());
-        tabs.setToolTipTextAt(0, "The conversation with the AI agent");
-        tabs.setToolTipTextAt(1, "What the agent pointed at in the selected net");
-        tabs.addChangeListener(e -> {
-            if (arranging) return;
-            highlightsSelected = tabs.getSelectedIndex() == 1;
-            arrange();
-        });
+        chatTab.setToolTipText("The conversation with the AI agent");
+        highlightsTab.setToolTipText("What the agent pointed at in the selected net");
+        javax.swing.ButtonGroup group = new javax.swing.ButtonGroup();
+        for (JToggleButton b : new JToggleButton[] {chatTab, highlightsTab}) {
+            group.add(b);
+            b.setFocusable(false);
+            b.putClientProperty("JButton.buttonType", "segmented"); // macOS; other looks ignore these
+            b.putClientProperty("JButton.segmentPosition", b == chatTab ? "first" : "last");
+            b.putClientProperty("JComponent.sizeVariant", "small");
+            b.addActionListener(e -> {
+                if (arranging) return;
+                highlightsSelected = b == highlightsTab;
+                arrange();
+            });
+            tabs.add(b);
+        }
         cards.add(chatCard, CHAT_CARD);
         cards.add(highlightsCard, HIGHLIGHTS_CARD);
         JPanel content = new JPanel(new BorderLayout());
@@ -66,12 +75,6 @@ public final class AgentSideArea extends JPanel {
         content.add(cards, BorderLayout.CENTER);
         add(content, BorderLayout.CENTER);
         setVisible(false);
-    }
-
-    private static JComponent page() {
-        JPanel page = new JPanel();
-        page.setPreferredSize(new Dimension(0, 0));
-        return page;
     }
 
     /** Shows the chat panel, or none for null. */
@@ -125,8 +128,9 @@ public final class AgentSideArea extends JPanel {
         return tabs.isVisible();
     }
 
-    JTabbedPane tabs() {
-        return tabs;
+    /** Chooses the highlights as the user does, for tests. */
+    void clickHighlightsTab() {
+        highlightsTab.doClick(0);
     }
 
     private boolean showsHighlights() {
@@ -149,7 +153,7 @@ public final class AgentSideArea extends JPanel {
             if (highlights == null) highlightsSelected = false; // highlights that come back do not take the selection
             boolean both = highlights != null && chat != null;
             tabs.setVisible(both);
-            tabs.setSelectedIndex(showsHighlights() ? 1 : 0);
+            (showsHighlights() ? highlightsTab : chatTab).setSelected(true);
             updateTitle();
             cardLayout.show(cards, showsHighlights() ? HIGHLIGHTS_CARD : CHAT_CARD);
             setVisible(highlights != null || chat != null);
@@ -167,12 +171,12 @@ public final class AgentSideArea extends JPanel {
 
     private void updateTitle() {
         Object count = highlights == null ? null : highlights.getClientProperty(HighlightNotesPanel.COUNT);
-        tabs.setTitleAt(1, count instanceof Integer n && n > 0 ? HIGHLIGHTS_TITLE + " (" + n + ")" : HIGHLIGHTS_TITLE);
+        highlightsTab.setText(count instanceof Integer n && n > 0 ? HIGHLIGHTS_TITLE + " (" + n + ")" : HIGHLIGHTS_TITLE);
     }
 
     /** The tab's title, for tests. */
     String tabTitle(int index) {
-        return tabs.getTitleAt(index);
+        return (index == 0 ? chatTab : highlightsTab).getText();
     }
 
     /** The left edge, which the user drags to change the area's width. */

@@ -229,8 +229,8 @@ public final class Highlights {
     /** The item's entry, with the current names (or the names it had, once deleted). */
     public Entry entry(Item item) {
         if (passageGone(item)) {
-            String uid = IdSource.forNetwork(tab.network()).ofQuery((TAPNQuery) target(item));
-            return new Entry(item.number(), "passage \"" + item.passage() + "\"", uid + " · query · " + PASSAGE_GONE, item.note(), true);
+            return new Entry(item.number(), "passage \"" + item.passage() + "\"", queryName((TAPNQuery) target(item)) + " · query · "
+                + PASSAGE_GONE, item.note(), true);
         }
         boolean deleted = !exists(item);
         String described = deleted ? item.label() : describe(target(item), item.passage(), IdSource.forNetwork(tab.network()));
@@ -247,7 +247,20 @@ public final class Highlights {
         else if (item.component() != null) where = item.component().name();
         else where = "shared" + notInShown(target);
         boolean changed = !deleted && changed(item);
-        return new Entry(item.number(), title, uid + " · " + where + (changed ? " · " + CHANGED : ""), item.note(), deleted, changed);
+        // The user never sees ids: an element with a name is shown by its name; an arc, or a query without a name, keeps its id.
+        String shownAs;
+        if (item.passage() != null && target(item) instanceof TAPNQuery q) shownAs = queryName(q) + " · ";
+        else if (title.isBlank() || target instanceof TransportArc || target instanceof TimedInputArc
+            || target instanceof TimedOutputArc) shownAs = uid + " · ";
+        else shownAs = "";
+        return new Entry(item.number(), title.isBlank() ? uid : title, shownAs + where + (changed ? " · " + CHANGED : ""), item.note(),
+            deleted, changed);
+    }
+
+    /** The query as the user knows it: "its name" in quotes, or its id when it has no name. */
+    private String queryName(TAPNQuery q) {
+        String name = q.getName();
+        return name == null || name.isBlank() ? IdSource.forNetwork(tab.network()).ofQuery(q) : "\"" + name + "\"";
     }
 
     /** " (not in Sender)" when a shared place or transition is not in the component on the canvas, else "". */

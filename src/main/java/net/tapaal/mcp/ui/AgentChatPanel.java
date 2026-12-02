@@ -244,6 +244,7 @@ final class AgentChatPanel extends JPanel {
                 closeWindow();
             }
         });
+        swallowPlainKeys();
         input.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_D, InputEvent.CTRL_DOWN_MASK), "tapaal-eof");
         input.getActionMap().put("tapaal-eof", new AbstractAction() {
             @Override
@@ -358,6 +359,66 @@ final class AgentChatPanel extends JPanel {
     /** Whether the user typed one of the terminal's ways to leave: exit, quit, /exit or /quit (any case). */
     static boolean isExit(String text) {
         return text.strip().toLowerCase(java.util.Locale.ROOT).matches("/?(exit|quit)");
+    }
+
+    private static final String SWALLOW = "tapaal-swallow";
+
+    /** The keys that TAPAAL's menus may use without Ctrl, Alt or the menu key: letters, digits, space, Delete, punctuation. */
+    private static List<Integer> plainKeys() {
+        List<Integer> keys = new ArrayList<>();
+        for (int k = KeyEvent.VK_A; k <= KeyEvent.VK_Z; k++) keys.add(k);
+        for (int k = KeyEvent.VK_0; k <= KeyEvent.VK_9; k++) keys.add(k);
+        for (int k = KeyEvent.VK_NUMPAD0; k <= KeyEvent.VK_NUMPAD9; k++) keys.add(k);
+        keys.addAll(List.of(KeyEvent.VK_SPACE, KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE, KeyEvent.VK_MINUS, KeyEvent.VK_EQUALS,
+            KeyEvent.VK_PLUS, KeyEvent.VK_COMMA, KeyEvent.VK_PERIOD, KeyEvent.VK_SLASH, KeyEvent.VK_SEMICOLON, KeyEvent.VK_QUOTE,
+            KeyEvent.VK_OPEN_BRACKET, KeyEvent.VK_CLOSE_BRACKET, KeyEvent.VK_BACK_SLASH, KeyEvent.VK_BACK_QUOTE,
+            KeyEvent.VK_MULTIPLY, KeyEvent.VK_ADD, KeyEvent.VK_SUBTRACT, KeyEvent.VK_DIVIDE, KeyEvent.VK_DECIMAL,
+            KeyEvent.VK_NUMBER_SIGN, KeyEvent.VK_LESS, KeyEvent.VK_GREATER, KeyEvent.VK_ASTERISK, KeyEvent.VK_QUOTEDBL,
+            KeyEvent.VK_COLON, KeyEvent.VK_UNDERSCORE, KeyEvent.VK_EXCLAMATION_MARK, KeyEvent.VK_DOLLAR, KeyEvent.VK_AMPERSAND,
+            KeyEvent.VK_AT, KeyEvent.VK_CIRCUMFLEX, KeyEvent.VK_LEFT_PARENTHESIS, KeyEvent.VK_RIGHT_PARENTHESIS,
+            KeyEvent.VK_BRACELEFT, KeyEvent.VK_BRACERIGHT));
+        return keys;
+    }
+
+    /**
+     * Docked, the chat shares TAPAAL's window, whose menus have shortcuts without Ctrl (G cycles the grid, Delete deletes
+     * the selection, ...); a key typed in the chat must not reach them. The chat takes the presses of those keys, alone
+     * or with Shift, after its focused component had them: the input and the messages still edit and move as usual,
+     * the typed characters still arrive, and Escape still closes the chat.
+     */
+    private void swallowPlainKeys() {
+        javax.swing.InputMap map = getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        for (int key : plainKeys()) {
+            map.put(KeyStroke.getKeyStroke(key, 0), SWALLOW);
+            map.put(KeyStroke.getKeyStroke(key, InputEvent.SHIFT_DOWN_MASK), SWALLOW);
+        }
+        getActionMap().put(SWALLOW, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                // the key press stops here
+            }
+        });
+    }
+
+    /** Also takes the window's other menu shortcuts without Ctrl, Alt or the menu key (such as function keys). */
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        javax.swing.JRootPane root = getRootPane();
+        javax.swing.JMenuBar bar = root == null ? null : root.getJMenuBar();
+        if (bar == null) return;
+        javax.swing.InputMap map = getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+        int allowed = InputEvent.SHIFT_DOWN_MASK;
+        List<javax.swing.MenuElement> todo = new ArrayList<>(List.of(bar.getSubElements()));
+        while (!todo.isEmpty()) {
+            javax.swing.MenuElement e = todo.remove(todo.size() - 1);
+            todo.addAll(List.of(e.getSubElements()));
+            if (!(e instanceof javax.swing.JMenuItem item) || item.getAccelerator() == null) continue;
+            KeyStroke k = item.getAccelerator();
+            if (k.getKeyEventType() != KeyEvent.KEY_PRESSED || (k.getModifiers() & ~allowed & ~InputEvent.SHIFT_MASK) != 0) continue;
+            if (k.getKeyCode() == KeyEvent.VK_ESCAPE || map.get(k) != null) continue;
+            map.put(k, SWALLOW);
+        }
     }
 
     /** Hides the chat; the agent and the conversation stay for the next Open AI agent. */

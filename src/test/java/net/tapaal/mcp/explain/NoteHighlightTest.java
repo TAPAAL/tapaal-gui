@@ -32,7 +32,7 @@ class NoteHighlightTest {
             Highlights h = Highlights.existing(tab);
             Highlights.Item item = h.items().get(0);
             assertSame(note, item.target());
-            assertEquals(new Highlights.Entry(1, "Classical Alternating Bit Protocol with timeouts for resend…", n + " · Protocol",
+            assertEquals(new Highlights.Entry(1, "Classical Alternating Bit Protocol with timeouts for resend…", "Protocol",
                 "what the net models", false), h.entry(item));
             List<HighlightOverlay.Badge> badges = h.overlay().badges();
             assertEquals(1, badges.size());
