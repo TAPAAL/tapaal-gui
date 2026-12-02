@@ -133,6 +133,9 @@ public final class AgentBatch {
         };
     }
 
+    /** How often {@link #stop} tries to cancel the worker. */
+    private static final int STOP_TRIES = 5;
+
     /** What the dialog's Cancel button does: the worker exits and its engine is killed. */
     void stop() {
         Worker w;
@@ -141,11 +144,12 @@ public final class AgentBatch {
             w = worker;
         }
         if (w != null && !w.isDone()) {
-            boolean cancelled;
-            do {
+            // as the dialog's Cancel, but a few tries only: this runs on the EDT, which must not spin
+            boolean cancelled = false;
+            for (int i = 0; i < STOP_TRIES && !cancelled && !w.isDone(); i++) {
                 w.notifyExiting();
                 cancelled = w.cancel(true);
-            } while (!cancelled && !w.isDone());
+            }
         }
     }
 

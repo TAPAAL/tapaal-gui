@@ -165,24 +165,24 @@ public final class HighlightTools {
                     + (query.getQuery().contains(text) ? "` as whole names (`" + text + "` is only part of a longer name there)" : "`")
                     + ". Its text is: " + query.getQuery());
             }
-            return new Highlights.Item(number, query, null, text, note, Highlights.describe(query, text, ids));
+            return new Highlights.Item(number, query, null, text, note, Highlights.describe(query, text, ids), ids.ofQuery(query));
         }
         String ref = String.valueOf(target).strip();
         if (QUERY_UID.matcher(ref).matches()) {
             TAPNQuery query = query(doc, ids, resolver, ref);
-            return new Highlights.Item(number, query, null, null, note, Highlights.describe(query, null, ids));
+            return new Highlights.Item(number, query, null, null, note, Highlights.describe(query, null, ids), ids.ofQuery(query));
         }
         ElementResolver.Resolved resolved;
         try {
             resolved = resolver.resolve(ref, ElementResolver.Kind.ELEMENT);
         } catch (ToolException notElement) {
             for (TAPNQuery q : doc.queries()) {
-                if (ref.equals(q.getName())) return new Highlights.Item(number, q, null, null, note, Highlights.describe(q, null, ids));
+                if (ref.equals(q.getName())) return new Highlights.Item(number, q, null, null, note, Highlights.describe(q, null, ids), ids.ofQuery(q));
             }
             throw new ToolException(notElement.getMessage() + " " + queryChoices(doc, ids));
         }
         return new Highlights.Item(number, resolved.element(), resolved.component(), null, note,
-            Highlights.describe(resolved.element(), null, ids));
+            Highlights.describe(resolved.element(), null, ids), ids.of(resolved.element()));
     }
 
     private static TAPNQuery query(NetDocument doc, IdSource ids, ElementResolver resolver, String ref) throws ToolException {

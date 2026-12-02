@@ -66,7 +66,11 @@ public final class ViewTool {
             NetDocument doc = ws.selected();
             if (Ids.find(doc.network(), doc.queries(), ref).isPresent() || Ids.findNote(doc.templates(), ref).isPresent()) return ref;
             return new ElementResolver(doc, ws.ids(doc)).resolve(ref, ElementResolver.Kind.ELEMENT).uid();
-        } catch (ToolException | RuntimeException none) {
+        } catch (ToolException none) {
+            return null;
+        } catch (RuntimeException e) {
+            System.err.println("Looking up " + ref + " for the chat panel failed:");
+            e.printStackTrace();
             return null;
         }
     }
@@ -91,7 +95,11 @@ public final class ViewTool {
             setView(tab, doc, ws.ids(doc), Map.of("show", id));
             select(tab, Ids.find(doc.network(), doc.queries(), id).orElse(null));
             return true;
-        } catch (ToolException | RuntimeException cannot) {
+        } catch (ToolException cannot) {
+            return false;
+        } catch (RuntimeException e) {
+            System.err.println("Showing " + id + " for the chat panel failed:");
+            e.printStackTrace();
             return false;
         }
     }

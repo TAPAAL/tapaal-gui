@@ -334,14 +334,23 @@ public final class SimulatingTools {
         }
         if (traceMap != null) {
             animator.setTrace(trace, traceMap);
+            checkTraceLoaded(tab, animator, entering);
             String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : switchAfterLoading(tab, traceName.strip());
             out.append(traceLine).append(tracesText(traceMap, shownTraceName(tab))).append(". goToStep follows the shown one, and "
                 + "goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n").append(switched);
         } else if (trace != null) {
             animator.setTrace(trace);
+            checkTraceLoaded(tab, animator, entering);
             out.append(traceLine);
         }
         return out.append(new SimulationText(tab).state()).toString();
+    }
+
+    /** Refuses, as importTrace does, when the simulator did not take the trace (setTrace may give up on it quietly). */
+    private static void checkTraceLoaded(PetriNetTab tab, Animator animator, boolean entered) throws ToolException {
+        if (tab.isInAnimationMode() && (animator.getTrace() != null || animator.isDisplayingUntimedTrace())) return;
+        throw new ToolException("TAPAAL could not load the trace into the simulator" + (entered && tab.isInAnimationMode()
+            ? "; the net is in simulation mode now, without it (stopSimulation leaves it)." : "."));
     }
 
     /**

@@ -43,8 +43,10 @@ public final class Highlights {
      * @param passage   for a query, the passage of its text that is meant, or null for the whole query
      * @param note      the agent's note, or null
      * @param label     how the item was named when it was highlighted, like "p12 Buffer" (used once it is deleted)
+     * @param uid       the target's id when it was highlighted, like "p12", which a deleted item follows to the element
+     *                  that has it now
      */
-    public record Item(int number, Object target, TimedArcPetriNet component, String passage, String note, String label) {
+    public record Item(int number, Object target, TimedArcPetriNet component, String passage, String note, String label, String uid) {
     }
 
     private static final String KEY = "net.tapaal.mcp.explain.Highlights";
@@ -353,16 +355,15 @@ public final class Highlights {
         for (int i = 0; i < items.size(); i++) {
             Item item = items.get(i);
             if (item.target() instanceof TAPNQuery || exists(item)) continue;
-            int space = item.label().indexOf(' ');
-            String uid = space < 0 ? item.label() : item.label().substring(0, space);
-            Object found = Ids.find(tab.network(), tab.queries(), uid).orElse(null);
+            if (item.uid() == null) continue;
+            Object found = Ids.find(tab.network(), tab.queries(), item.uid()).orElse(null);
             if (found == null || found instanceof TAPNQuery) continue;
             Item followed = null;
             if (found instanceof SharedPlace || found instanceof SharedTransition || found instanceof TimedArcPetriNet) {
-                followed = new Item(item.number(), found, null, item.passage(), item.note(), item.label());
+                followed = new Item(item.number(), found, null, item.passage(), item.note(), item.label(), item.uid());
             } else {
                 for (Template t : tab.allTemplates()) {
-                    Item candidate = new Item(item.number(), found, t.model(), item.passage(), item.note(), item.label());
+                    Item candidate = new Item(item.number(), found, t.model(), item.passage(), item.note(), item.label(), item.uid());
                     if (exists(candidate)) {
                         followed = candidate;
                         break;
