@@ -3,17 +3,10 @@ package net.tapaal.mcp.ui;
 import pipe.gui.GuiFrame;
 import pipe.gui.TAPAALGUI;
 
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.Timer;
-import java.awt.Color;
-import java.awt.Cursor;
 import java.awt.FlowLayout;
-import java.awt.Font;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 
 /**
  * The agent's verification run in the status bar's agent area: while it runs, the {@link AgentActivityIndicator}
@@ -26,19 +19,7 @@ public final class AgentRunIndicator {
 
     /** Stop, inside the agent's pill right of its label while a run is going; empty otherwise. */
     static final JPanel PANEL = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-    /** A small pill of its own, a darker shade of the agent's pill, so it reads as part of it. */
-    private static final JButton STOP = new JButton("Stop") {
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Color base = AgentActivityIndicator.background();
-            g2.setColor(shade(base, getModel().isPressed() ? 0.30 : getModel().isRollover() ? 0.22 : 0.14));
-            g2.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
-            g2.dispose();
-            super.paintComponent(g);
-        }
-    };
+    private static final JButton STOP = new PillButton("Stop", "Stop the agent's verification and the engine it runs");
     private static Runnable onStop = () -> { };
     private static Timer hideTimer;
     /** What the agent's label shows instead of its own state, after "Agent: ", or null. */
@@ -48,17 +29,6 @@ public final class AgentRunIndicator {
 
     static {
         PANEL.setOpaque(false);
-        STOP.setContentAreaFilled(false);
-        STOP.setBorderPainted(false);
-        STOP.setFocusPainted(false);
-        STOP.setOpaque(false);
-        STOP.setRolloverEnabled(true);
-        STOP.setForeground(Color.BLACK);
-        STOP.setFont(STOP.getFont().deriveFont(Font.BOLD, STOP.getFont().getSize2D() - 1f));
-        STOP.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-        STOP.setMargin(new java.awt.Insets(0, 0, 0, 0));
-        STOP.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        STOP.setToolTipText("Stop the agent's verification and the engine it runs");
         STOP.addActionListener(e -> onStop.run());
     }
 
@@ -111,12 +81,6 @@ public final class AgentRunIndicator {
         PANEL.revalidate();
         PANEL.repaint();
         AgentActivityIndicator.refresh();
-    }
-
-    /** {@code c} darkened by {@code amount} (0 to 1). */
-    static Color shade(Color c, double amount) {
-        double k = 1 - amount;
-        return new Color((int) Math.round(c.getRed() * k), (int) Math.round(c.getGreen() * k), (int) Math.round(c.getBlue() * k));
     }
 
     private static void cancelHide() {

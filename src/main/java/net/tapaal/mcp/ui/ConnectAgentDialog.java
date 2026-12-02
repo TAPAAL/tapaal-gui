@@ -63,8 +63,8 @@ public final class ConnectAgentDialog extends JDialog {
         + "Update them with the setup below and reconnect (in Claude Code: run claude mcp remove tapaal, then the command "
         + "below, then /mcp).";
     private static ConnectAgentDialog instance;
-    /** The client chosen last, kept while TAPAAL runs. */
-    private static AgentSetup chosen = AgentSetup.CLAUDE_CODE;
+    /** The client chosen last (saved, so Open terminal starts it too). */
+    private static AgentSetup chosen = AgentSetup.chosen();
 
     private final JCheckBox enableBox = new JCheckBox("Let AI agents connect");
     private final JTextField portField = new JTextField(6);
@@ -280,6 +280,7 @@ public final class ConnectAgentDialog extends JDialog {
         showTokenBox.addActionListener(e -> refresh());
         agentBox.addActionListener(e -> {
             chosen = (AgentSetup) agentBox.getSelectedItem();
+            Preferences.getInstance().setAgentClient(chosen.name());
             refresh();
         });
         copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()

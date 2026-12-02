@@ -16,8 +16,8 @@ class AgentActivityIndicatorTest {
     @Test
     void stopIsADarkerShadeOfThePill() {
         java.awt.Color amber = AgentActivityIndicator.Look.BUSY.background;
-        java.awt.Color stop = AgentRunIndicator.shade(amber, 0.14);
+        java.awt.Color stop = PillButton.shade(amber, 0.14);
         assertEquals(java.util.List.of(219, 176, 77), java.util.List.of(stop.getRed(), stop.getGreen(), stop.getBlue()));
-        assertEquals(amber, AgentRunIndicator.shade(amber, 0));
+        assertEquals(amber, PillButton.shade(amber, 0));
     }
 }

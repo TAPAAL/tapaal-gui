@@ -360,6 +360,15 @@ public class Preferences {
 		return agentPref.getInt("agentEndpoint.port", DEFAULT_AGENT_PORT);
 	}
 
+	/** The agent chosen in Tools > Connect an AI agent (an AgentSetup name), or "" if none was chosen yet. */
+	public String getAgentClient() {
+		return agentPref.get("agentEndpoint.client", "");
+	}
+
+	public void setAgentClient(String client) {
+		agentPref.put("agentEndpoint.client", client);
+	}
+
 	/** The bearer token agents must send. Created and saved on first use. */
 	public synchronized String getAgentToken() {
 		String token = agentPref.get("agentEndpoint.token", "");
