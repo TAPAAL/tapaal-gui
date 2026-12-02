@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /**
  * The agent's text as the HTML the chat panel shows: paragraphs, bullet and numbered lists, tables ("| a | b |" rows
- * under a "|---|---|" line, with the columns' alignment), fenced code blocks and `code` in monospace, **bold**, and element ids (p6, t12, a33, c5, q73, n4, s2) as links "id:p6" when they are
+ * under a "|---|---|" line, with the columns' alignment), fenced code blocks (wrapping) and `code` in monospace, **bold**, and element ids (p6, t12, a33, c5, q73, n4, s2) as links "id:p6" when they are
  * elements of the selected net. Everything else is escaped, so the agent's text can never add HTML of its own.
  */
 public final class ChatFormat {
@@ -51,7 +51,7 @@ public final class ChatFormat {
                     code.append(lines[i]);
                     i++;
                 }
-                out.append("<pre>").append(escape(code.toString())).append("</pre>");
+                out.append(codeBlock(code.toString()));
                 continue;
             }
             List<String> header = line.contains("|") && i + 1 < lines.length && TABLE_RULE.matcher(lines[i + 1]).matches()
@@ -101,6 +101,25 @@ public final class ChatFormat {
         flush(out, paragraph);
         endList(out, list);
         return out.toString();
+    }
+
+    /**
+     * A fenced code block, in monospace with its spaces kept, that wraps at the window's edge: a {@code <pre>} would be
+     * as wide as its longest line and make the whole message wider than the window.
+     */
+    static String codeBlock(String code) {
+        StringBuilder out = new StringBuilder("<div style=\"font-family: monospace; margin-top: 4px; margin-bottom: 4px\">");
+        String[] lines = code.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) out.append("<br>");
+            String line = escape(lines[i]);
+            // The indentation, and a space before another space, would collapse in HTML: keep them as non-breaking.
+            int indent = 0;
+            while (indent < line.length() && line.charAt(indent) == ' ') indent++;
+            line = "&nbsp;".repeat(indent) + line.substring(indent).replaceAll(" (?= )", "&nbsp;");
+            out.append(line.isEmpty() ? "&nbsp;" : line);
+        }
+        return out.append("</div>").toString();
     }
 
     /** One table row; a row with fewer cells than the header is filled up, extra cells are dropped. */

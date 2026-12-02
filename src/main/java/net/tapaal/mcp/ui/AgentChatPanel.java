@@ -101,8 +101,8 @@ final class AgentChatPanel extends JPanel {
     private static final String COPY_MESSAGE = "tapaal.copyMessage";
 
     /** The hint under the input: how to send, what the id links do, and that the conversation is not kept. */
-    static final String HINT = "Enter sends; Shift+Enter starts a new line. Click an id such as p6 or t3 to show that "
-        + "element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
+    static final String HINT = "Enter sends; Shift+Enter starts a new line. Element ids in blue, like p6 or t3, are links: "
+        + "click one to select and show that element in the net. TAPAAL keeps this conversation only until you start a new one or quit TAPAAL; it is never "
         + "saved to a file.";
 
     private static final Color ERROR_COLOR = new Color(0xC6, 0x28, 0x28);
@@ -160,6 +160,13 @@ final class AgentChatPanel extends JPanel {
         JPanel headerButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         headerButtons.add(copyButton);
         headerButtons.add(newButton);
+        JButton closeButton = new JButton("Close");
+        closeButton.setToolTipText("Close this window; the agent and the conversation stay until you open it again");
+        closeButton.addActionListener(e -> {
+            java.awt.Window window = SwingUtilities.getWindowAncestor(this);
+            if (window != null) window.setVisible(false);
+        });
+        headerButtons.add(closeButton);
         header.add(title, BorderLayout.CENTER);
         header.add(headerButtons, BorderLayout.EAST);
 

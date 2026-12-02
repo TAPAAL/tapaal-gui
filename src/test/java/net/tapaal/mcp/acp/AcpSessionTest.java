@@ -80,7 +80,12 @@ class AcpSessionTest {
     }
 
     private void start(String behaviour, boolean refuse) throws Exception {
-        AcpSession.Launch launch = new AcpSession.Launch(fakeAgent(behaviour, log), dir.toFile(), "Claude Code", URL, TOKEN, refuse);
+        start(behaviour, refuse, Set.of());
+    }
+
+    private void start(String behaviour, boolean refuse, Set<String> tapaalTools) throws Exception {
+        AcpSession.Launch launch = new AcpSession.Launch(fakeAgent(behaviour, log), dir.toFile(), "Claude Code", URL, TOKEN,
+            refuse, tapaalTools);
         assertFalse(launch.toString().contains(TOKEN));
         on(() -> {
             session.start(launch);
@@ -171,6 +176,7 @@ class AcpSessionTest {
                 "headers", List.of(Map.of("name", "Authorization", "value", "Bearer " + TOKEN)))),
             newSession.get("mcpServers"));
         assertEquals(Map.of("claudeCode", Map.of("options", Map.of(
+                "allowedTools", List.of("mcp__tapaal"),
                 "disallowedTools", AcpSession.CLAUDE_CHANGING_TOOLS,
                 "allowDangerouslySkipPermissions", false))),
             newSession.get("_meta"), "Claude Code's file and shell tools are forbidden while changes are refused");
@@ -266,6 +272,16 @@ class AcpSessionTest {
         awaitTurnEnd();
         assertEquals("Allow once", p.answer());
         assertTrue(on(this::transcript).contains("outcome: allow-once"));
+    }
+
+    @Test
+    void tapaalsOwnToolsAreAllowedWithoutAsking() throws Exception {
+        start("permission-other", true, Set.of("editNet"));
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Edit the net"));
+        awaitTurnEnd();
+        assertTrue(items(ChatModel.Permission.class).isEmpty(), "no card: " + on(this::transcript));
+        assertTrue(on(this::transcript).contains("outcome: allow-once"), on(this::transcript));
     }
 
     @Test
@@ -514,7 +530,8 @@ class AcpSessionTest {
     void withoutRefusalAModeThatDoesNotAskIsWarnedAboutAndNotChanged() throws Exception {
         start("modes", false);
         await("ready", () -> model.state() == State.READY);
-        assertNull(paramsOf("session/new").get("_meta"), "no tools forbidden");
+        assertEquals(Map.of("claudeCode", Map.of("options", Map.of("allowedTools", List.of("mcp__tapaal")))),
+            paramsOf("session/new").get("_meta"), "TAPAAL's tools allowed, none forbidden");
         on(() -> session.prompt("go"));
         awaitTurnEnd();
         List<Note> warnings = items(Note.class).stream().filter(n -> n.level() == Note.Level.WARNING).toList();
@@ -623,6 +640,11 @@ class AcpSessionTest {
         assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet rm -rf ~", tools), "a spoofed prefix with a space");
         assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet;rm -rf ~", tools), "with ;");
         assertTrue(AcpSession.refused("edit", "mcp__tapaal__writeFile", tools), "an unknown tool");
+        assertFalse(AcpSession.refused("edit", "tapaal: editNet", tools), "claude-agent-acp's title");
+        assertTrue(AcpSession.refused("edit", "tapaal: editNet; rm", tools));
+        assertEquals("editNet", AcpSession.tapaalTool("tapaal: editNet", tools));
+        assertNull(AcpSession.tapaalTool("tapaal: writeFile", tools));
+        assertNull(AcpSession.tapaalTool("other: editNet", tools));
         assertTrue(AcpSession.refused("edit", "MCP__TAPAAL__editNet", tools));
         assertTrue(AcpSession.refused("edit", "mcp__tapaal__editNet", Set.of()), "no endpoint, no exemption");
         assertTrue(AcpSession.refused("execute", "mcp__tapaal__editNet", tools), "TAPAAL's tools never execute");

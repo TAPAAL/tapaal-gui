@@ -57,8 +57,13 @@ public final class AcpSession {
     public static final long INITIALIZE_TIMEOUT_MILLIS = 300_000;
     /** After how long without an answer to initialize the user is told the agent is still starting. */
     public static final long STILL_STARTING_MILLIS = 15_000;
-    /** The title of a tool call of TAPAAL's own MCP server, as an agent names it; group 1 is the tool's name. */
-    private static final Pattern TAPAAL_TOOL = Pattern.compile("^mcp__tapaal__([A-Za-z_]+)$");
+    /**
+     * The title of a tool call of TAPAAL's own MCP server, as an agent names it: mcp__tapaal__openNet, or "tapaal:
+     * openNet" (claude-agent-acp); group 1 or 2 is the tool's name.
+     */
+    private static final Pattern TAPAAL_TOOL = Pattern.compile("^(?:mcp__tapaal__([A-Za-z_]+)|tapaal: ([A-Za-z_]+))$");
+    /** Claude Code's permission rule for every tool of the MCP server TAPAAL hands over as "tapaal". */
+    static final String CLAUDE_TAPAAL_RULE = "mcp__tapaal";
 
     /**
      * How to start the agent.
@@ -342,7 +347,7 @@ public final class AcpSession {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("cwd", launch.folder().getAbsolutePath());
         params.put("mcpServers", mcpServers(mcpHttp, launch.mcpUrl(), launch.token()));
-        if (refuseChanges) params.put("_meta", refusingMeta());
+        params.put("_meta", sessionMeta(refuseChanges));
         model.setState(State.STARTING);
         call(connection, "session/new", params, startupTimeoutMillis, result -> {
             Object id = result instanceof Map<?, ?> m ? m.get("sessionId") : null;
@@ -567,11 +572,17 @@ public final class AcpSession {
         }
     }
 
-    /** The _meta of session/new while changes are refused: Claude Code's changing tools forbidden, no bypass mode. */
-    static Map<String, Object> refusingMeta() {
+    /**
+     * The _meta of session/new, for claude-agent-acp (other agents ignore it): TAPAAL's own tools are allowed without
+     * asking; while changes are refused, Claude Code's changing tools are forbidden and there is no bypass mode.
+     */
+    static Map<String, Object> sessionMeta(boolean refuse) {
         Map<String, Object> options = new LinkedHashMap<>();
-        options.put("disallowedTools", CLAUDE_CHANGING_TOOLS);
-        options.put("allowDangerouslySkipPermissions", false);
+        options.put("allowedTools", List.of(CLAUDE_TAPAAL_RULE));
+        if (refuse) {
+            options.put("disallowedTools", CLAUDE_CHANGING_TOOLS);
+            options.put("allowDangerouslySkipPermissions", false);
+        }
         return Map.of("claudeCode", Map.of("options", options));
     }
 
@@ -740,6 +751,14 @@ public final class AcpSession {
             model.addNote(Note.Level.REFUSED, "Refused: " + title + REFUSED_SUFFIX, null);
             return;
         }
+        Option allow = tapaalTool(title, launch.tapaalTools()) != null && !Set.of("delete", "move", "execute").contains(kind)
+            ? allowOption(options) : null;
+        if (allow != null) {
+            // TAPAAL's own tools: they never touch files, and their edits of the net can be undone; asking each time is
+            // only noise. The tool call shows in the transcript and in the Agent activity log.
+            request.respond(selected(allow.id()));
+            return;
+        }
         Object key = ++nextPermissionKey;
         permissionRequests.put(key, request);
         model.addPermission(key, toolCallId, title, kind, options);
@@ -754,8 +773,26 @@ public final class AcpSession {
     static boolean refused(String kind, String title, Set<String> tapaalTools) {
         if (!CHANGING_KINDS.contains(kind)) return false;
         if (!"edit".equals(kind) || title == null) return true;
+        return tapaalTool(title, tapaalTools) == null;
+    }
+
+    /** The name of the TAPAAL tool a tool call's title names exactly, if it is one of {@code tapaalTools}; else null. */
+    static String tapaalTool(String title, Set<String> tapaalTools) {
+        if (title == null) return null;
         Matcher m = TAPAAL_TOOL.matcher(title);
-        return !(m.matches() && tapaalTools.contains(m.group(1)));
+        if (!m.matches()) return null;
+        String name = m.group(1) != null ? m.group(1) : m.group(2);
+        return tapaalTools.contains(name) ? name : null;
+    }
+
+    /** The option that allows once (else always), or null when the agent offers none. */
+    static Option allowOption(List<Option> options) {
+        for (String kind : List.of("allow_once", "allow_always")) {
+            for (Option o : options) {
+                if (kind.equals(o.kind())) return o;
+            }
+        }
+        return null;
     }
 
     /** The option that refuses once (else always), or null when the agent offers none. */

@@ -67,7 +67,7 @@ public final class ViewTool {
 
     /**
      * Shows the element with {@code id} as setView's show does (its component, scrolled to the middle), or selects the
-     * query with it in the query list. Call on the EDT.
+     * query with it in the query list. An element is also selected on the canvas. Call on the EDT.
      *
      * @return false when {@code id} is not one of the selected net's
      */
@@ -82,9 +82,25 @@ public final class ViewTool {
                 return true;
             }
             setView(tab, doc, ws.ids(doc), Map.of("show", id));
+            select(tab, Ids.find(doc.network(), doc.queries(), id).orElse(null));
             return true;
         } catch (ToolException | RuntimeException cannot) {
             return false;
+        }
+    }
+
+    /**
+     * Selects the drawn {@code target} on the canvas, as a click on it would, so that it is marked even when it was in
+     * view already. Not while simulating, where elements are not selected.
+     */
+    private static void select(PetriNetTab tab, Object target) {
+        if (target == null || target instanceof TimedArcPetriNet || tab.isInAnimationMode()) return;
+        DrawingSurfaceImpl surface = tab.drawingSurface();
+        for (PetriNetObject o : surface.getGuiModel().getPetriNetObjects()) {
+            if (!Highlights.shows(o, target)) continue;
+            surface.getSelectionObject().clearSelection();
+            o.select();
+            return;
         }
     }
 

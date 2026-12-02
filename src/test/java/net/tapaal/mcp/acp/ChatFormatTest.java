@@ -17,7 +17,7 @@ class ChatFormatTest {
     void everythingIsEscaped() {
         String html = ChatFormat.toHtml("<script>alert(\"x\")</script> & <b>bold</b>", NONE);
         assertEquals("<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;</p>", html);
-        assertEquals("<pre>&lt;html&gt;&lt;img src=x&gt;</pre>", ChatFormat.toHtml("```\n<html><img src=x>\n```", NONE));
+        assertEquals("<div style=\"font-family: monospace; margin-top: 4px; margin-bottom: 4px\">&lt;html&gt;&lt;img src=x&gt;</div>", ChatFormat.toHtml("```\n<html><img src=x>\n```", NONE));
         assertEquals("<p><code>&lt;a href=&quot;x&quot;&gt;</code></p>", ChatFormat.toHtml("`<a href=\"x\">`", NONE));
     }
 
@@ -26,10 +26,12 @@ class ChatFormatTest {
         assertEquals("<p>one<br>two</p><p>three</p>", ChatFormat.toHtml("one\ntwo\n\nthree", NONE));
         assertEquals("<p>Places:</p><ul><li>a</li><li><b>b</b></li></ul><ol><li>first</li><li>second</li></ol><p>end</p>",
             ChatFormat.toHtml("Places:\n- a\n* **b**\n1. first\n2) second\nend", NONE));
-        assertEquals("<p>Run <code>verify</code> now</p><pre>line 1\n  line 2</pre>",
+        assertEquals("<p>Run <code>verify</code> now</p><div style=\"font-family: monospace; margin-top: 4px; margin-bottom: 4px\">line 1<br>&nbsp;&nbsp;line 2</div>",
             ChatFormat.toHtml("Run `verify` now\n```java\nline 1\n  line 2\n```", NONE));
-        assertEquals("<pre>never closed</pre>", ChatFormat.toHtml("```\nnever closed", NONE));
+        assertEquals("<div style=\"font-family: monospace; margin-top: 4px; margin-bottom: 4px\">never closed</div>", ChatFormat.toHtml("```\nnever closed", NONE));
         assertEquals("<p>a `b</p>", ChatFormat.toHtml("a `b", NONE));
+        assertEquals("<div style=\"font-family: monospace; margin-top: 4px; margin-bottom: 4px\">a&nbsp; b<br>&nbsp;<br>&nbsp;c d</div>", ChatFormat.toHtml("```\na  b\n\n c d\n```", NONE),
+            "spaces kept, single spaces between words left to wrap at");
     }
 
     @Test

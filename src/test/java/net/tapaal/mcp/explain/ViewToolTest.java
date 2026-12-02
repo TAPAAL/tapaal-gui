@@ -142,6 +142,14 @@ class ViewToolTest {
             int steps = tab.getUndoManager().undoableCount();
             assertTrue(ViewTool.showId(ws, place));
             assertSame(receiver, tab.currentTemplate().model(), "switched to the element's component");
+            boolean selected = false;
+            for (pipe.gui.petrinet.graphicElements.PetriNetObject o : tab.drawingSurface().getGuiModel().getPetriNetObjects()) {
+                if (o.isSelected()) {
+                    assertEquals("Receiver_A", o.getName(), "only the shown element is selected");
+                    selected = true;
+                }
+            }
+            assertTrue(selected, "the shown element is selected on the canvas");
             assertEquals(steps, tab.getUndoManager().undoableCount(), "no edit");
             assertFalse(tab.getNetChanged());
 
