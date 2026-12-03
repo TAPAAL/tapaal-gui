@@ -21,7 +21,9 @@ import pipe.gui.petrinet.PetriNetTab;
  * the endpoint changes. Its one {@link AgentChatPanel} is docked in the {@link AgentSideArea} right of the net tabs in
  * TAPAAL's window, also while no net is open, or it floats in {@link AgentChatWindow}, as the user chose with Float and
  * Dock (saved). While docked and shown, the area also shows the selected net's highlights, which are otherwise shown
- * right of the net's canvas. Closing the chat only hides it. The transcript is never saved. Call on the EDT.
+ * right of the net's canvas. Closing the chat only hides it. The transcript is never saved by TAPAAL: when the user
+ * saves a net, only the open conversation's id is stored in it ({@link PetriNetTab#openAgentConversation}), and the
+ * chat offers to continue it (session/load) when that net is selected again. Call on the EDT.
  */
 public final class AgentChat {
     private static AgentChat instance;
@@ -61,6 +63,7 @@ public final class AgentChat {
                 frame == null ? new AgentSideArea() : frame.getAgentSideArea());
             // Later: closing a tab changes the selection before TAPAAL's list of tabs drops the closed one.
             if (frame != null) frame.addTabSelectionListener(e -> SwingUtilities.invokeLater(instance::selectedTabChanged));
+            PetriNetTab.openAgentConversation = instance::conversationToSave;
         }
         return instance;
     }
@@ -136,6 +139,17 @@ public final class AgentChat {
     void selectedTabChanged() {
         place();
         if (shown) panel.relinkIfNetChanged();
+        panel.updateContinueRow();
+    }
+
+    /**
+     * For the user's Save: the open conversation, if the agent can reopen it, to be stored in the saved net. The Continue
+     * row is updated after the save, as the net then holds this conversation.
+     */
+    dk.aau.cs.model.tapn.TimedArcPetriNetNetwork.AgentConversation conversationToSave() {
+        var open = panel.openConversation();
+        if (open != null) SwingUtilities.invokeLater(panel::updateContinueRow);
+        return open;
     }
 
     /**

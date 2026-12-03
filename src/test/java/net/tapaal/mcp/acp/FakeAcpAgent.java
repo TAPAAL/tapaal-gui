@@ -19,7 +19,9 @@ import net.tapaal.mcp.json.Json;
  * Every line it receives is appended to the log file. Behaviours: normal, permission-edit, permission-other, slow,
  * auth, no-http, wrong-version, crash, exit-at-start, slow-no-permission, modes, modes-fixed (refuses session/set_mode), modes-sticky (stays in its mode), modes-slow (answers set_mode late), silent (never answers), permission-none
  * (a request without options), close-stdout (closes its output after initialize and runs on; logs {"pid": its pid}),
- * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}).
+ * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}). Behaviours with "load" in their name advertise
+ * loadSession: load (session/load replays an earlier user message, answer and tool call, then answers), load-fails
+ * (session/load is an error), load-slow (as load, and a turn runs like slow-no-permission's).
  */
 public final class FakeAcpAgent {
     private final String behaviour;
@@ -35,6 +37,17 @@ public final class FakeAcpAgent {
         this.behaviour = behaviour;
         this.log = log;
         this.out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+    }
+
+    /** The command that runs the fake agent: this JVM's java with the test and main classes. */
+    public static List<String> command(String behaviour, Path log) throws java.net.URISyntaxException {
+        String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classpath = location(FakeAcpAgent.class) + java.io.File.pathSeparator + location(Json.class);
+        return List.of(javaBin, "-cp", classpath, FakeAcpAgent.class.getName(), behaviour, log.toString());
+    }
+
+    private static String location(Class<?> c) throws java.net.URISyntaxException {
+        return Path.of(c.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
     }
 
     public static void main(String[] args) throws Exception {
@@ -68,7 +81,7 @@ public final class FakeAcpAgent {
                 answered(message);
             } else if (message.containsKey("id")) {
                 request(message.get("id"), (String) method, params);
-            } else if ("session/cancel".equals(method) && "slow-no-permission".equals(behaviour) && promptId != null) {
+            } else if ("session/cancel".equals(method) && List.of("slow-no-permission", "load-slow").contains(behaviour) && promptId != null) {
                 endTurn("cancelled");
             }
         }
@@ -84,7 +97,7 @@ public final class FakeAcpAgent {
             case "initialize" -> {
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("protocolVersion", behaviour.equals("wrong-version") ? 2 : 1);
-                result.put("agentCapabilities", Map.of("loadSession", false,
+                result.put("agentCapabilities", Map.of("loadSession", behaviour.contains("load"),
                     "mcpCapabilities", Map.of("http", !behaviour.equals("no-http"), "sse", false),
                     "promptCapabilities", Map.of()));
                 result.put("agentInfo", Map.of("name", "fake-agent", "title", "Fake agent", "version", "1.0"));
@@ -120,6 +133,19 @@ public final class FakeAcpAgent {
                     return;
                 }
                 respond(id, Map.of("sessionId", sessionId));
+            }
+            case "session/load" -> {
+                if (behaviour.equals("load-fails")) {
+                    error(id, -32002, "Resource not found: " + params.get("sessionId"));
+                    return;
+                }
+                sessionId = String.valueOf(params.get("sessionId"));
+                // The history first, as claude-agent-acp replays it, then the answer.
+                update(chunk("user_message_chunk", null, "What did we do?"));
+                update(chunk("agent_message_chunk", "h1", "We added a place."));
+                update(Map.of("sessionUpdate", "tool_call", "toolCallId", "old-1", "title", "mcp__tapaal__editNet", "kind", "edit",
+                    "status", "completed"));
+                respond(id, Map.of());
             }
             case "session/set_mode" -> {
                 if (behaviour.equals("modes-fixed")) {
@@ -160,7 +186,7 @@ public final class FakeAcpAgent {
                         Map.of("optionId", "reject-always", "name", "Always reject", "kind", "reject_always"),
                         Map.of("optionId", "reject-once", "name", "Reject", "kind", "reject_once")))));
             }
-            case "slow-no-permission" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
+            case "slow-no-permission", "load-slow" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
             case "modes", "modes-fixed", "modes-sticky", "modes-slow" -> {
                 update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "acceptEdits"));
                 update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "default"));

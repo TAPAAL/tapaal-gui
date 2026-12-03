@@ -100,6 +100,15 @@ public final class AcpSession {
         }
     }
 
+    /**
+     * A conversation to reopen with session/load instead of opening a new one.
+     *
+     * @param sessionId the agent's id of the conversation
+     * @param savedWith the name of the net it was saved with, for the note when it cannot be reopened
+     */
+    public record Load(String sessionId, String savedWith) {
+    }
+
     /** Starts the agent; replaceable in tests. */
     public interface Starter {
         AcpConnection start(List<String> command, File folder, AcpConnection.Handler handler, List<String> secrets) throws IOException;
@@ -114,6 +123,12 @@ public final class AcpSession {
     private boolean closing;
     private boolean initialized;
     private boolean mcpHttp;
+    /** Whether the agent can reopen a conversation (agentCapabilities.loadSession). */
+    private boolean loadSession;
+    /** The conversation to reopen once the agent is initialized (and logged in), or null for a new one. */
+    private Load pendingLoad;
+    /** Whether session/load runs: the agent replays the conversation, which is shown and nothing else. */
+    private boolean loading;
     private List<AuthMethod> authMethods = List.of();
     private String sessionId;
     private String queuedPrompt;
@@ -196,6 +211,11 @@ public final class AcpSession {
         return sessionId;
     }
 
+    /** Whether the running agent can reopen this conversation later (session/load), so its id is worth keeping. */
+    public boolean canLoadSession() {
+        return loadSession && initialized && connection != null && !closing;
+    }
+
     /**
      * Where the agent runs and its session's cwd: the net's folder, but while changes are refused an empty folder of
      * TAPAAL's own, so that no agent loads project configuration (hooks, MCP servers, instructions) from a folder the
@@ -223,8 +243,18 @@ public final class AcpSession {
 
     /** Starts the agent and opens a session; the model shows how it goes. Ends a running agent first. */
     public void start(Launch launch) {
+        start(launch, null);
+    }
+
+    /**
+     * Starts the agent and reopens the conversation {@code load} (a new one when it is null, or when the agent cannot
+     * reopen it, which a note says). Ends a running agent first.
+     */
+    public void start(Launch launch, Load load) {
         if (connection != null) close();
         this.launch = launch;
+        pendingLoad = load;
+        loadSession = false;
         refuseChanges = launch.refuseChanges();
         closing = false;
         initialized = false;
@@ -357,6 +387,7 @@ public final class AcpSession {
         }
         mcpHttp = r.get("agentCapabilities") instanceof Map<?, ?> caps
             && caps.get("mcpCapabilities") instanceof Map<?, ?> mcp && Boolean.TRUE.equals(mcp.get("http"));
+        loadSession = r.get("agentCapabilities") instanceof Map<?, ?> caps && Boolean.TRUE.equals(caps.get("loadSession"));
         List<AuthMethod> methods = new ArrayList<>();
         if (r.get("authMethods") instanceof List<?> list) {
             for (Object o : list) {
@@ -372,6 +403,73 @@ public final class AcpSession {
             model.addNote(Note.Level.INFO, "This agent cannot be handed TAPAAL's endpoint (it does not take HTTP MCP "
                 + "servers over ACP). Connect it once with the setup in Tools > Connect an AI agent, so it finds TAPAAL's tools.", null);
         }
+        openSession();
+    }
+
+    /** Reopens the conversation to load, if any, else opens a new one. */
+    private void openSession() {
+        if (pendingLoad != null) loadSession();
+        else newSession();
+    }
+
+    /**
+     * Reopens {@link #pendingLoad} with session/load, with the same endpoint and rules as a new session. The agent
+     * replays the conversation as session/update messages before it answers; they are only shown. When the agent cannot
+     * reopen it, a note says so and a new conversation starts.
+     */
+    private void loadSession() {
+        if (connection == null) return;
+        Load load = pendingLoad;
+        if (!loadSession) {
+            pendingLoad = null;
+            notRestored(load, "the agent cannot reopen conversations", false);
+            return;
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("sessionId", load.sessionId());
+        params.put("cwd", workFolder(launch.folder(), refuseChanges).getAbsolutePath());
+        params.put("mcpServers", mcpServers(mcpHttp, launch.mcpUrl(), launch.token()));
+        params.put("_meta", sessionMeta(refuseChanges));
+        model.setState(State.STARTING);
+        // Set first, so that the replayed updates (which come before the answer) are taken as this session's.
+        sessionId = load.sessionId();
+        loading = true;
+        call(connection, "session/load", params, startupTimeoutMillis, result -> {
+            if (!stillLoading(load)) return;
+            loading = false;
+            pendingLoad = null;
+            String unasked = modes(result instanceof Map<?, ?> m ? m.get("modes") : null);
+            if (unasked != null) {
+                switchToAsking(unasked, true, this::sessionReady);
+            } else {
+                sessionReady();
+            }
+        }, error -> {
+            if (!stillLoading(load)) return;
+            loading = false;
+            if (error instanceof AcpConnection.RpcException rpc && rpc.code() == AUTH_REQUIRED) {
+                sessionId = null;
+                askToLogIn();
+                return;
+            }
+            pendingLoad = null;
+            notRestored(load, message(error), true);
+        });
+    }
+
+    /** Whether {@code load} is still being reopened (not replaced by a new conversation meanwhile). */
+    private boolean stillLoading(Load load) {
+        return loading && load.sessionId().equals(sessionId);
+    }
+
+    /** Says that the conversation {@code load} could not be reopened, drops what it replayed, and starts a new one. */
+    private void notRestored(Load load, String reason, boolean mayHaveExpired) {
+        resetSession();
+        model.clear();
+        model.addNote(Note.Level.WARNING, "The conversation saved with " + load.savedWith() + " could not be restored: "
+            + reason + "." + (mayHaveExpired ? " Claude keeps conversations for 30 days unless cleanupPeriodDays in "
+                + "~/.claude/settings.json is raised." : "") + " A new conversation is started.", null);
+        if (queuedPrompt != null) model.addUserMessage(queuedPrompt); // a message typed meanwhile goes to the new one
         newSession();
     }
 
@@ -440,7 +538,7 @@ public final class AcpSession {
         model.setState(State.STARTING);
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("methodId", method.id());
-        call(connection, "authenticate", params, result -> newSession(), error -> failed("Logging in failed", error));
+        call(connection, "authenticate", params, result -> openSession(), error -> failed("Logging in failed", error));
     }
 
     /**
@@ -549,6 +647,7 @@ public final class AcpSession {
         if (turnRunning) cancel();
         turnRunning = false;
         queuedPrompt = null;
+        pendingLoad = null;
         resetSession();
         permissionRequests.clear();
         model.clear();
@@ -584,6 +683,8 @@ public final class AcpSession {
         if (sessionId == null || !sessionId.equals(params.get("sessionId"))) return;
         if (params.get("update") instanceof Map<?, ?> update) {
             if ("current_mode_update".equals(update.get("sessionUpdate"))) {
+                // A reopened conversation's history: its answer tells the mode it has now.
+                if (loading) return;
                 Object mode = update.get("currentModeId");
                 if (mode instanceof String id) {
                     currentMode = id;
@@ -638,6 +739,7 @@ public final class AcpSession {
 
     private void resetSession() {
         sessionId = null;
+        loading = false;
         ready = false;
         currentMode = null;
         switching = false;

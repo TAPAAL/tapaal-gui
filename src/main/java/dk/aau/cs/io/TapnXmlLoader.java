@@ -168,6 +168,12 @@ public class TapnXmlLoader {
             }
         }
 		repairUids(network, loadedQueries != null ? loadedQueries.getQueries() : List.of(), templates, doc);
+		// The AI agent chat's conversation saved with the net: ignored unless both are plain names
+		String agentConversation = doc.getDocumentElement().getAttribute("agentConversation");
+		String agentClient = doc.getDocumentElement().getAttribute("agentClient");
+		if (TimedArcPetriNetNetwork.AgentConversation.valid(agentClient, agentConversation)) {
+			network.setAgentConversation(new TimedArcPetriNetNetwork.AgentConversation(agentClient, agentConversation));
+		}
 		network.buildConstraints();
         network.setDefaultBound(3); // Ignores k-bounds in .tapn files
 

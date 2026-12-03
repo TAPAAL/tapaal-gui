@@ -62,6 +62,36 @@ public class TimedArcPetriNetNetwork {
 		this.nextUid = Math.max(this.nextUid, nextUid);
 	}
 
+	/**
+	 * The AI agent chat's conversation stored with this net (saved as the agentConversation and agentClient attributes
+	 * of the .tapn's root), or null. Set when the user saves while a conversation is open; not an edit of the net.
+	 */
+	private AgentConversation agentConversation;
+
+	/**
+	 * A conversation of the AI agent chat: the agent it ran with (the name of one of net.tapaal.mcp's agent setups) and
+	 * the agent's session id. Both are checked to be plain names, as they come from files.
+	 */
+	public record AgentConversation(String client, String sessionId) {
+		public AgentConversation {
+			if (!valid(client, sessionId)) throw new IllegalArgumentException("not a stored agent conversation");
+		}
+
+		/** Whether {@code client} is a plain constant name and {@code sessionId} at most 200 of [A-Za-z0-9._:-]. */
+		public static boolean valid(String client, String sessionId) {
+			return client != null && client.matches("[A-Z][A-Z0-9_]{0,39}")
+				&& sessionId != null && sessionId.matches("[A-Za-z0-9._:-]{1,200}");
+		}
+	}
+
+	public AgentConversation agentConversation() {
+		return agentConversation;
+	}
+
+	public void setAgentConversation(AgentConversation conversation) {
+		this.agentConversation = conversation;
+	}
+
 	/** Uid numbers stay below this, the largest the loader keeps (9 digits), so a saved uid is never dropped and reused. */
 	public static final int MAX_UID_NUMBER = 999_999_999;
 

@@ -148,7 +148,10 @@ property), outside the net, its file, its undo history and the change tracking.
 [`AcpConnection`](../src/main/java/net/tapaal/mcp/acp/AcpConnection.java) is the child process with line-delimited
 JSON-RPC, a writer thread of its own (so the EDT never blocks on a full pipe) and a masked stderr tail.
 [`AcpSession`](../src/main/java/net/tapaal/mcp/acp/AcpSession.java) is one conversation: start, `initialize`,
-`session/new`, prompts, cancel, permission answers, modes and login.
+`session/new` (or `session/load`, to reopen a conversation saved with a net), prompts, cancel, permission answers, modes
+and login. A `session/load` gets the same `cwd`, endpoint, token and `_meta` as `session/new`; the history the agent
+replays before its answer is only shown (no mode switch, no permission prompt). An error, or an agent without the
+`loadSession` capability, adds a note and opens a new session instead.
 [`ChatModel`](../src/main/java/net/tapaal/mcp/acp/ChatModel.java) is the transcript, never saved, with secrets masked
 on every read. [`ChatFormat`](../src/main/java/net/tapaal/mcp/acp/ChatFormat.java) turns the agent's Markdown into
 escaped HTML with element links.
@@ -200,6 +203,17 @@ enabled only when saving a `.tapn`, so engine input is unchanged). On load,
 [`TapnXmlLoader.repairUids`](../src/main/java/dk/aau/cs/io/TapnXmlLoader.java) drops malformed and duplicate uids,
 moves the counter past every uid in use and assigns missing ones in a fixed order. Uids never change and are never
 reused; sharing and unsharing commands hand a uid over or retire it.
+
+### The conversation id in a saved net
+
+The `.tapn` root may carry `agentConversation="<session id>"` and `agentClient="<AgentSetup name>"`, held by
+`TimedArcPetriNetNetwork.agentConversation()` (not an undo step, not a change of the net). They are written only by the
+user's Save (`TimedArcPetriNetNetworkWriter.setWriteAgentConversation`, set in `PetriNetTab.writeNetToFile`), never in
+`getModel`'s XML or engine input, and read by `TapnXmlLoader` only when the id is at most 200 of `[A-Za-z0-9._:-]` and
+the client a constant name; `AgentChatPanel` then offers Continue only for a known agent that runs in the chat.
+`PetriNetTab.saveNet` asks the static hook `PetriNetTab.openAgentConversation`, set by `AgentChat` when the chat is first
+opened, for the open conversation; it answers only when the agent advertised `loadSession`, and otherwise an id stored
+earlier stays. Older TAPAAL versions ignore the attributes.
 
 ### No writes to the user's files
 
@@ -291,7 +305,7 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`DrawingSurfaceImpl`](../src/main/java/pipe/gui/canvas/DrawingSurfaceImpl.java): an overlay layer for the badges.
 - [`PetriNetTab`](../src/main/java/pipe/gui/petrinet/PetriNetTab.java): quiet tab creation and conversion, in-place net
   replacement, the agent side panel, the opened-by-agent file, the simulation owner, `saveNet` result, change count,
-  `cancelPendingGesture`.
+  `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the chat's open conversation.
 - [`QueryPane`](../src/main/java/net/tapaal/gui/petrinet/widgets/QueryPane.java): the agent's last result in a query's
   tooltip, and highlight badges and passages.
 
@@ -305,7 +319,7 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`HasUid`](../src/main/java/dk/aau/cs/model/tapn/HasUid.java) (new), `TimedPlace`, `TAPNElement`, `SharedTransition`,
   `TimedArcPetriNet`, [`AnnotationNote`](../src/main/java/pipe/gui/petrinet/graphicElements/AnnotationNote.java): uids.
 - [`TimedArcPetriNetNetwork`](../src/main/java/dk/aau/cs/model/tapn/TimedArcPetriNetNetwork.java): the uid counter,
-  lookup and retired uids; in-place content replacement.
+  lookup and retired uids; in-place content replacement; the stored chat conversation (`AgentConversation`).
 - [`ConstantStore`](../src/main/java/dk/aau/cs/model/tapn/ConstantStore.java) and the constant commands (`Add`, `Remove`,
   `Update` and the `Real` variants, `EditConstantsCommand`): refresh the store's own tab, not the selected one.
 - [`NetworkMarking`](../src/main/java/dk/aau/cs/model/tapn/NetworkMarking.java): uses the shared place's own network, not
@@ -334,7 +348,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`XmlUtil`](../src/main/java/dk/aau/cs/io/XmlUtil.java): `safeDocumentBuilderFactory` (no external DTDs or
   entities), used by `TapnXmlLoader`, `TapnLegacyXmlLoader`, `PNMLoader`, `XMLQueryLoader` and
   `VerifyTAPNTraceParser`.
-- `TapnXmlLoader`, `TapnEngineXmlLoader`, `PNMLoader`, `TAPNQueryLoader`, `TimedArcPetriNetNetworkWriter`: uids.
+- `TapnXmlLoader`, `TapnEngineXmlLoader`, `PNMLoader`, `TAPNQueryLoader`, `TimedArcPetriNetNetworkWriter`: uids;
+  `TapnXmlLoader` and the writer also the `agentConversation` and `agentClient` root attributes.
 - [`XMLQueryLoader`](../src/main/java/dk/aau/cs/io/queries/XMLQueryLoader.java): reads from text, takes the net's lens
   and a hook for the CTL/LTL/HyperLTL question, reports why a query was skipped.
 - [`TraceImportExport`](../src/main/java/dk/aau/cs/io/TraceImportExport.java), [`Export`](../src/main/java/pipe/gui/petrinet/Export.java),
@@ -368,6 +383,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 ### Behaviour changes for users who never use an agent
 
 - Saved `.tapn` files always contain `uid` attributes and `nextUid`. Older TAPAAL versions ignore them.
+- A net saved while a chat conversation is open gets `agentConversation` and `agentClient` on its root. Older TAPAAL
+  versions ignore them; without the chat nothing changes.
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.

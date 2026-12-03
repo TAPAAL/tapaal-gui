@@ -65,6 +65,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
     private final TAPNLens lens;
 	private boolean saveConstantNames;
 	private boolean writeUids = false;
+	private boolean writeAgentConversation = false;
 
     public TimedArcPetriNetNetworkWriter(
 			TimedArcPetriNetNetwork network, 
@@ -103,6 +104,14 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 		this.writeUids = writeUids;
 	}
 
+	/**
+	 * Write the net's stored AI agent conversation (its agent and session id) on the root, for the user's Save only;
+	 * off by default, so the agent's view of the net and other exports never carry it.
+	 */
+	public void setWriteAgentConversation(boolean write) {
+		this.writeAgentConversation = write;
+	}
+
 	public ByteArrayOutputStream savePNML() throws ParserConfigurationException, DOMException, TransformerException {
 		Document document = null;
 		Transformer transformer = null;
@@ -134,6 +143,10 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 		appendFeature(document, pnmlRootNode);
 		if (writeUids) {
 			pnmlRootNode.setAttribute("nextUid", String.valueOf(network.nextUid()));
+		}
+		if (writeAgentConversation && network.agentConversation() != null) {
+			pnmlRootNode.setAttribute("agentConversation", network.agentConversation().sessionId());
+			pnmlRootNode.setAttribute("agentClient", network.agentConversation().client());
 		}
 
 		document.normalize();

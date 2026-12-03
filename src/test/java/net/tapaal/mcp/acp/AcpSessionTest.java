@@ -1,6 +1,5 @@
 package net.tapaal.mcp.acp;
 
-import java.io.File;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -70,13 +69,7 @@ class AcpSessionTest {
 
     /** The command that runs the fake agent: this JVM's java with the test and main classes. */
     private static List<String> fakeAgent(String behaviour, Path log) throws URISyntaxException {
-        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        String classpath = location(FakeAcpAgent.class) + File.pathSeparator + location(Json.class);
-        return List.of(java, "-cp", classpath, FakeAcpAgent.class.getName(), behaviour, log.toString());
-    }
-
-    private static String location(Class<?> c) throws URISyntaxException {
-        return Path.of(c.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        return FakeAcpAgent.command(behaviour, log);
     }
 
     private void start(String behaviour, boolean refuse) throws Exception {
@@ -91,6 +84,19 @@ class AcpSessionTest {
             session.start(launch);
             return null;
         });
+    }
+
+    /** Starts the agent to reopen the conversation {@code sessionId}, saved with net.tapn. */
+    private void startLoading(String behaviour, String sessionId) throws Exception {
+        AcpSession.Launch launch = new AcpSession.Launch(fakeAgent(behaviour, log), dir.toFile(), "Claude Code", URL, TOKEN, true);
+        on(() -> {
+            session.start(launch, new AcpSession.Load(sessionId, "net.tapn"));
+            return null;
+        });
+    }
+
+    private long receivedCount(String method) throws Exception {
+        return received().stream().filter(m -> method.equals(m.get("method"))).count();
     }
 
     /** Runs on the events thread, where the session and its model live. */
@@ -451,6 +457,58 @@ class AcpSessionTest {
         assertTrue(on(() -> model.items().isEmpty()));
         assertTrue(on(() -> model.plan().isEmpty()));
         assertEquals(1, received().stream().filter(m -> "initialize".equals(m.get("method"))).count(), "the same process");
+    }
+
+    @Test
+    void aSavedConversationIsReopenedWithItsHistoryAndTheSameRules() throws Exception {
+        startLoading("load", "saved-42");
+        await("ready", () -> model.state() == State.READY);
+        Map<String, Object> load = paramsOf("session/load");
+        assertEquals("saved-42", load.get("sessionId"));
+        assertEquals(AcpSession.emptyFolder().getAbsolutePath(), load.get("cwd"));
+        assertEquals(AcpSession.mcpServers(true, URL, TOKEN), load.get("mcpServers"), "the endpoint and token of this start");
+        assertEquals(AcpSession.sessionMeta(true), load.get("_meta"), "the same rules as a new conversation");
+        assertEquals(0, receivedCount("session/new"), "no new conversation");
+        assertEquals("saved-42", on(session::sessionId));
+        assertTrue(on(session::canLoadSession));
+
+        // The replayed history is shown, and only shown: no permission request, no note.
+        assertEquals(List.of("UserMessage", "AgentMessage", "ToolCall"),
+            on(() -> model.items().stream().map(i -> i.getClass().getSimpleName()).toList()), on(this::transcript));
+        assertEquals("What did we do?", on(() -> model.text(model.items().get(0))));
+        assertEquals("We added a place.", on(() -> model.text(model.items().get(1))));
+        assertTrue(on(model::openPermissions).isEmpty());
+
+        // The conversation goes on in the reopened session.
+        assertTrue(on(() -> session.prompt("And then?")));
+        awaitTurnEnd();
+        assertEquals("saved-42", paramsOf("session/prompt").get("sessionId"));
+        assertEquals("Second message", on(() -> model.text(model.items().get(model.items().size() - 1))));
+    }
+
+    @Test
+    void aConversationThatCannotBeReopenedStartsANewOneWithANote() throws Exception {
+        startLoading("load-fails", "gone-1");
+        await("ready", () -> model.state() == State.READY && "session-1".equals(session.sessionId()));
+        assertEquals(1, receivedCount("session/load"));
+        assertEquals(1, receivedCount("session/new"), "a new conversation instead");
+        List<Note> notes = items(Note.class);
+        assertEquals(1, notes.size(), on(this::transcript));
+        String note = on(() -> model.text(notes.get(0)));
+        assertTrue(note.startsWith("The conversation saved with net.tapn could not be restored: Resource not found: gone-1."), note);
+        assertTrue(note.contains("cleanupPeriodDays in ~/.claude/settings.json") && note.endsWith("A new conversation is started."), note);
+    }
+
+    @Test
+    void anAgentThatCannotReopenConversationsNeverGetsSessionLoad() throws Exception {
+        startLoading("normal", "saved-1");
+        await("ready", () -> model.state() == State.READY && "session-1".equals(session.sessionId()));
+        assertEquals(0, receivedCount("session/load"));
+        assertFalse(on(session::canLoadSession), "its conversation id is not worth keeping");
+        List<Note> notes = items(Note.class);
+        assertEquals(1, notes.size(), on(this::transcript));
+        assertEquals("The conversation saved with net.tapn could not be restored: the agent cannot reopen conversations. "
+            + "A new conversation is started.", on(() -> model.text(notes.get(0))));
     }
 
     @Test

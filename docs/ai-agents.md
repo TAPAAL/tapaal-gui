@@ -144,7 +144,8 @@ Using the chat:
 - **Copy** copies the whole conversation as text. Right-click a message for Copy, Copy conversation and Copy this
   message.
 - **Reset chat** starts a new conversation with the same agent; the old one is not kept.
-- The conversation is **never saved** to a file. It lasts until you reset it or quit TAPAAL.
+- TAPAAL never saves the conversation itself. When you save a net, only the conversation's **id** is stored in it, so
+  that you can continue the conversation later (see below).
 - The agent may show a **plan** above the input, and may ask you to allow an action with buttons in the conversation.
 
 **Docked or floating.** By default the chat is docked at the right of the net tabs. Drag its left edge to change its
@@ -156,6 +157,25 @@ back. TAPAAL remembers your choice.
 `quit` hides the chat. The agent
 and the conversation stay until you open it again. The agent ends when TAPAAL exits, and starts again when you change
 the agent, its command, the port or the token.
+
+### Continuing a conversation later
+
+When you save a net (Save or Save As) while a conversation is open in the chat panel, TAPAAL stores that
+conversation's id in the `.tapn` file, replacing an id stored there earlier. If no conversation is open, an id already
+in the net is kept. The agent itself never saves a file; only your Save writes the id.
+
+When you open that net again, nothing starts by itself. With the net selected, the chat panel shows **"Conversation
+saved with *net*"** and a **Continue** button. Continue ends the conversation that is open, as Reset chat does, starts
+the agent and asks it to reopen the saved conversation (ACP `session/load`). The agent then has its full context again,
+and the chat shows the whole conversation, as the agent replays it. If the id was saved with another agent than the one
+chosen in Tools > Connect an AI agent, the row says which, and Continue uses that agent for this conversation.
+
+- The conversation itself stays in the agent's own store **on this computer**. On another computer, or for another
+  user, the id cannot be reopened.
+- Only agents that can reopen conversations (Claude Code through claude-agent-acp can) get their ids stored.
+- If the conversation cannot be reopened, the chat says why and starts a new one.
+- Claude Code deletes conversations after `cleanupPeriodDays`, 30 days by default. To keep them longer, raise it in
+  `~/.claude/settings.json`, for example `{"cleanupPeriodDays": 3650}`. Do not set it to 0, which keeps none.
 
 ### Safety in the chat panel
 
@@ -246,7 +266,7 @@ stop a simulation it started itself, and to ask you before stopping one you star
 ## Known limits
 
 - The agent works on the selected tab only, one tool call at a time.
-- The chat conversation is never saved.
+- The chat conversation is never saved by TAPAAL; a saved net holds only its id, which works on the same computer only.
 - The refusal setting covers only what the agent asks about in the chat panel. An agent whose own settings skip asking
   (for example a bypass mode or an allow list) acts without asking, and TAPAAL cannot refuse that.
 - Your own Verify is not blocked while an agent verification runs.

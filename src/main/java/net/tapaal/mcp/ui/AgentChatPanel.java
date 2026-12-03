@@ -46,6 +46,8 @@ import net.tapaal.mcp.acp.ChatModel.Item;
 import net.tapaal.mcp.explain.ViewTool;
 import net.tapaal.mcp.server.McpServerController;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import pipe.gui.petrinet.PetriNetTab;
 
 /**
  * The AI agent chat panel's content: the agent and its state, the transcript, the plan and the input, over a
@@ -103,9 +105,10 @@ final class AgentChatPanel extends JPanel {
 
     private static final String COPY_MESSAGE = "tapaal.copyMessage";
 
-    /** The agent's name and state's tooltip: what the links do, that the conversation is not kept, how to close. */
+    /** The agent's name and state's tooltip: what the links do, how the conversation is kept, how to close. */
     static final String ABOUT = "<html>Element names in blue are links: click one to select and show that element in the net.<br>"
-        + "TAPAAL keeps this conversation only until you start a new one (Reset chat) or quit TAPAAL; it is never saved to a file.<br>"
+        + "TAPAAL shows this conversation until you start a new one (Reset chat) or quit TAPAAL. Saving a net stores only<br>"
+        + "the conversation's id in it, so that you can continue the conversation when you open the net again.<br>"
         + "Close, Escape or typing exit close this panel; the agent and the conversation stay until you open it again.</html>";
 
     /** Shown in the empty input. */
@@ -121,6 +124,25 @@ final class AgentChatPanel extends JPanel {
     private final AcpSession session;
     /** What the running agent was started for (agent, command, endpoint); a change restarts it. */
     private String startedFor;
+    /** The agent last started, or null. */
+    private AgentSetup startedAgent;
+
+    /**
+     * The conversation stored with a net (see {@link TimedArcPetriNetNetwork#agentConversation()}).
+     *
+     * @param client    the agent it ran with
+     * @param sessionId the agent's id of it
+     * @param netName   the net's name, as its tab shows it
+     */
+    record Saved(AgentSetup client, String sessionId, String netName) {
+    }
+
+    /** The conversation stored with the selected net, if any; replaced in tests. */
+    Function<Object, Saved> savedConversationOf = AgentChatPanel::savedConversation;
+    /** "Conversation saved with <net>" and Continue: shown while the selected net has a conversation that is not the open one. */
+    final JPanel continueRow = new JPanel(new BorderLayout(6, 0));
+    final JLabel continueLabel = new JLabel();
+    final JButton continueButton = new JButton("Continue");
     private String lastProblem;
     private boolean refreshPending;
 
@@ -295,7 +317,20 @@ final class AgentChatPanel extends JPanel {
         south.add(aboveInput, BorderLayout.NORTH);
         south.add(inputPanel, BorderLayout.CENTER);
 
-        add(header, BorderLayout.NORTH);
+        // Under the header: the conversation saved with the selected net, and Continue.
+        continueLabel.putClientProperty("html.disable", Boolean.TRUE);
+        continueButton.putClientProperty("JComponent.sizeVariant", "small");
+        continueButton.setMargin(new java.awt.Insets(2, 8, 2, 8));
+        continueButton.addActionListener(e -> continueSaved());
+        continueRow.setBorder(BorderFactory.createEmptyBorder(0, 10, 6, 10));
+        continueRow.add(continueLabel, BorderLayout.CENTER);
+        continueRow.add(continueButton, BorderLayout.EAST);
+        continueRow.setVisible(false);
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(header, BorderLayout.NORTH);
+        north.add(continueRow, BorderLayout.SOUTH);
+
+        add(north, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
 
@@ -330,9 +365,13 @@ final class AgentChatPanel extends JPanel {
         }
     }
 
-    /** The settings the agent runs with, compared to tell when it must start again. Never shown. */
+    /** The settings the chosen agent runs with, compared to tell when it must start again. Never shown. */
     private String settingsKey() {
-        AgentSetup agent = AgentSetup.chosen();
+        return settingsKey(AgentSetup.chosen());
+    }
+
+    /** The settings {@code agent} runs with. */
+    private String settingsKey(AgentSetup agent) {
         McpServerController controller = McpServerController.getInstance();
         // The refusal too: it decides the agent's folder and which of its settings it loads, fixed at its start.
         return agent.name() + "\n" + agent.acpCommand() + "\n" + controller.url() + "\n" + Preferences.getInstance().getAgentToken()
@@ -341,13 +380,37 @@ final class AgentChatPanel extends JPanel {
 
     /**
      * Starts the agent unless it runs. Without {@code evenAfterError} an agent that failed is not started again (the
-     * user sends a message or starts a new conversation for that).
+     * user sends a message or starts a new conversation for that), and none starts while the selected net has a stored
+     * conversation, which the user may continue instead.
      */
     void startIfNeeded(boolean evenAfterError) {
         if (session.isAlive()) return;
         // An agent that failed starts again only when asked to, or when its settings changed since.
         if (!evenAfterError && model.state() == ChatModel.State.ERROR && settingsKey().equals(startedFor)) return;
-        AgentSetup agent = AgentSetup.chosen();
+        if (!evenAfterError && savedConversationOf.apply(selectedNet.get()) != null) {
+            refresh();
+            return;
+        }
+        start(AgentSetup.chosen(), null);
+    }
+
+    /**
+     * Continue: ends the open conversation, as Reset chat does, and starts the agent the selected net's conversation
+     * ran with (for this start, whichever agent is chosen), reopening that conversation.
+     */
+    void continueSaved() {
+        Saved saved = savedConversationOf.apply(selectedNet.get());
+        if (saved == null || session.isTurnRunning()) return;
+        lastProblem = null;
+        session.close();
+        model.clear();
+        start(saved.client(), new AcpSession.Load(saved.sessionId(), saved.netName()));
+        refresh();
+        focusInput();
+    }
+
+    /** Starts {@code agent}, reopening the conversation {@code load} unless it is null, or says why it cannot start. */
+    private void start(AgentSetup agent, AcpSession.Load load) {
         String problem = null;
         if (!agent.runsInChat()) {
             problem = agent + " cannot run in TAPAAL's chat panel. Choose another agent in Tools > Connect an AI agent, "
@@ -367,10 +430,55 @@ final class AgentChatPanel extends JPanel {
         }
         lastProblem = null;
         Preferences prefs = Preferences.getInstance();
-        startedFor = settingsKey();
+        startedFor = settingsKey(agent);
+        startedAgent = agent;
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
             agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges(),
-            McpServerController.getInstance().toolNames()));
+            McpServerController.getInstance().toolNames()), load);
+    }
+
+    /** The open conversation, to be stored with a net the user saves; null when none is open or the agent cannot reopen it. */
+    TimedArcPetriNetNetwork.AgentConversation openConversation() {
+        String id = session.sessionId();
+        if (id == null || startedAgent == null || !session.canLoadSession()
+            || !TimedArcPetriNetNetwork.AgentConversation.valid(startedAgent.name(), id)) return null;
+        return new TimedArcPetriNetNetwork.AgentConversation(startedAgent.name(), id);
+    }
+
+    /** The conversation stored with {@code net} (a tab), if it names a known agent that runs in the chat. */
+    private static Saved savedConversation(Object net) {
+        if (!(net instanceof PetriNetTab tab) || tab.network().agentConversation() == null) return null;
+        TimedArcPetriNetNetwork.AgentConversation c = tab.network().agentConversation();
+        try {
+            AgentSetup client = AgentSetup.valueOf(c.client());
+            return client.runsInChat() ? new Saved(client, c.sessionId(), tab.getTabTitle()) : null;
+        } catch (IllegalArgumentException unknown) {
+            return null;
+        }
+    }
+
+    /**
+     * Shows "Conversation saved with <net>" and Continue while the selected net has a stored conversation that is not
+     * the open one and the agent has no turn; it says which agent it needs when another one is chosen.
+     */
+    void updateContinueRow() {
+        Saved saved = savedConversationOf.apply(selectedNet.get());
+        boolean show = saved != null && !session.isTurnRunning() && !saved.sessionId().equals(session.sessionId());
+        if (show) {
+            AgentSetup chosen = AgentSetup.chosen();
+            String text = "Conversation saved with " + saved.netName();
+            if (saved.client() != chosen) text += " (with " + saved.client() + ")";
+            continueLabel.setText(text);
+            continueLabel.setToolTipText(plainTip(text));
+            continueButton.setToolTipText(saved.client() != chosen
+                ? "End this conversation and continue the saved one, with " + saved.client() + " instead of " + chosen
+                : "End this conversation and continue the one saved with the net");
+        }
+        if (continueRow.isVisible() != show) {
+            continueRow.setVisible(show);
+            revalidate();
+            repaint();
+        }
     }
 
     private void send() {
@@ -613,6 +721,7 @@ final class AgentChatPanel extends JPanel {
         transcript.repaint();
         // Follow the conversation, unless the user scrolled up to read.
         if (atBottom) SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum()));
+        updateContinueRow();
     }
 
     /** Looks ids up in the selected net from now on (once each), and remembers which net that is. */
