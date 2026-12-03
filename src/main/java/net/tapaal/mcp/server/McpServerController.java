@@ -1,7 +1,13 @@
 package net.tapaal.mcp.server;
 
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.net.BindException;
+import java.util.function.Consumer;
+
+import javax.swing.JDialog;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 
 import net.tapaal.Preferences;
 import net.tapaal.mcp.tools.ToolCatalog;
@@ -18,6 +24,25 @@ public final class McpServerController {
     private McpServer server;
     private ToolRegistry registry;
     private String instructions;
+    /** The port whose conflict the user was last warned about, or -1; cleared when the endpoint starts. */
+    private int warnedPort = -1;
+
+    /** Shows the port-conflict warning on the EDT; tests replace it, so that no dialog opens. */
+    static Consumer<String> portConflictDialog = McpServerController::showPortConflictDialog;
+
+    /** Thrown by {@link #start} when another program uses the port. */
+    public static final class PortInUseException extends IOException {
+        private final int port;
+
+        PortInUseException(int port, BindException cause) {
+            super("Port " + port + " is already in use by another program. Choose a different port and try again.", cause);
+            this.port = port;
+        }
+
+        public int port() {
+            return port;
+        }
+    }
 
     McpServerController() {
     }
@@ -40,13 +65,45 @@ public final class McpServerController {
         try {
             s = new McpServer(port, token, registry, instructions, activity);
         } catch (BindException e) {
-            throw new IOException("Port " + port + " is already in use by another program. Choose a different port and try again.", e);
+            throw new PortInUseException(port, e);
         }
         s.start();
         server = s;
+        warnedPort = -1;
         this.registry = registry;
         this.instructions = instructions;
         activity.changed();
+    }
+
+    /**
+     * The warning for the user when the endpoint could not start because {@code failure} says its port is in use, or
+     * null: none for another failure, and none for a port the user was already warned about since the endpoint last ran.
+     */
+    synchronized String portConflictWarning(Exception failure) {
+        if (!(failure instanceof PortInUseException e) || e.port() == warnedPort) return null;
+        warnedPort = e.port();
+        return "TAPAAL could not start its agent endpoint: another program uses port " + e.port() + ".\n"
+            + "AI agents configured for port " + e.port() + " may be talking to that program instead of TAPAAL.\n\n"
+            + "Change the port in Tools > Connect an AI agent (and connect your agents again with the new command there), "
+            + "or close the other program and turn the endpoint on again in that dialog.";
+    }
+
+    /**
+     * Warns the user once in a dialog, without blocking, when {@code failure} says the endpoint's port is in use (see
+     * {@link #portConflictWarning}). Any thread; no dialog when headless.
+     */
+    public void warnIfPortInUse(Exception failure) {
+        String warning = portConflictWarning(failure);
+        Consumer<String> dialog = portConflictDialog;
+        if (warning != null && dialog != null) SwingUtilities.invokeLater(() -> dialog.accept(warning));
+    }
+
+    private static void showPortConflictDialog(String warning) {
+        if (GraphicsEnvironment.isHeadless()) return;
+        JDialog dialog = new JOptionPane(warning, JOptionPane.WARNING_MESSAGE)
+            .createDialog(pipe.gui.TAPAALGUI.getAppGui(), "Agent endpoint port in use");
+        dialog.setModal(false);
+        dialog.setVisible(true);
     }
 
     /** Starts the endpoint with the saved port and token and the full tool catalog. */

@@ -124,7 +124,10 @@ public class TAPAAL {
 
 	}
 
-	/** Starts the agent (MCP) endpoint when the user turned it on; a failure is shown in the status bar, never fatal. */
+	/**
+	 * Starts the agent (MCP) endpoint when the user turned it on; a failure is shown in the status bar, and a port in use
+	 * also in a warning that does not block. Never fatal.
+	 */
 	private static void startAgentEndpointIfEnabled() {
 		try {
 			if (Preferences.getInstance().getAgentEndpointEnabled()) {
@@ -134,6 +137,7 @@ public class TAPAAL {
 			String message = "Could not start the agent endpoint: " + e.getMessage();
 			System.err.println(message);
 			SwingUtilities.invokeLater(() -> TAPAALGUI.getAppGui().setStatusBarText(message));
+			McpServerController.getInstance().warnIfPortInUse(e);
 		}
 	}
 

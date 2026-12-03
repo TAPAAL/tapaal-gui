@@ -77,6 +77,55 @@ class McpServerControllerTest {
     }
 
     @Test
+    void aPortInUseIsWarnedAboutOnceUntilTheEndpointRuns() throws Exception {
+        try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            int port = taken.getLocalPort();
+            McpServerController c = new McpServerController();
+            IOException failure = assertThrows(IOException.class, () -> c.start(port, TOKEN, registry(), ""));
+            assertEquals(port, ((McpServerController.PortInUseException) failure).port());
+
+            assertNull(c.portConflictWarning(new IOException("Port -1 is not valid")), "only a port in use is warned about");
+            String warning = c.portConflictWarning(failure);
+            assertTrue(warning.contains("another program uses port " + port + "."), warning);
+            assertTrue(warning.contains("AI agents configured for port " + port + " may be talking to that program"), warning);
+            assertTrue(warning.contains("Change the port in Tools > Connect an AI agent"), warning);
+            assertTrue(warning.contains("close the other program"), warning);
+            assertNull(c.portConflictWarning(failure), "once per failure");
+            assertNull(c.portConflictWarning(assertThrows(IOException.class, () -> c.start(port, TOKEN, registry(), ""))),
+                "failing again on the same port is not warned about again");
+
+            IOException other = new McpServerController.PortInUseException(port + 1, new java.net.BindException());
+            assertTrue(c.portConflictWarning(other).contains("port " + (port + 1) + "."), "another port is");
+
+            c.start(0, TOKEN, registry(), "");
+            c.stop();
+            assertTrue(c.portConflictWarning(failure) != null, "after the endpoint ran, a new conflict is warned about");
+        }
+    }
+
+    @Test
+    void warnIfPortInUseShowsTheWarningThroughTheHookOnTheEdt() throws Exception {
+        java.util.List<String> shown = new java.util.ArrayList<>();
+        java.util.function.Consumer<String> dialog = McpServerController.portConflictDialog;
+        McpServerController.portConflictDialog = warning -> {
+            assertTrue(javax.swing.SwingUtilities.isEventDispatchThread());
+            shown.add(warning);
+        };
+        try {
+            McpServerController c = new McpServerController();
+            IOException failure = new McpServerController.PortInUseException(7347, new java.net.BindException());
+            c.warnIfPortInUse(new IOException("not a port conflict"));
+            c.warnIfPortInUse(failure);
+            c.warnIfPortInUse(failure);
+            javax.swing.SwingUtilities.invokeAndWait(() -> { });
+            assertEquals(1, shown.size(), shown.toString());
+            assertTrue(shown.get(0).contains("another program uses port 7347."), shown.get(0));
+        } finally {
+            McpServerController.portConflictDialog = dialog;
+        }
+    }
+
+    @Test
     void stoppedFlagSurvivesRestart() throws Exception {
         McpServerController c = new McpServerController();
         c.setStopped(true);
