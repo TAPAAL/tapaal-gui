@@ -127,8 +127,18 @@ public final class AcpSession {
     private boolean loadSession;
     /** The conversation to reopen once the agent is initialized (and logged in), or null for a new one. */
     private Load pendingLoad;
-    /** Whether session/load runs: the agent replays the conversation, which is shown and nothing else. */
+    /** Whether session/load runs: the agent replays the conversation, which is kept to be shown once it is reopened. */
     private boolean loading;
+    /** The updates the agent replayed while {@link #loading}, shown when the load succeeds and dropped when it fails. */
+    private final List<Map<String, Object>> replayed = new ArrayList<>();
+    /**
+     * Whether the open session has content the agent keeps (a turn was answered, or it was reopened): an agent such as
+     * Claude Code stores a conversation only from its first prompt on, so an empty session's id could not be reopened.
+     */
+    private boolean hasContent;
+    /** How long the agent may take to reopen a conversation (it replays all of it first). */
+    public static final long LOAD_TIMEOUT_MILLIS = 600_000;
+    private long loadTimeoutMillis = LOAD_TIMEOUT_MILLIS;
     private List<AuthMethod> authMethods = List.of();
     private String sessionId;
     private String queuedPrompt;
@@ -203,6 +213,11 @@ public final class AcpSession {
         this.startupTimeoutMillis = sessionMillis;
     }
 
+    /** For tests: a shorter wait for session/load. */
+    void setLoadTimeout(long millis) {
+        this.loadTimeoutMillis = millis;
+    }
+
     public boolean isTurnRunning() {
         return turnRunning;
     }
@@ -211,9 +226,12 @@ public final class AcpSession {
         return sessionId;
     }
 
-    /** Whether the running agent can reopen this conversation later (session/load), so its id is worth keeping. */
+    /**
+     * Whether the open conversation can be reopened later (session/load), so its id is worth keeping: the agent can
+     * reopen conversations, and this one has content (a turn was answered, or it was reopened itself).
+     */
     public boolean canLoadSession() {
-        return loadSession && initialized && connection != null && !closing;
+        return loadSession && hasContent && sessionId != null && initialized && connection != null && !closing;
     }
 
     /**
@@ -350,6 +368,15 @@ public final class AcpSession {
     /** {@link #call} that gives up after {@code timeoutMillis} (0: waits as long as it takes), saying so with stderr. */
     private void call(AcpConnection on, String method, Map<String, Object> params, long timeoutMillis, Consumer<Object> ok,
                       Consumer<Throwable> failed) {
+        call(on, method, params, timeoutMillis, false, ok, failed);
+    }
+
+    /**
+     * {@link #call} that gives up after {@code timeoutMillis}; when {@code timeoutFails}, a timeout goes to {@code failed}
+     * as a {@link TimeoutException} instead of stopping the agent.
+     */
+    private void call(AcpConnection on, String method, Map<String, Object> params, long timeoutMillis, boolean timeoutFails,
+                      Consumer<Object> ok, Consumer<Throwable> failed) {
         var answer = on.request(method, params);
         if (timeoutMillis > 0) answer = answer.orTimeout(timeoutMillis, TimeUnit.MILLISECONDS);
         answer.whenComplete((result, error) -> events.execute(() -> {
@@ -357,7 +384,7 @@ public final class AcpSession {
             Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
             // The agent ended: onClosed tells the user, with its last output.
             if (cause instanceof IOException && !on.isAlive()) return;
-            if (cause instanceof TimeoutException) {
+            if (cause instanceof TimeoutException && !timeoutFails) {
                 String stderr = on.stderrTail();
                 model.addNote(Note.Level.ERROR, "The agent did not answer " + method + " within " + timeoutMillis / 1000
                     + " seconds, so TAPAAL stopped it. Check the ACP command in Tools > Connect an AI agent.",
@@ -434,10 +461,17 @@ public final class AcpSession {
         // Set first, so that the replayed updates (which come before the answer) are taken as this session's.
         sessionId = load.sessionId();
         loading = true;
-        call(connection, "session/load", params, startupTimeoutMillis, result -> {
+        long timeout = loadTimeoutMillis;
+        call(connection, "session/load", params, timeout, true, result -> {
             if (!stillLoading(load)) return;
             loading = false;
             pendingLoad = null;
+            hasContent = true;
+            for (Map<String, Object> update : replayed) model.apply(update);
+            replayed.clear();
+            // A turn cut off when the conversation was left: its tool calls never finish.
+            model.stopUnfinishedToolCalls();
+            if (queuedPrompt != null) model.addUserMessage(queuedPrompt); // typed meanwhile: after the history
             String unasked = modes(result instanceof Map<?, ?> m ? m.get("modes") : null);
             if (unasked != null) {
                 switchToAsking(unasked, true, this::sessionReady);
@@ -453,7 +487,11 @@ public final class AcpSession {
                 return;
             }
             pendingLoad = null;
-            notRestored(load, message(error), true);
+            if (error instanceof TimeoutException) {
+                notRestored(load, "the agent did not reopen it within " + timeout / 1000 + " seconds", false);
+            } else {
+                notRestored(load, message(error), true);
+            }
         });
     }
 
@@ -462,10 +500,12 @@ public final class AcpSession {
         return loading && load.sessionId().equals(sessionId);
     }
 
-    /** Says that the conversation {@code load} could not be reopened, drops what it replayed, and starts a new one. */
+    /**
+     * Says that the conversation {@code load} could not be reopened, drops what it replayed (earlier notes stay), and
+     * starts a new one.
+     */
     private void notRestored(Load load, String reason, boolean mayHaveExpired) {
         resetSession();
-        model.clear();
         model.addNote(Note.Level.WARNING, "The conversation saved with " + load.savedWith() + " could not be restored: "
             + reason + "." + (mayHaveExpired ? " Claude keeps conversations for 30 days unless cleanupPeriodDays in "
                 + "~/.claude/settings.json is raised." : "") + " A new conversation is started.", null);
@@ -552,7 +592,9 @@ public final class AcpSession {
         if (!ready) {
             if (queuedPrompt != null) return false;
             queuedPrompt = text;
-            model.addUserMessage(text);
+            // While a conversation is being reopened, the message is shown after its history (or after the note that
+            // it could not be reopened).
+            if (pendingLoad == null) model.addUserMessage(text);
             return true;
         }
         model.addUserMessage(text);
@@ -574,6 +616,7 @@ public final class AcpSession {
         call(connection, "session/prompt", params, result -> {
             if (!forSession.equals(sessionId)) return;
             turnRunning = false;
+            hasContent = true;
             Object reason = result instanceof Map<?, ?> m ? m.get("stopReason") : null;
             String note = stopNote(reason instanceof String s ? s : "end_turn");
             if (note != null) model.addNote(Note.Level.INFO, note, null);
@@ -702,7 +745,8 @@ public final class AcpSession {
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> u = (Map<String, Object>) update;
-            model.apply(u);
+            if (loading) replayed.add(u);
+            else model.apply(u);
         }
     }
 
@@ -740,6 +784,8 @@ public final class AcpSession {
     private void resetSession() {
         sessionId = null;
         loading = false;
+        replayed.clear();
+        hasContent = false;
         ready = false;
         currentMode = null;
         switching = false;

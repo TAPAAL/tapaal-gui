@@ -20,8 +20,9 @@ import net.tapaal.mcp.json.Json;
  * auth, no-http, wrong-version, crash, exit-at-start, slow-no-permission, modes, modes-fixed (refuses session/set_mode), modes-sticky (stays in its mode), modes-slow (answers set_mode late), silent (never answers), permission-none
  * (a request without options), close-stdout (closes its output after initialize and runs on; logs {"pid": its pid}),
  * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}). Behaviours with "load" in their name advertise
- * loadSession: load (session/load replays an earlier user message, answer and tool call, then answers), load-fails
- * (session/load is an error), load-slow (as load, and a turn runs like slow-no-permission's).
+ * loadSession: load (session/load replays an earlier user message, answer, a finished and an unfinished tool call,
+ * then answers), load-fails (replays the same, then session/load is an error), load-silent (never answers session/load),
+ * load-slow (as load, and a turn runs like slow-no-permission's).
  */
 public final class FakeAcpAgent {
     private final String behaviour;
@@ -135,16 +136,20 @@ public final class FakeAcpAgent {
                 respond(id, Map.of("sessionId", sessionId));
             }
             case "session/load" -> {
-                if (behaviour.equals("load-fails")) {
-                    error(id, -32002, "Resource not found: " + params.get("sessionId"));
-                    return;
-                }
+                if (behaviour.equals("load-silent")) return;
                 sessionId = String.valueOf(params.get("sessionId"));
                 // The history first, as claude-agent-acp replays it, then the answer.
                 update(chunk("user_message_chunk", null, "What did we do?"));
                 update(chunk("agent_message_chunk", "h1", "We added a place."));
                 update(Map.of("sessionUpdate", "tool_call", "toolCallId", "old-1", "title", "mcp__tapaal__editNet", "kind", "edit",
                     "status", "completed"));
+                // A turn cut off when the conversation was left.
+                update(Map.of("sessionUpdate", "tool_call", "toolCallId", "old-2", "title", "mcp__tapaal__verify", "kind", "other",
+                    "status", "in_progress"));
+                if (behaviour.equals("load-fails")) {
+                    error(id, -32002, "Resource not found: " + params.get("sessionId"));
+                    return;
+                }
                 respond(id, Map.of());
             }
             case "session/set_mode" -> {

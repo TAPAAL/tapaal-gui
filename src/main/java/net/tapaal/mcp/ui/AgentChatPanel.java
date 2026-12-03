@@ -126,6 +126,8 @@ final class AgentChatPanel extends JPanel {
     private String startedFor;
     /** The agent last started, or null. */
     private AgentSetup startedAgent;
+    /** The agent started for Continue when it is not the chosen one (its settings, not the chosen agent's, apply); else null. */
+    private AgentSetup continuedAgent;
 
     /**
      * The conversation stored with a net (see {@link TimedArcPetriNetNetwork#agentConversation()}).
@@ -356,7 +358,9 @@ final class AgentChatPanel extends JPanel {
      * (and starts again when {@code restart}), as the refusal decides its folder and the settings it loads at its start.
      */
     void settingsChanged(boolean restart) {
-        if (session.isAlive() && !settingsKey().equals(startedFor)) {
+        // A conversation continued with another agent than the chosen one ends only when that agent's settings change.
+        String now = settingsKey(continuedAgent != null ? continuedAgent : AgentSetup.chosen());
+        if (session.isAlive() && !now.equals(startedFor)) {
             session.close();
             model.addNote(ChatModel.Note.Level.INFO, "The agent's settings changed, so it was stopped.", null);
             if (restart) startIfNeeded(false);
@@ -432,6 +436,7 @@ final class AgentChatPanel extends JPanel {
         Preferences prefs = Preferences.getInstance();
         startedFor = settingsKey(agent);
         startedAgent = agent;
+        continuedAgent = load != null && agent != AgentSetup.chosen() ? agent : null;
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
             agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges(),
             McpServerController.getInstance().toolNames()), load);
@@ -940,6 +945,7 @@ final class AgentChatPanel extends JPanel {
                     case "completed" -> "✓";
                     case "failed" -> "✗";
                     case "in_progress" -> "◐";
+                    case ChatModel.STOPPED -> "–";
                     default -> "○";
                 };
                 line.setText(arrow + mark + " " + model.text(item));
@@ -956,6 +962,7 @@ final class AgentChatPanel extends JPanel {
             case "completed" -> "Done";
             case "failed" -> "Failed";
             case "in_progress" -> "Running";
+            case ChatModel.STOPPED -> "Not finished";
             default -> "Waiting";
         };
     }

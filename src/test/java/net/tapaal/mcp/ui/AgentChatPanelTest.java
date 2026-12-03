@@ -261,31 +261,63 @@ class AgentChatPanelTest {
     }
 
     @Test
-    void continueEndsTheConversationAndStartsTheStoredOnesAgent() throws Exception {
+    void continueStartsTheStoredOnesAgentWhoseConversationOnlyItsOwnSettingsEnd() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String chosen = prefs.getAgentClient();
+        String codexCommand = prefs.getAgentAcpCommand(AgentSetup.CODEX.name());
+        String claudeCommand = prefs.getAgentAcpCommand(AgentSetup.CLAUDE_CODE.name());
+        java.nio.file.Path log = java.nio.file.Files.createTempFile("tapaal-fake-agent", ".jsonl");
+        net.tapaal.mcp.server.McpServerController endpoint = net.tapaal.mcp.server.McpServerController.getInstance();
+        boolean endpointWasOn = endpoint.isRunning();
+        ChatModel model = new ChatModel();
+        AcpSession[] session = new AcpSession[1];
+        AgentChatPanel[] panel = new AgentChatPanel[1];
+        List<String> started = java.util.Collections.synchronizedList(new ArrayList<>());
         try {
+            if (!endpointWasOn) endpoint.start(0, "panel-test-token", new net.tapaal.mcp.tools.ToolRegistry(), "");
             prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
+            prefs.setAgentAcpCommand(AgentSetup.CODEX.name(), "codex-test-acp");
+            List<String> fake = net.tapaal.mcp.acp.FakeAcpAgent.command("load", log);
             onEdt(() -> {
-                ChatModel model = new ChatModel();
-                List<String> started = new ArrayList<>();
-                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler, secrets) -> {
+                session[0] = new AcpSession(model, SwingUtilities::invokeLater, (command, folder, handler, secrets) -> {
                     started.add(String.join(" ", command));
-                    throw new java.io.IOException("no agent in tests");
+                    return net.tapaal.mcp.acp.AcpConnection.start(fake, folder, handler, secrets);
                 });
-                AgentChatPanel panel = new AgentChatPanel(model, session);
-                panel.selectedNet = () -> "net";
-                panel.savedConversationOf = net -> saved(AgentSetup.CODEX, "s-1");
+                panel[0] = new AgentChatPanel(model, session[0]);
+                panel[0].selectedNet = () -> "net";
+                panel[0].savedConversationOf = net -> saved(AgentSetup.CODEX, "s-1");
                 model.addUserMessage("an earlier conversation");
-                panel.continueSaved();
-                // The conversation shown was ended; the agent did not start (no endpoint, or no agent, in tests).
-                assertTrue(model.items().stream().noneMatch(i -> i instanceof ChatModel.UserMessage), model.items().toString());
-                assertEquals("Codex CLI", model.agentName(), "the stored conversation's agent, not the chosen one");
-                assertTrue(started.stream().allMatch(c -> c.contains(AgentSetup.CODEX.acpCommand())), started.toString());
-                assertFalse(session.isAlive());
+                panel[0].continueSaved();
             });
+            awaitOnEdt("the conversation reopened", () -> model.state() == ChatModel.State.READY && "s-1".equals(session[0].sessionId()));
+            assertEquals(1, started.size(), started.toString());
+            assertTrue(started.get(0).contains("codex-test-acp"), "the stored conversation's agent, not the chosen one: " + started);
+            onEdt(() -> {
+                assertEquals("What did we do?", model.text(model.items().get(0)), "the earlier conversation was ended");
+
+                // Settings that are not the continued agent's leave it running.
+                panel[0].settingsChanged(true);
+                prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), "claude-test-acp");
+                panel[0].settingsChanged(true);
+                assertTrue(session[0].isAlive());
+                assertTrue(model.items().stream().noneMatch(i -> model.text(i).contains("settings changed")), model.asText());
+
+                // Its own command changed: it ends.
+                prefs.setAgentAcpCommand(AgentSetup.CODEX.name(), "codex-test-acp-2");
+                panel[0].settingsChanged(false);
+                assertFalse(session[0].isAlive());
+                assertTrue(model.items().stream().anyMatch(i -> model.text(i).equals("The agent's settings changed, so it was stopped.")));
+            });
+            assertEquals(1, started.size(), "nothing restarted");
         } finally {
+            onEdt(() -> {
+                if (session[0] != null) session[0].close();
+            });
             prefs.setAgentClient(chosen);
+            prefs.setAgentAcpCommand(AgentSetup.CODEX.name(), codexCommand);
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), claudeCommand);
+            if (!endpointWasOn) endpoint.stop();
+            java.nio.file.Files.deleteIfExists(log);
         }
     }
 }

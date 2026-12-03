@@ -150,8 +150,11 @@ JSON-RPC, a writer thread of its own (so the EDT never blocks on a full pipe) an
 [`AcpSession`](../src/main/java/net/tapaal/mcp/acp/AcpSession.java) is one conversation: start, `initialize`,
 `session/new` (or `session/load`, to reopen a conversation saved with a net), prompts, cancel, permission answers, modes
 and login. A `session/load` gets the same `cwd`, endpoint, token and `_meta` as `session/new`; the history the agent
-replays before its answer is only shown (no mode switch, no permission prompt). An error, or an agent without the
-`loadSession` capability, adds a note and opens a new session instead.
+replays before its answer is held back and shown once the load succeeds (no mode switch, no permission prompt; tool
+calls left unfinished are marked stopped), and a message typed meanwhile follows it. An error, a load that takes longer
+than `LOAD_TIMEOUT_MILLIS` (10 minutes), or an agent without the `loadSession` capability adds a note, drops the replay
+and opens a new session instead. `canLoadSession()` holds only once the session has content (a turn answered, or
+reopened), since an agent may store nothing before the first prompt.
 [`ChatModel`](../src/main/java/net/tapaal/mcp/acp/ChatModel.java) is the transcript, never saved, with secrets masked
 on every read. [`ChatFormat`](../src/main/java/net/tapaal/mcp/acp/ChatFormat.java) turns the agent's Markdown into
 escaped HTML with element links.
@@ -212,8 +215,8 @@ user's Save (`TimedArcPetriNetNetworkWriter.setWriteAgentConversation`, set in `
 `getModel`'s XML or engine input, and read by `TapnXmlLoader` only when the id is at most 200 of `[A-Za-z0-9._:-]` and
 the client a constant name; `AgentChatPanel` then offers Continue only for a known agent that runs in the chat.
 `PetriNetTab.saveNet` asks the static hook `PetriNetTab.openAgentConversation`, set by `AgentChat` when the chat is first
-opened, for the open conversation; it answers only when the agent advertised `loadSession`, and otherwise an id stored
-earlier stays. Older TAPAAL versions ignore the attributes.
+opened, for the open conversation; it answers only when `AcpSession.canLoadSession()` holds, and otherwise an id
+stored earlier stays. Older TAPAAL versions ignore the attributes.
 
 ### No writes to the user's files
 

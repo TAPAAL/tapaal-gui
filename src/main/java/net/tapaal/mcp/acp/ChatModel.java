@@ -291,6 +291,7 @@ public final class ChatModel {
                 String mark = switch (c.status) {
                     case "completed" -> "✓";
                     case "failed" -> "✗";
+                    case STOPPED -> "–";
                     default -> "…";
                 };
                 out.append("  [").append(mark).append(' ').append(text).append("]\n");
@@ -463,6 +464,25 @@ public final class ChatModel {
         if (update.get("content") instanceof List<?> content) call.content = toolContentText(content);
         call.touch();
     }
+
+    /**
+     * Marks the tool calls that never finished (pending or running) as stopped, for a reopened conversation whose last
+     * turn was cut off: they are not shown as running forever.
+     */
+    public void stopUnfinishedToolCalls() {
+        boolean any = false;
+        for (ToolCall call : toolCalls.values()) {
+            if (!call.status.equals("completed") && !call.status.equals("failed") && !call.status.equals(STOPPED)) {
+                call.status = STOPPED;
+                call.touch();
+                any = true;
+            }
+        }
+        if (any) changed();
+    }
+
+    /** The status of a tool call that never finished, set by {@link #stopUnfinishedToolCalls}. */
+    public static final String STOPPED = "stopped";
 
     private void plan(Map<String, Object> update) {
         List<PlanEntry> entries = new ArrayList<>();

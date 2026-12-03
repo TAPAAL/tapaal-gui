@@ -473,11 +473,14 @@ class AcpSessionTest {
         assertTrue(on(session::canLoadSession));
 
         // The replayed history is shown, and only shown: no permission request, no note.
-        assertEquals(List.of("UserMessage", "AgentMessage", "ToolCall"),
+        assertEquals(List.of("UserMessage", "AgentMessage", "ToolCall", "ToolCall"),
             on(() -> model.items().stream().map(i -> i.getClass().getSimpleName()).toList()), on(this::transcript));
         assertEquals("What did we do?", on(() -> model.text(model.items().get(0))));
         assertEquals("We added a place.", on(() -> model.text(model.items().get(1))));
         assertTrue(on(model::openPermissions).isEmpty());
+        assertEquals("completed", on(() -> model.toolCall("old-1").status()));
+        assertEquals(ChatModel.STOPPED, on(() -> model.toolCall("old-2").status()),
+            "a tool call of a turn that was cut off is not shown as running forever");
 
         // The conversation goes on in the reopened session.
         assertTrue(on(() -> session.prompt("And then?")));
@@ -494,6 +497,7 @@ class AcpSessionTest {
         assertEquals(1, receivedCount("session/new"), "a new conversation instead");
         List<Note> notes = items(Note.class);
         assertEquals(1, notes.size(), on(this::transcript));
+        assertEquals(1, on(() -> model.items().size()), "the replayed history is dropped: " + on(this::transcript));
         String note = on(() -> model.text(notes.get(0)));
         assertTrue(note.startsWith("The conversation saved with net.tapn could not be restored: Resource not found: gone-1."), note);
         assertTrue(note.contains("cleanupPeriodDays in ~/.claude/settings.json") && note.endsWith("A new conversation is started."), note);
@@ -508,6 +512,74 @@ class AcpSessionTest {
         List<Note> notes = items(Note.class);
         assertEquals(1, notes.size(), on(this::transcript));
         assertEquals("The conversation saved with net.tapn could not be restored: the agent cannot reopen conversations. "
+            + "A new conversation is started.", on(() -> model.text(notes.get(0))));
+    }
+
+    @Test
+    void aConversationIsWorthKeepingOnlyOnceTheAgentAnsweredInIt() throws Exception {
+        start("load", true);
+        await("ready", () -> model.state() == State.READY);
+        assertFalse(on(session::canLoadSession), "an empty conversation, which the agent may not have stored");
+        assertTrue(on(() -> session.prompt("Hello")));
+        awaitTurnEnd();
+        assertTrue(on(session::canLoadSession));
+        on(() -> {
+            session.newConversation();
+            return null;
+        });
+        await("ready again", () -> model.state() == State.READY && "session-2".equals(session.sessionId()));
+        assertFalse(on(session::canLoadSession), "a new conversation starts empty");
+    }
+
+    @Test
+    void earlierNotesStayWhenTheConversationCannotBeReopened() throws Exception {
+        startLoading("no-http", "saved-1");
+        await("ready", () -> model.state() == State.READY && "session-1".equals(session.sessionId()));
+        List<Note> notes = items(Note.class);
+        assertEquals(2, notes.size(), on(this::transcript));
+        assertTrue(on(() -> model.text(notes.get(0))).startsWith("This agent cannot be handed TAPAAL's endpoint"));
+        assertTrue(on(() -> model.text(notes.get(1))).startsWith("The conversation saved with net.tapn could not be restored"));
+    }
+
+    @Test
+    void aMessageTypedWhileReopeningFollowsTheHistory() throws Exception {
+        startLoading("load", "saved-42");
+        assertTrue(on(() -> session.prompt("early")));
+        await("the history and the message", () -> model.items().size() >= 5);
+        awaitReceived("the prompt", m -> "session/prompt".equals(m.get("method")));
+        awaitTurnEnd();
+        List<Item> items = on(() -> List.copyOf(model.items()));
+        assertEquals(List.of("UserMessage", "AgentMessage", "ToolCall", "ToolCall", "UserMessage"),
+            items.subList(0, 5).stream().map(i -> i.getClass().getSimpleName()).toList(), on(this::transcript));
+        assertEquals("early", on(() -> model.text(items.get(4))));
+        assertEquals(2, items(ChatModel.UserMessage.class).size(), "shown once");
+    }
+
+    @Test
+    void aMessageTypedWhileAFailedReopeningRanGoesToTheNewConversation() throws Exception {
+        startLoading("load-fails", "gone-1");
+        assertTrue(on(() -> session.prompt("early")));
+        awaitReceived("the prompt", m -> "session/prompt".equals(m.get("method")));
+        awaitTurnEnd();
+        assertEquals("session-1", paramsOf("session/prompt").get("sessionId"));
+        List<Item> items = on(() -> List.copyOf(model.items()));
+        assertInstanceOf(Note.class, items.get(0), on(this::transcript));
+        assertEquals("early", on(() -> model.text(items.get(1))));
+        assertEquals(1, items(ChatModel.UserMessage.class).size(), "the replayed history was dropped, the message shown once");
+    }
+
+    @Test
+    void aReopeningThatTakesTooLongStartsANewConversation() throws Exception {
+        on(() -> {
+            session.setLoadTimeout(1000);
+            return null;
+        });
+        startLoading("load-silent", "saved-1");
+        await("ready", () -> model.state() == State.READY && "session-1".equals(session.sessionId()));
+        assertTrue(on(session::isAlive), "the agent was not stopped");
+        List<Note> notes = items(Note.class);
+        assertEquals(1, notes.size(), on(this::transcript));
+        assertEquals("The conversation saved with net.tapn could not be restored: the agent did not reopen it within 1 seconds. "
             + "A new conversation is started.", on(() -> model.text(notes.get(0))));
     }
 

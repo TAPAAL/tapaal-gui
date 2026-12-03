@@ -161,8 +161,9 @@ the agent, its command, the port or the token.
 ### Continuing a conversation later
 
 When you save a net (Save or Save As) while a conversation is open in the chat panel, TAPAAL stores that
-conversation's id in the `.tapn` file, replacing an id stored there earlier. If no conversation is open, an id already
-in the net is kept. The agent itself never saves a file; only your Save writes the id.
+conversation's id in the `.tapn` file, replacing an id stored there earlier. Only a conversation in which the agent has
+answered at least once (or one that was continued) counts. If no such conversation is open, an id already in the net
+is kept. The agent itself never saves a file; only your Save writes the id.
 
 When you open that net again, nothing starts by itself. With the net selected, the chat panel shows **"Conversation
 saved with *net*"** and a **Continue** button. Continue ends the conversation that is open, as Reset chat does, starts
@@ -173,7 +174,8 @@ chosen in Tools > Connect an AI agent, the row says which, and Continue uses tha
 - The conversation itself stays in the agent's own store **on this computer**. On another computer, or for another
   user, the id cannot be reopened.
 - Only agents that can reopen conversations (Claude Code through claude-agent-acp can) get their ids stored.
-- If the conversation cannot be reopened, the chat says why and starts a new one.
+- If the conversation cannot be reopened, or the agent takes more than 10 minutes to reopen it, the chat says why and
+  starts a new one. Steps of a turn that was cut off when you left the conversation are shown as not finished.
 - Claude Code deletes conversations after `cleanupPeriodDays`, 30 days by default. To keep them longer, raise it in
   `~/.claude/settings.json`, for example `{"cleanupPeriodDays": 3650}`. Do not set it to 0, which keeps none.
 
