@@ -140,7 +140,7 @@ Using the chat:
   shown in blue. Click one to select and show that element in the net.
 - While the agent works, a line above the input shows it, for example "Working for 12s •··", with the time so far;
   its steps appear in the conversation.
-- **Stop** (the ■ button right after the working line, shown only while the agent works) ends its current turn.
+- **Stop** (the ⏹ symbol right after the working line, shown only while the agent works) ends its current turn.
 - **Copy** copies the whole conversation as text. Right-click a message for Copy, Copy conversation and Copy this
   message.
 - **Reset chat** starts a new conversation with the same agent; the old one is not kept.

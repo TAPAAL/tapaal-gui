@@ -157,7 +157,7 @@ final class AgentChatPanel extends JPanel {
         }
     };
     /** Stop as a small square, so that the working line and it fit a narrow chat; its tooltip and name say Stop. */
-    private final JButton stopButton = new JButton("\u25a0");
+    final JButton stopButton = new JButton(new StopIcon());
     private final JButton dockButton = new JButton();
     /** The header (the agent, its state, Stop, Float or Dock, Close) and the row under the input; they wrap when narrow. */
     final JPanel header = new JPanel();
@@ -244,9 +244,8 @@ final class AgentChatPanel extends JPanel {
         stopButton.setBorderPainted(false);
         stopButton.setFocusPainted(false);
         stopButton.setOpaque(false);
-        stopButton.setForeground(ERROR_COLOR);
+        stopButton.setRolloverEnabled(true);
         stopButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        stopButton.setFont(stopButton.getFont().deriveFont(stopButton.getFont().getSize2D() + 2f));
         stopButton.setToolTipText("Stop: end the agent's turn");
         stopButton.getAccessibleContext().setAccessibleName("Stop");
 
@@ -385,6 +384,42 @@ final class AgentChatPanel extends JPanel {
         if (text.isEmpty() || session.isTurnRunning()) return;
         if (!session.isAlive()) startIfNeeded(true);
         if (session.prompt(text)) input.setText("");
+    }
+
+    /**
+     * The stop symbol: a ring with a filled square inside, as tall as the text, in the label colour, red under the
+     * mouse. Drawn, so that it looks the same in every look and takes little room.
+     */
+    static final class StopIcon implements javax.swing.Icon {
+        static final int SIZE = 16;
+
+        @Override
+        public void paintIcon(Component c, java.awt.Graphics g, int x, int y) {
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean hover = c instanceof javax.swing.AbstractButton b && b.getModel().isRollover();
+                Color color = hover ? ERROR_COLOR : UIManager.getColor("Label.foreground");
+                g2.setColor(color == null ? Color.DARK_GRAY : color);
+                g2.setStroke(new java.awt.BasicStroke(1.6f));
+                g2.draw(new java.awt.geom.Ellipse2D.Double(x + 0.8, y + 0.8, SIZE - 1.6, SIZE - 1.6));
+                double side = SIZE * 0.42;
+                double at = (SIZE - side) / 2;
+                g2.fill(new java.awt.geom.Rectangle2D.Double(x + at, y + at, side, side));
+            } finally {
+                g2.dispose();
+            }
+        }
+
+        @Override
+        public int getIconWidth() {
+            return SIZE;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return SIZE;
+        }
     }
 
     /** Whether the user typed one of the terminal's ways to leave: exit, quit, /exit or /quit (any case). */

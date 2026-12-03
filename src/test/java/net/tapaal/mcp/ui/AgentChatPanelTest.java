@@ -88,8 +88,9 @@ class AgentChatPanelTest {
                 if (l.getText() != null && l.getText().contains("<html><i>")) assertEquals(Boolean.TRUE, l.getClientProperty("html.disable"));
             }
             List<String> buttons = all(panel, AbstractButton.class).stream().map(AbstractButton::getText).toList();
-            assertTrue(buttons.containsAll(List.of("Allow once", "Reject", "Show the agent's last output", "\u25a0", "Reset chat")),
+            assertTrue(buttons.containsAll(List.of("Allow once", "Reject", "Show the agent's last output", "Reset chat")),
                 buttons.toString());
+            assertTrue(panel.stopButton.getIcon() instanceof AgentChatPanel.StopIcon, "Stop is the drawn stop symbol");
             List<String> texts = all(panel, JTextComponent.class).stream().map(JTextComponent::getText).toList();
             assertTrue(texts.contains("✓ Check"), "the plan: " + texts);
             assertTrue(texts.contains("The agent asks to run: mcp__tapaal__editNet"), texts.toString());
