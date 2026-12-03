@@ -133,6 +133,8 @@ final class AgentChatPanel extends JPanel {
     private final JPanel planPanel = new JPanel(new BorderLayout());
     /** While the agent has the turn: "Working for 12s ...", above the plan and the input (the steps are in the chat). */
     final JLabel workingLabel = new JLabel();
+    /** The working line and Stop after it, shown only while the agent has the turn. */
+    final JPanel workingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
     private final javax.swing.Timer workingTimer = new javax.swing.Timer(400, e -> updateWorking());
     private long workingSince;
     private int workingPhase;
@@ -181,7 +183,7 @@ final class AgentChatPanel extends JPanel {
         this.model = model;
         this.session = session;
 
-        // Header: the agent, its state and Stop at the left; Float (or Dock) and Close at the right, as one group that
+        // Header: the agent and its state at the left (Stop is after the working line); Float (or Dock) and Close at the right, as one group that
         // goes to a line of its own (at the right) when the header is too narrow.
         Component headerSpring = javax.swing.Box.createRigidArea(new Dimension(0, 0));
         header.setLayout(new WrapLayout(6, 4, headerSpring));
@@ -192,7 +194,6 @@ final class AgentChatPanel extends JPanel {
         stateLabel.setToolTipText(ABOUT);
         header.add(nameLabel);
         header.add(stateLabel);
-        header.add(stopButton);
         header.add(headerSpring);
         JButton newButton = new JButton("Reset chat");
         newButton.setToolTipText("Start a new conversation with the same agent; this one is not kept");
@@ -268,11 +269,13 @@ final class AgentChatPanel extends JPanel {
         inputPanel.add(buttonRow, BorderLayout.SOUTH);
         workingLabel.setFont(workingLabel.getFont().deriveFont(Font.ITALIC));
         workingLabel.setForeground(WORKING_COLOR);
-        workingLabel.setBorder(BorderFactory.createEmptyBorder(4, 10, 0, 10));
         workingLabel.putClientProperty("html.disable", Boolean.TRUE);
-        workingLabel.setVisible(false);
+        workingRow.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 10));
+        workingRow.add(workingLabel);
+        workingRow.add(stopButton);
+        workingRow.setVisible(false);
         JPanel aboveInput = new JPanel(new BorderLayout());
-        aboveInput.add(workingLabel, BorderLayout.NORTH);
+        aboveInput.add(workingRow, BorderLayout.NORTH);
         aboveInput.add(planPanel, BorderLayout.CENTER);
         JPanel south = new JPanel(new BorderLayout());
         south.add(aboveInput, BorderLayout.NORTH);
@@ -471,7 +474,7 @@ final class AgentChatPanel extends JPanel {
     private void updateWorking() {
         if (!session.isTurnRunning()) {
             workingTimer.stop();
-            workingLabel.setVisible(false);
+            workingRow.setVisible(false);
             return;
         }
         workingPhase = (workingPhase + 1) % 3;
@@ -512,7 +515,7 @@ final class AgentChatPanel extends JPanel {
         } else if (!running && workingTimer.isRunning()) {
             workingTimer.stop();
         }
-        workingLabel.setVisible(running);
+        workingRow.setVisible(running);
         if (running) updateWorking();
 
         List<ChatModel.PlanEntry> plan = model.plan();

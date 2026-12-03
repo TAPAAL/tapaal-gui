@@ -46,7 +46,7 @@ class AgentChatPanelTest {
             ChatModel model = new ChatModel();
             AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
             panel.refresh();
-            assertFalse(panel.workingLabel.isVisible(), "hidden while the agent has no turn");
+            assertFalse(panel.workingRow.isVisible(), "the working line and Stop are hidden while the agent has no turn");
         });
     }
 

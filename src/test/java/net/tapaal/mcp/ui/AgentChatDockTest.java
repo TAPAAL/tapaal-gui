@@ -546,7 +546,9 @@ class AgentChatDockTest {
             assertNotNull(button(panel.header, "Float"));
             panel.setDocked(false);
             assertNotSame(null, button(panel.header, "Dock"));
-            assertNotNull(button(panel.header, "Stop"));
+            org.junit.jupiter.api.Assertions.assertThrows(AssertionError.class, () -> button(panel.header, "Stop"),
+                "Stop is after the working line, not in the header");
+            assertNotNull(button(panel.workingRow, "Stop"));
             assertNotNull(button(panel.header, "Close"));
         });
     }
