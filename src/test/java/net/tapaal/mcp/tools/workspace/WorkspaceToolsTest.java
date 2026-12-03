@@ -219,6 +219,25 @@ class WorkspaceToolsTest {
     }
 
     @Test
+    void aFileTheAgentOpensIsMarkedUntilTheUserSavesIt() throws Exception {
+        Path file = copyOfExample("producer-consumer.tapn", "pc.tapn");
+        call("openNet", Map.of("path", file.toString()));
+        PetriNetTab tab = ws.tab();
+        assertEquals(file.toFile(), tab.openedByAgentFrom());
+        assertEquals("Opened by the AI agent from " + file, tab.tabToolTip());
+        assertEquals("pc.tapn", tab.getTabTitle(), "the title stays, since agents select tabs by it");
+
+        TestTabs.runOnEdt(() -> tab.saveNet(file.toFile()));
+        assertNull(tab.openedByAgentFrom(), "saved by the user: the mark is gone");
+        assertNull(tab.tabToolTip());
+
+        call("newNet", Map.of("name", "mine"));
+        assertNull(ws.tab().openedByAgentFrom(), "a new net is not from a file");
+        call("openNet", Map.of("example", "intro-example"));
+        assertNull(ws.tab().openedByAgentFrom(), "an example has no file to write into");
+    }
+
+    @Test
     void anXmlFileOpensAsAnUnsavedTapnWithANote() throws Exception {
         Path file = copyOfExample("intro-example.tapn", "old.xml");
         String answer = call("openNet", Map.of("path", file.toString()));

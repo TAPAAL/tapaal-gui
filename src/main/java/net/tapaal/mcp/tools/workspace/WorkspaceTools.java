@@ -180,6 +180,8 @@ public final class WorkspaceTools {
                         + "the user may delete the .xml file afterwards.");
                 } else {
                     tab.setFile(file);
+                    // so that the user's Save does not write the agent's edits into the file unasked
+                    tab.markOpenedByAgent(file);
                 }
             }
         } catch (ToolException e) {

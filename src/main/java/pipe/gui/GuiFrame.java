@@ -1435,6 +1435,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         int index = appTab.indexOfComponent(tab);
 
         appTab.setTitleAt(index, tab.getTabTitle());
+        appTab.setToolTipTextAt(index, tab.tabToolTip());
 
         // resize "header" of current tab immediately to fit the length of the model name (if it shorter)
         appTab.getTabComponentAt(index).doLayout();
@@ -1447,6 +1448,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     @Override
     public void attachTabToGuiFrame(PetriNetTab tab) {
         appTab.addTab(tab.getTabTitle(), tab);
+        appTab.setToolTipTextAt(appTab.indexOfComponent(tab), tab.tabToolTip());
     }
 
     @Override

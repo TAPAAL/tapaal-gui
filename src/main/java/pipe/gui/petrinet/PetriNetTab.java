@@ -770,6 +770,24 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		safeApp.ifPresent(tab -> tab.updatedTabName(this));
 	}
 
+	/** The file the AI agent opened this net from (its openNet tool), until the user saves the net; else null. */
+	private File openedByAgentFrom;
+
+	public File openedByAgentFrom() {
+		return openedByAgentFrom;
+	}
+
+	/** Marks the net as opened by the AI agent from {@code file}: its tab says so, and the first Save asks first. */
+	public void markOpenedByAgent(File file) {
+		openedByAgentFrom = file;
+		safeApp.ifPresent(tab -> tab.updatedTabName(this));
+	}
+
+	/** The tooltip of the net's tab: where the AI agent opened it from, or null. */
+	public String tabToolTip() {
+		return openedByAgentFrom == null ? null : "Opened by the AI agent from " + openedByAgentFrom.getPath();
+	}
+
     private void createAnimatorSplitPane() {
 
         animationHistorySidePanel = new AnimationHistorySidePanel(animator);
@@ -2327,6 +2345,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		try {
 			writeNetToFile(outFile);
 
+			openedByAgentFrom = null; // the user saved it: it is the user's now
 			setFile(outFile);
 
 			setNetChanged(false);

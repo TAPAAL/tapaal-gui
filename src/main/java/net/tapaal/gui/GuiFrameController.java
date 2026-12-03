@@ -578,7 +578,40 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         }
     }
 
+    /** What Save does with a net the AI agent opened from a file: save into that file, save as another, or nothing. */
+    enum AgentSaveChoice { SAVE, SAVE_AS, CANCEL }
+
+    /** Asks the user what to save a net the AI agent opened from the given file as; tests replace it, so that no dialog opens. */
+    static java.util.function.Function<File, AgentSaveChoice> askAgentSave = GuiFrameController::showAgentSaveDialog;
+
+    /**
+     * What Save does with {@code tab}: as usual ({@link AgentSaveChoice#SAVE}), except for a net the AI agent opened from
+     * a file and the user has not saved yet, where the user is asked first (the agent may have opened a file the user
+     * never did, and its edits would be written into it).
+     */
+    static AgentSaveChoice saveChoice(TabActions tab) {
+        if (tab.getFile() == null || !(tab instanceof PetriNetTab t) || t.openedByAgentFrom() == null) return AgentSaveChoice.SAVE;
+        return askAgentSave.apply(t.openedByAgentFrom());
+    }
+
+    private static AgentSaveChoice showAgentSaveDialog(File file) {
+        Object[] options = {"Save", "Save As\u2026", "Cancel"};
+        int answer = JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
+            "This net was opened by the AI agent from " + file.getPath() + ".\nSave the changes into that file?",
+            "Save a net the AI agent opened", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        return switch (answer) {
+            case 0 -> AgentSaveChoice.SAVE;
+            case 1 -> AgentSaveChoice.SAVE_AS;
+            default -> AgentSaveChoice.CANCEL;
+        };
+    }
+
     private boolean save(TabActions tab) {
+        switch (saveChoice(tab)) {
+            case SAVE_AS: return saveAs(tab);
+            case CANCEL: return false;
+            default: break;
+        }
         File modelFile = tab.getFile();
         boolean result;
         if (modelFile != null ) { // ordinary save

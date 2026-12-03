@@ -95,7 +95,12 @@ public abstract class TabComponent extends JPanel {
 			@Override
 			public String getToolTipText(MouseEvent event) {
 				String title = getText();
-				return title != null && super.getPreferredSize().width > getWidth() ? title : null;
+				String clipped = title != null && super.getPreferredSize().width > getWidth() ? title : null;
+				// the tab's own tooltip (for a net the AI agent opened), after the title when that is clipped
+				int i = pane.indexOfTabComponent(TabComponent.this);
+				String tip = i != -1 ? pane.getToolTipTextAt(i) : null;
+				if (tip == null) return clipped;
+				return clipped == null ? tip : clipped + "\n" + tip;
 			}
 
 			@Override
@@ -106,7 +111,7 @@ public abstract class TabComponent extends JPanel {
 
 		add(label);
 		// Register the label with Swing's ToolTipManager. The text itself is
-		// supplied dynamically by getToolTipText when the title is clipped.
+		// supplied dynamically by getToolTipText when the title is clipped or the tab has a tooltip.
 		label.setToolTipText("");
 		label.addMouseListener(new MouseAdapter() {
 			@Override
