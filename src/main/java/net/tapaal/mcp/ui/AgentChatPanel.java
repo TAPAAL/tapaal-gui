@@ -131,7 +131,7 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    /** While the agent has the turn: "Working… 12 s · <the step it is on>", animated, above the plan and the input. */
+    /** While the agent has the turn: "Working for 12 seconds · <the step it is on> ...", above the plan and the input. */
     final JLabel workingLabel = new JLabel();
     private final javax.swing.Timer workingTimer = new javax.swing.Timer(400, e -> updateWorking());
     private long workingSince;
@@ -491,11 +491,21 @@ final class AgentChatPanel extends JPanel {
         return null;
     }
 
-    /** "Working." to "Working…" (by {@code phase}), the seconds so far, and the step in progress if any. */
+    /**
+     * "Working for 12 seconds · step ...": the time so far, the step in progress if any, and dots animated by
+     * {@code phase} at the end, so that nothing before them moves.
+     */
     static String workingText(int phase, long seconds, String step) {
-        String dots = phase == 0 ? "." : phase == 1 ? ".." : "…";
-        String time = seconds < 60 ? seconds + " s" : seconds / 60 + " min " + seconds % 60 + " s";
-        return "Working" + dots + " " + time + (step == null || step.isBlank() ? "" : " · " + step);
+        String dots = phase == 0 ? "." : phase == 1 ? ".." : "...";
+        long minutes = seconds / 60;
+        long rest = seconds % 60;
+        String time = minutes == 0 ? plural(rest, "second")
+            : plural(minutes, "minute") + (rest == 0 ? "" : " " + plural(rest, "second"));
+        return "Working for " + time + (step == null || step.isBlank() ? "" : " · " + step) + " " + dots;
+    }
+
+    private static String plural(long n, String unit) {
+        return n + " " + unit + (n == 1 ? "" : "s");
     }
 
     private void scheduleRefresh() {
