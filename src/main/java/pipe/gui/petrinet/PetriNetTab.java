@@ -158,6 +158,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     private final Animator animator = new Animator(this);
     private boolean netChanged = false;
+    /** The file the AI agent opened this net from (its openNet tool), until the user saves the net; else null. */
+    private File openedByAgentFrom;
 
     @Override
     public boolean getNetChanged() {
@@ -769,9 +771,6 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		appFile = file;
 		safeApp.ifPresent(tab -> tab.updatedTabName(this));
 	}
-
-	/** The file the AI agent opened this net from (its openNet tool), until the user saves the net; else null. */
-	private File openedByAgentFrom;
 
 	public File openedByAgentFrom() {
 		return openedByAgentFrom;
@@ -2305,8 +2304,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         network().buildConstraints();
     }
 
-	//Writes a tapaal net to a file, with the posibility to overwrite the quires
-	public void writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
+	//Writes a tapaal net to a file, with the posibility to overwrite the quires; false (after an error dialog) when it failed
+	public boolean writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
 		try {
 			NetworkMarking currentMarking = null;
 			if(isInAnimationMode()){
@@ -2328,32 +2327,36 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 			if(isInAnimationMode()){
 				network().setMarking(currentMarking);
 			}
+			return true;
 		} catch (Exception e) {
 			Logger.log(e);
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(),
 					"File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
-	public void writeNetToFile(File outFile) {
-		writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
+	public boolean writeNetToFile(File outFile) {
+		return writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
 	}
 
 	@Override
-	public void saveNet(File outFile) {
+	public boolean saveNet(File outFile) {
 		try {
-			writeNetToFile(outFile);
+			// on a failed write (reported in a dialog) the net stays changed, and the agent's mark stays
+			if (!writeNetToFile(outFile)) return false;
 
 			openedByAgentFrom = null; // the user saved it: it is the user's now
 			setFile(outFile);
 
 			setNetChanged(false);
 			getUndoManager().clear();
-
+			return true;
 		} catch (Exception e) {
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(), "File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 

@@ -578,11 +578,26 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         }
     }
 
-    /** What Save does with a net the AI agent opened from a file: save into that file, save as another, or nothing. */
-    enum AgentSaveChoice { SAVE, SAVE_AS, CANCEL }
+    /**
+     * What to do with a net the AI agent opened from a file: save into that file, save as another, close it without
+     * saving (only offered when it is closed with changes), or nothing.
+     */
+    enum AgentSaveChoice { SAVE, SAVE_AS, DONT_SAVE, CANCEL }
 
-    /** Asks the user what to save a net the AI agent opened from the given file as; tests replace it, so that no dialog opens. */
-    static java.util.function.Function<File, AgentSaveChoice> askAgentSave = GuiFrameController::showAgentSaveDialog;
+    /**
+     * Asks the user what to do with a net the AI agent opened from the given file: on Save (false) Save, Save As… or
+     * Cancel; when it is closed with changes (true) also Don't Save. Tests replace it, so that no dialog opens.
+     */
+    static java.util.function.BiFunction<File, Boolean, AgentSaveChoice> askAgentSave = GuiFrameController::showAgentSaveDialog;
+
+    /** Save As's file chooser: from the folder (or null) and the suggested name to the chosen path, or null. Tests replace it. */
+    static java.util.function.BiFunction<String, String, String> chooseSaveFile =
+        (folder, name) -> FileBrowser.constructor("Timed-Arc Petri Net", "tapn", folder).saveFile(name);
+
+    /** The file the AI agent opened {@code tab}'s net from, while the user has not saved it; else null. */
+    private static File openedByAgentFrom(TabActions tab) {
+        return tab.getFile() != null && tab instanceof PetriNetTab t ? t.openedByAgentFrom() : null;
+    }
 
     /**
      * What Save does with {@code tab}: as usual ({@link AgentSaveChoice#SAVE}), except for a net the AI agent opened from
@@ -590,42 +605,46 @@ public final class GuiFrameController implements GuiFrameControllerActions{
      * never did, and its edits would be written into it).
      */
     static AgentSaveChoice saveChoice(TabActions tab) {
-        if (tab.getFile() == null || !(tab instanceof PetriNetTab t) || t.openedByAgentFrom() == null) return AgentSaveChoice.SAVE;
-        return askAgentSave.apply(t.openedByAgentFrom());
+        File agentFile = openedByAgentFrom(tab);
+        return agentFile == null ? AgentSaveChoice.SAVE : askAgentSave.apply(agentFile, false);
     }
 
-    private static AgentSaveChoice showAgentSaveDialog(File file) {
-        Object[] options = {"Save", "Save As\u2026", "Cancel"};
-        int answer = JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
-            "This net was opened by the AI agent from " + file.getPath() + ".\nSave the changes into that file?",
-            "Save a net the AI agent opened", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
-        return switch (answer) {
-            case 0 -> AgentSaveChoice.SAVE;
-            case 1 -> AgentSaveChoice.SAVE_AS;
-            default -> AgentSaveChoice.CANCEL;
+    private static AgentSaveChoice showAgentSaveDialog(File file, boolean closing) {
+        Object[] options = closing ? new Object[]{"Save", "Save As\u2026", "Don't Save", "Cancel"} : new Object[]{"Save", "Save As\u2026", "Cancel"};
+        String message = closing
+            ? "This net was opened by the AI agent from " + file.getPath() + " and has changes.\nSave them into that file?"
+            : "This net was opened by the AI agent from " + file.getPath() + ".\nSave the changes into that file?";
+        int answer = JOptionPane.showOptionDialog(TAPAALGUI.getApp(), message, "Save a net the AI agent opened",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        if (answer < 0) return AgentSaveChoice.CANCEL;
+        return switch ((String) options[answer]) {
+            case "Save" -> AgentSaveChoice.SAVE;
+            case "Don't Save" -> AgentSaveChoice.DONT_SAVE;
+            case "Cancel" -> AgentSaveChoice.CANCEL;
+            default -> AgentSaveChoice.SAVE_AS;
         };
     }
 
-    private boolean save(TabActions tab) {
+    /** Save: true when the net was saved. */
+    static boolean save(TabActions tab) {
         switch (saveChoice(tab)) {
             case SAVE_AS: return saveAs(tab);
-            case CANCEL: return false;
-            default: break;
+            case CANCEL:
+            case DONT_SAVE: return false;
+            default: return saveWithoutAsking(tab);
         }
-        File modelFile = tab.getFile();
-        boolean result;
-        if (modelFile != null ) { // ordinary save
-            tab.saveNet(modelFile);
-            result = true;
-        } else {
-            result = saveAs(tab);
-        }
-        return result;
     }
 
-    private boolean saveAs(TabActions tab) {
-        boolean result;
-        // save as
+    private static boolean saveWithoutAsking(TabActions tab) {
+        File modelFile = tab.getFile();
+        if (modelFile != null) { // ordinary save
+            return tab.saveNet(modelFile);
+        }
+        return saveAs(tab);
+    }
+
+    /** Save As: true when the net was saved. */
+    static boolean saveAs(TabActions tab) {
         String suggestedName = tab.getTabTitle();
         String path = null;
         if (tab.getFile() != null) {
@@ -633,16 +652,8 @@ public final class GuiFrameController implements GuiFrameControllerActions{
             suggestedName = tab.getFile().getName();
         }
 
-        String filename = FileBrowser.constructor("Timed-Arc Petri Net", "tapn", path).saveFile(suggestedName);
-        if (filename != null) {
-            File modelFile = new File(filename);
-            tab.saveNet(modelFile);
-            result = true;
-        }else{
-            result = false;
-        }
-
-        return result;
+        String filename = chooseSaveFile.apply(path, suggestedName);
+        return filename != null && tab.saveNet(new File(filename));
     }
 
     /**
@@ -657,25 +668,41 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         if (tab.getNetChanged()) {
             //XXX: this cast should not be done, its a quick fix while refactoring //kyrke 2019-12-31
             changeToTab((PetriNetTab) tab);
-
-            int result = JOptionPane.showConfirmDialog(TAPAALGUI.getApp(),
-                    "The net has been modified. Save the current net?",
-                    "Confirm Save Current File",
-                    JOptionPane.YES_NO_CANCEL_OPTION,
-                    JOptionPane.WARNING_MESSAGE);
-
-            switch (result) {
-                case JOptionPane.YES_OPTION:
-                    boolean saved = save(tab);
-                    return saved;
-                case JOptionPane.NO_OPTION:
-                    return true;
-                case JOptionPane.CLOSED_OPTION:
-                case JOptionPane.CANCEL_OPTION:
-                    return false;
-            }
+            return savePendingChanges(tab);
         }
         return true;
+    }
+
+    /**
+     * Asks whether to save the changes of {@code tab} before it is closed, and does: for a net the AI agent opened from a
+     * file in one question that says so (see {@link #askAgentSave}), else in TAPAAL's own.
+     *
+     * @return true if handled, false if cancelled (or the save failed)
+     */
+    static boolean savePendingChanges(TabActions tab) {
+        File agentFile = openedByAgentFrom(tab);
+        if (agentFile != null) {
+            switch (askAgentSave.apply(agentFile, true)) {
+                case SAVE: return saveWithoutAsking(tab);
+                case SAVE_AS: return saveAs(tab);
+                case DONT_SAVE: return true;
+                default: return false;
+            }
+        }
+        int result = JOptionPane.showConfirmDialog(TAPAALGUI.getApp(),
+                "The net has been modified. Save the current net?",
+                "Confirm Save Current File",
+                JOptionPane.YES_NO_CANCEL_OPTION,
+                JOptionPane.WARNING_MESSAGE);
+
+        switch (result) {
+            case JOptionPane.YES_OPTION:
+                return save(tab);
+            case JOptionPane.NO_OPTION:
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**
