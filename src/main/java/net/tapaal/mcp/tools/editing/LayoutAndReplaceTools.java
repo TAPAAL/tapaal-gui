@@ -43,7 +43,8 @@ public final class LayoutAndReplaceTools {
                     + "(TAPAAL's default at the arc's middle, then beside the arc, then moved along it) and each name label to the "
                     + "first spot around its element (TAPAAL's default below left, then above, below, left, right, the corners) "
                     + "where it overlaps no other arc, element, note or other label (when none is clear, the least crowded); notes "
-                    + "stay where they are. With `elements`, only those move (next to their connected elements) and everything else "
+                    + "stay where they are and elements keep clear of them (a whole component moves right or down if it must, so "
+                    + "that no arc passes behind a note either). With `elements`, only those move (next to their connected elements) and everything else "
                     + "stays put; use that to tidy up elements you just added. Answers with how many elements moved, then the "
                     + "net's problems. One undo step for the user. Use it after adding many elements or when the user asks to "
                     + "tidy up the drawing; it changes only positions, never the net's behaviour.",

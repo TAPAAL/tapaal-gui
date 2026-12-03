@@ -35,7 +35,10 @@ import java.util.Set;
  * (marked places and elements without input first; cycles are broken by a depth-first search from them), order within
  * a layer by barycenter sweeps to reduce crossings, then grid positions. Every change is an executed command recorded
  * in the transaction, so one undo restores the old layout. Then each arc's label and each name label gets the first of a
- * few spots near its arc or element where it overlaps nothing (see {@link #placeLabels}). Deterministic: the same net gives the same positions.
+ * few spots near its arc or element where it overlaps nothing (see {@link #placeLabels}). Annotation notes are the
+ * user's and stay where they are, so they are obstacles: no element comes near one and no arc between two passes behind
+ * one (the whole layout moves right or down until none does), and labels avoid them. Deterministic: the same net gives
+ * the same positions.
  */
 public final class LayeredLayout {
     /** Distance between layers (x) and between elements of a layer (y); multiples of the grid. */
@@ -51,6 +54,10 @@ public final class LayeredLayout {
     private static final int LABEL_GAP = 5;
     /** How far along its arc an arc's label is tried away from the midpoint. */
     private static final int[] ARC_LABEL_SHIFTS = {20, 40};
+    /** How far elements and arcs keep from a note, so that labels fit between. */
+    static final int NOTE_CLEARANCE = 30;
+    /** What a label over a note counts as, so that one goes there only when every other spot is over a note too. */
+    private static final int NOTE_OVERLAP = 1000;
 
     private final EditTransaction tx;
     private final DataLayer guiModel;
@@ -58,10 +65,17 @@ public final class LayeredLayout {
     private final Map<PlaceTransitionObject, Integer> index = new IdentityHashMap<>();
     private final List<List<Integer>> out = new ArrayList<>();
     private final List<List<Integer>> in = new ArrayList<>();
+    /** The notes' boxes, grown by {@link #NOTE_CLEARANCE}: where no element goes and no arc between two passes. */
+    private final List<Rectangle> noteAreas = new ArrayList<>();
 
     private LayeredLayout(EditTransaction tx, Template template) {
         this.tx = tx;
         this.guiModel = template.guiModel();
+        for (AnnotationNote note : guiModel.getLabels()) {
+            Rectangle area = LayoutWarnings.noteBox(note);
+            area.grow(NOTE_CLEARANCE, NOTE_CLEARANCE);
+            noteAreas.add(area);
+        }
         for (PetriNetObject o : guiModel.getPlaceTransitionObjects()) {
             PlaceTransitionObject pto = (PlaceTransitionObject) o;
             index.put(pto, nodes.size());
@@ -190,7 +204,44 @@ public final class LayeredLayout {
                 target[row.get(i)] = new Point(MARGIN + l * LAYER_GAP, snap(MARGIN + (i + shift) * ROW_GAP));
             }
         }
-        return target;
+        return awayFromNotes(target);
+    }
+
+    /**
+     * {@code target} moved by the fewest grid steps right and down (down first) for which no element is near a note and
+     * no arc between two passes behind one; moved far enough down, nothing is, so there always is such a move.
+     */
+    private Point[] awayFromNotes(Point[] target) {
+        if (noteAreas.isEmpty()) return target;
+        for (int distance = 0; ; distance += GRID) {
+            for (int dx = 0; dx <= distance; dx += GRID) {
+                Point[] moved = new Point[target.length];
+                for (int v = 0; v < target.length; v++) moved[v] = new Point(target[v].x + dx, target[v].y + distance - dx);
+                if (clearOfNotes(moved)) return moved;
+            }
+        }
+    }
+
+    /** Whether no element at {@code target} is near a note and no arc between two passes behind one. */
+    private boolean clearOfNotes(Point[] target) {
+        int size = Constants.PLACE_TRANSITION_HEIGHT;
+        for (int v = 0; v < target.length; v++) {
+            Rectangle body = new Rectangle(target[v].x, target[v].y, size, size);
+            for (Rectangle area : noteAreas) if (area.intersects(body)) return false;
+            for (int w : out.get(v)) {
+                for (Rectangle area : noteAreas) {
+                    if (area.intersectsLine(target[v].x + size / 2.0, target[v].y + size / 2.0, target[w].x + size / 2.0, target[w].y + size / 2.0)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Whether an element at {@code (x, y)} is clear of every note. */
+    private boolean clearOfNotes(int x, int y) {
+        Rectangle body = new Rectangle(x, y, Constants.PLACE_TRANSITION_HEIGHT, Constants.PLACE_TRANSITION_HEIGHT);
+        for (Rectangle area : noteAreas) if (area.intersects(body)) return false;
+        return true;
     }
 
     /** Positions centred around 0 in each row, so rows of different sizes compare. */
@@ -291,15 +342,16 @@ public final class LayeredLayout {
     }
 
     /**
-     * The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating. Only the
-     * placed points in the cells around a spot are looked at ({@link #cell}).
+     * The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating; free means
+     * apart from the placed elements and clear of the notes. Only the placed points in the cells around a spot are looked
+     * at ({@link #cell}).
      */
-    private static Point freeSpot(int x, int y, Map<Long, List<Point>> placed) {
+    private Point freeSpot(int x, int y, Map<Long, List<Point>> placed) {
         for (int k = 0; ; k++) {
             int offset = (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
             int candidate = y + offset;
             if (candidate < MARGIN / 2) continue;
-            if (free(x, candidate, placed)) return new Point(x, candidate);
+            if (free(x, candidate, placed) && clearOfNotes(x, candidate)) return new Point(x, candidate);
         }
     }
 
@@ -363,7 +415,8 @@ public final class LayeredLayout {
      * Places the labels of what could move (all, or the elements in {@code movable} and the arcs at them), in net order:
      * first each arc's label (weight, interval, expression), then each element's name label, on the first of a few spots
      * whose label overlaps no place or transition, no note, no arc (an arc's own excepted), no label placed so far or
-     * kept, and is on the canvas; when none is clear, the one with the fewest overlaps (the first of those). A hidden or
+     * kept, and is on the canvas; when none is clear, the one with the fewest overlaps (the first of those), where a note
+     * counts as {@link #NOTE_OVERLAP} overlaps. A hidden or
      * empty label goes to the default spot. Notes stay where they are. Uses the geometry of {@link LayoutWarnings}, so a
      * label put on a clear spot here gets no warning there.
      */
@@ -378,7 +431,7 @@ public final class LayeredLayout {
             scene.addBox(LayoutWarnings.body(o));
             if (movable != null && !movable.contains(o)) scene.addBox(LayoutWarnings.nameLabel(o));
         }
-        for (AnnotationNote note : guiModel.getLabels()) scene.addBox(LayoutWarnings.noteBox(note));
+        for (AnnotationNote note : guiModel.getLabels()) scene.addNote(LayoutWarnings.noteBox(note));
         for (Arc arc : arcs) {
             scene.addArc(arc, LayoutWarnings.path(arc));
             if (!placedArcs.contains(arc)) scene.addBox(LayoutWarnings.arcLabel(arc));
@@ -442,6 +495,11 @@ public final class LayeredLayout {
         private final Map<Long, List<Rectangle>> boxes = new HashMap<>();
         private final Map<Long, List<Arc>> arcCells = new HashMap<>();
         private final Map<Arc, List<Point2D.Double>> paths = new IdentityHashMap<>();
+        private final List<Rectangle> notes = new ArrayList<>();
+
+        void addNote(Rectangle r) {
+            notes.add(r);
+        }
 
         void addBox(Rectangle r) {
             if (r == null) return;
@@ -461,9 +519,13 @@ public final class LayeredLayout {
             for (long c : covered) arcCells.computeIfAbsent(c, k -> new ArrayList<>()).add(arc);
         }
 
-        /** How many rectangles and arcs (other than {@code own}) {@code label} overlaps, plus one when it is off the canvas. */
+        /**
+         * How many rectangles and arcs (other than {@code own}) {@code label} overlaps, plus one when it is off the canvas
+         * and {@link #NOTE_OVERLAP} for each note it overlaps.
+         */
         int overlaps(Rectangle label, Arc own) {
             int count = label.x < 0 || label.y < 0 ? 1 : 0;
+            for (Rectangle note : notes) if (label.intersects(note)) count += NOTE_OVERLAP;
             Set<Rectangle> seenBoxes = Collections.newSetFromMap(new IdentityHashMap<>());
             Set<Arc> seenArcs = Collections.newSetFromMap(new IdentityHashMap<>());
             for (long c : cells(label)) {

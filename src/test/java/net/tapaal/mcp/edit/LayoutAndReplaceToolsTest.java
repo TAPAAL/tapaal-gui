@@ -191,10 +191,23 @@ class LayoutAndReplaceToolsTest {
                     int steps = tab.getUndoManager().undoableCount();
                     String answer = ok(tab, "improveLayout", Map.of("component", component)).text();
                     // Before, labels stayed at TAPAAL's default spot, and 4 name labels lay on arcs in either net (and, in
-                    // the Sender with the grid on, the label of Sender_B -> ReSend_0 on the arc Ack_rec_1 -> Sender_A). No
-                    // label is reported now; what may remain is a note the elements were moved under (notes are the
-                    // user's: improveLayout leaves them where they are).
+                    // the Sender with the grid on, the label of Sender_B -> ReSend_0 on the arc Ack_rec_1 -> Sender_A); and
+                    // elements were moved under the note, which improveLayout leaves where it is (n29 covered P5, T2 and
+                    // T4, n74 MediumA and Sender_C). Now the layout keeps clear of the notes and nothing is reported.
                     assertFalse(answer.contains("  Label of "), "grid " + on + ": " + answer);
+                    assertFalse(answer.contains("  Note "), "grid " + on + ": " + answer);
+                    assertFalse(answer.contains("Layout warnings"), "grid " + on + ": " + answer);
+                    Template laidOut = template(tab, component);
+                    for (pipe.gui.petrinet.graphicElements.AnnotationNote note : laidOut.guiModel().getLabels()) {
+                        java.awt.Rectangle box = LayoutWarnings.noteBox(note);
+                        for (PetriNetObject o : laidOut.guiModel().getPlaceTransitionObjects()) {
+                            assertFalse(box.intersects(LayoutWarnings.body((PlaceTransitionObject) o)), o.getName() + " is under a note");
+                        }
+                        for (pipe.gui.petrinet.graphicElements.Arc a : laidOut.guiModel().getArcs()) {
+                            java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
+                            assertFalse(label != null && box.intersects(label), "the label of an arc to " + a.getTarget().getName() + " is under a note");
+                        }
+                    }
                     List<String> after = layoutWithLabels(tab);
                     assertTrue(after.stream().anyMatch(l -> !l.endsWith(" label -5,35")), "some label left the default spot: " + after);
                     assertEquals(steps + 1, tab.getUndoManager().undoableCount(), "one undo step");
@@ -211,6 +224,40 @@ class LayoutAndReplaceToolsTest {
         } finally {
             if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
         }
+    }
+
+    private static Template template(PetriNetTab tab, String component) {
+        for (Template t : tab.allTemplates()) {
+            if (t.model().name().equals(component)) return t;
+        }
+        throw new AssertionError("no component " + component);
+    }
+
+    @Test
+    void improveLayoutWithElementsPutsThemClearOfNotes() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            Template template = tab.allTemplates().iterator().next();
+            pipe.gui.petrinet.graphicElements.AnnotationNote note = template.guiModel().getLabels()[0];
+            // P1 and T1 under the note, so they must move
+            for (PetriNetObject o : template.guiModel().getPlaceTransitionObjects()) {
+                if (o.getName().equals("P1") || o.getName().equals("T1")) {
+                    o.setOriginalX(note.getOriginalX() + 60);
+                    o.setOriginalY(note.getOriginalY() + 60);
+                }
+            }
+            String answer = ok(tab, "improveLayout", Map.of("elements", List.of("P1", "T1"))).text();
+            assertTrue(answer.contains("\nMoved 2 elements in "), answer);
+            assertFalse(answer.contains("  Note "), answer);
+            java.awt.Rectangle box = LayoutWarnings.noteBox(note);
+            box.grow(LayeredLayout.NOTE_CLEARANCE, LayeredLayout.NOTE_CLEARANCE);
+            for (PetriNetObject o : template.guiModel().getPlaceTransitionObjects()) {
+                if (o.getName().equals("P1") || o.getName().equals("T1")) {
+                    assertFalse(box.intersects(LayoutWarnings.body((PlaceTransitionObject) o)), o.getName() + " is near the note");
+                }
+            }
+            assertNoOverlaps(template);
+        });
     }
 
     @Test
