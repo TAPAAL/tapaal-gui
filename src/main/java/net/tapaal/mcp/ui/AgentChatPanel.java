@@ -131,7 +131,7 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    /** While the agent has the turn: "Working for 12s -..", above the plan and the input (the steps are in the chat). */
+    /** While the agent has the turn: "Working for 12s •·", above the plan and the input (the steps are in the chat). */
     final JLabel workingLabel = new JLabel();
     /** The working line and Stop after it, shown only while the agent has the turn. */
     final JPanel workingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -481,12 +481,12 @@ final class AgentChatPanel extends JPanel {
             workingRow.setVisible(false);
             return;
         }
-        workingPhase = (workingPhase + 1) % 3;
+        workingPhase = (workingPhase + 1) % WORKING_FRAMES.length;
         workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000));
     }
 
-    /** The animation at the end of the working line: a dash moving through three dots, always the same width. */
-    private static final String[] WORKING_FRAMES = {"-..", ".-.", "..-"};
+    /** The animation at the end of the working line: a big and a small dot that switch places, always the same width. */
+    private static final String[] WORKING_FRAMES = {"\u2022\u00b7", "\u00b7\u2022"};
 
     /** "Working for 12s" and the animation frame {@code phase}, whose width never changes. */
     static String workingText(int phase, long seconds) {
