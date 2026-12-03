@@ -105,7 +105,7 @@ final class AgentChatPanel extends JPanel {
 
     /** The agent's name and state's tooltip: what the links do, that the conversation is not kept, how to close. */
     static final String ABOUT = "<html>Element names in blue are links: click one to select and show that element in the net.<br>"
-        + "TAPAAL keeps this conversation only until you start a new one (New) or quit TAPAAL; it is never saved to a file.<br>"
+        + "TAPAAL keeps this conversation only until you start a new one (Reset chat) or quit TAPAAL; it is never saved to a file.<br>"
         + "Close, Escape or typing exit close this panel; the agent and the conversation stay until you open it again.</html>";
 
     /** Shown in the empty input. */

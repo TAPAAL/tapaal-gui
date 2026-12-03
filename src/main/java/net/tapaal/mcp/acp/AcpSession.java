@@ -631,7 +631,7 @@ public final class AcpSession {
     /** Told to the agent (claude-agent-acp appends it to Claude Code's system prompt): where it runs, how to leave. */
     static final String CHAT_CONTEXT = "You are running inside the AI agent chat window of TAPAAL, a GUI for modelling "
         + "and verifying timed-arc Petri nets, not in a terminal. The user types in that window; slash commands such as "
-        + "/exit do not exist there. To leave, the user presses Close (or Escape, or types exit); New conversation starts "
+        + "/exit do not exist there. To leave, the user presses Close (or Escape, or types exit); Reset chat starts "
         + "over. TAPAAL's tools (the tapaal MCP server) act on the nets open in TAPAAL. Name elements by their names, "
         + "not by ids, which the user does not see; an element's name in bold (**Start**) is shown as a link that "
         + "selects the element in the net.";
