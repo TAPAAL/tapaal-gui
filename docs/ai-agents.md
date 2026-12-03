@@ -1,0 +1,255 @@
+# Working with AI agents in TAPAAL
+
+TAPAAL can let an AI agent such as Claude Code, Codex or Gemini CLI work on the net you have open. You ask in plain
+words ("why does query 3 fail?", "add a timeout to the sender"), and the agent reads, edits, verifies and simulates the
+net in TAPAAL while you watch. Every change it makes is one step you can undo with Ctrl+Z (⌘Z on macOS).
+
+The feature is off until you turn it on, and it accepts connections only from your own computer.
+
+Two terms appear below:
+
+- **MCP** (Model Context Protocol) is how an agent calls TAPAAL's tools. TAPAAL runs a small MCP server, called the
+  *agent endpoint*, inside the GUI.
+- **ACP** (Agent Client Protocol) is how TAPAAL's own chat panel talks to an agent program. You need it only if you
+  want to chat with the agent inside TAPAAL instead of in a terminal.
+
+## What an agent can do
+
+The agent always works on the net in the **selected tab**. It can:
+
+- **Read** the net: components, places, transitions, arcs, queries, constants, color types, the drawing, and the net
+  statistics. It can also check the net for the problems TAPAAL itself reports.
+- **Edit** the net and its queries: add, change, delete, share and lay out elements, edit query text and verification
+  options, import MCC XML queries, and replace a whole component or model. Each edit is all or nothing and becomes
+  **one undo step**. The agent also has its own undo and redo, which take back only its own edits, never yours.
+- **Verify** queries with TAPAAL's engines, read the results and traces, check boundedness, run the workflow analysis,
+  and run batch processing on model files. Engine runs show no dialogs.
+- **Simulate**: start the simulator, fire transitions, delay, take random steps, go to a step, and load a verification
+  trace into the simulator while you watch.
+- **Explain**: put numbered badges ("highlights") with notes on elements, components, queries and parts of query
+  text, zoom, fit the net to the window, and bring an element into view.
+- **Open, convert, merge and unfold nets**: open a shipped example or a file, create a new net, switch and close tabs,
+  convert a net to another type (timed, colored, game, stochastic), merge the active components, and unfold a colored
+  net. Converted, merged and unfolded nets open in **new, unsaved tabs**; the original is not changed.
+
+## What an agent can never do through TAPAAL
+
+- **It cannot save, save as or export to a file.** TAPAAL's tools never write, create or overwrite your files.
+  Exports (TikZ, PNML, XML queries) and traces come back to the agent as text, which you can paste and save yourself.
+- **It cannot close a tab with unsaved changes.** It may close an untouched tab it opened itself.
+- It may *read* files you point it to: nets, MCC query files, trace files and batch models.
+
+**You** save. When you save a net the agent opened from a file, TAPAAL first asks
+"Save a net the AI agent opened" and names the file, with the choices Save, Save As… and Cancel (and Don't Save when
+you close the tab). A tab the agent opened shows "Opened by the AI agent from …" in its tooltip.
+
+The agent program itself (Claude Code, Codex, Gemini CLI) may have its own tools for files and shell commands. Those are
+outside TAPAAL's tools. In a terminal, the agent's own permission settings decide what it may do. In TAPAAL's chat
+panel, TAPAAL refuses them by default (see [Safety in the chat panel](#safety-in-the-chat-panel)).
+
+## Turn it on
+
+1. Open **Tools > Connect an AI agent**.
+2. Tick **Let AI agents connect**. The status changes to "Running at http://127.0.0.1:7347/mcp".
+3. Optionally change the **Port** (default `7347`) and press **Apply**.
+
+The endpoint stays on across restarts of TAPAAL until you untick the box.
+
+### The token
+
+TAPAAL makes a random **token** the first time and keeps it in its preferences. Every agent must send it, so a
+program that does not know the token cannot use TAPAAL's tools.
+
+- Treat the token like a password: anyone with it can change the nets open in your TAPAAL. Do not paste it into chats,
+  issues or screenshots.
+- The dialog hides it ("••••••••") unless you tick **Show token**, and hides it again when you close the dialog.
+  **Copy** always copies the real token.
+- **Regenerate token…** makes a new one. Agents set up with the old token are refused until you connect them again.
+  The same is true after you change the port.
+- **Tools > Clear all preferences** also clears the token and turns the endpoint off.
+
+**Test connection** checks that TAPAAL answers on its port with its token. It does not check the agent's own setup.
+
+## Connect your agent
+
+In the same dialog, choose your agent under **Agent**. The dialog shows what to do and a command or configuration
+snippet with the current port and token. Press **Copy** and use it as described:
+
+| Agent | What the dialog asks you to do |
+|---|---|
+| Claude Code | Run the command once in a terminal. It connects Claude Code in every folder (`--scope user`). |
+| Codex CLI | Run the two commands. Codex reads the token from the `TAPAAL_TOKEN` environment variable, so set it in the shell you start `codex` from, for example in your shell profile. |
+| Gemini CLI | Add the server to `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in a project). `/mcp` in Gemini shows whether it connected. |
+| Cursor | Add the server to `mcpServers` in `~/.cursor/mcp.json` (or `.cursor/mcp.json` in a project), then restart Cursor. |
+| VS Code | Add the server to `.vscode/mcp.json` in your workspace (or run *MCP: Open User Configuration*), then start it from the file or the MCP servers view. |
+| Other MCP client | Add an HTTP (streamable) MCP server named `tapaal` with the URL and header shown. |
+
+For Claude Code the command has this form (copy the real one from the dialog; `YOUR-TOKEN` is a placeholder):
+
+```bash
+claude mcp add --scope user --transport http tapaal http://127.0.0.1:7347/mcp --header "Authorization: Bearer YOUR-TOKEN"
+```
+
+Any other client needs the same two things: the URL `http://127.0.0.1:<port>/mcp` and the header
+`Authorization: Bearer <token>`.
+
+You connect an agent once. After a new token or port, connect it again (in Claude Code:
+`claude mcp remove --scope user tapaal`, then the new command, then `/mcp`).
+
+## Run the agent
+
+Open the agent with **Tools > Open AI agent**, ⇧⌘T on macOS or Ctrl+Shift+T elsewhere. The button
+**Open AI agent** in the Connect dialog does the same. Under **Run the agent** you choose where:
+
+- **In a terminal** (the default): TAPAAL opens your system's terminal in the open net's folder (or your home folder
+  for a net never saved) and starts `claude`, `codex` or `gemini` there. For Cursor and VS Code it opens only the
+  terminal. When the agent ends normally, the terminal closes. The agent must have been connected once as above.
+- **In TAPAAL's chat panel**: TAPAAL starts the agent itself and you chat with it inside TAPAAL.
+
+The endpoint must be on in both cases. If it is off, TAPAAL says so and shows the Connect dialog.
+
+### The chat panel
+
+The chat panel runs the agent as an ACP agent. Claude Code, Codex CLI and Gemini CLI can run there; Cursor and
+VS Code cannot. TAPAAL hands the agent its endpoint and token itself, so for these agents no separate connection step is
+needed, except for an agent that cannot take the endpoint this way; the chat then says to connect it once with the
+dialog's setup.
+
+The **ACP command** field holds the command that starts the agent, and **Default** restores TAPAAL's choice:
+
+| Agent | Default ACP command |
+|---|---|
+| Claude Code | `claude-agent-acp` if it is installed, else `npx -y @agentclientprotocol/claude-agent-acp@0.114.0` |
+| Codex CLI | `codex-acp` if it is installed, else `npx -y @agentclientprotocol/codex-acp@2.13.0` |
+| Gemini CLI | `gemini --acp` |
+
+- Claude Code and Codex need an **ACP adapter**, a small program between the agent and TAPAAL. Without one installed,
+  TAPAAL runs the adapter through `npx` (part of Node.js), at the version it was tested with. The first start may take a
+  while, as `npx` downloads it. To install it once instead, install the same npm package globally, for example
+  `npm install -g @agentclientprotocol/claude-agent-acp`, so that `claude-agent-acp` is on your PATH.
+- Gemini CLI speaks ACP itself; it needs only Gemini CLI installed.
+- TAPAAL looks for installed adapters on its PATH and in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`,
+  `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`. It runs the command through your login shell (`cmd.exe` on
+  Windows).
+
+Using the chat:
+
+- Type in the box at the bottom. **Enter** sends; **Shift+Enter** starts a new line. Keys you type in the chat never
+  trigger TAPAAL's single-key shortcuts.
+- **Element names are links.** Names of elements of the selected net that the agent writes in bold or as code are
+  shown in blue. Click one to select and show that element in the net.
+- **Stop** ends the agent's current turn.
+- **Copy** copies the whole conversation as text. Right-click a message for Copy, Copy conversation and Copy this
+  message.
+- **Reset chat** starts a new conversation with the same agent; the old one is not kept.
+- The conversation is **never saved** to a file. It lasts until you reset it or quit TAPAAL.
+- The agent may show a **plan** above the input, and may ask you to allow an action with buttons in the conversation.
+
+**Docked or floating.** By default the chat is docked at the right of the net tabs. Drag its left edge to change its
+width. When the selected net has highlights, two buttons above the area, **AI agent** and **Highlights**, switch
+between the chat and the highlight notes. **Float** moves the chat into its own window, "AI agent"; **Dock** moves it
+back. TAPAAL remembers your choice.
+
+**Closing.** **Close**, **Escape** (while the chat has the focus), Ctrl+D in an empty input, or typing `exit` or
+`quit` hides the chat. The agent
+and the conversation stay until you open it again. The agent ends when TAPAAL exits, and starts again when you change
+the agent, its command, the port or the token.
+
+### Safety in the chat panel
+
+The box **Refuse the agent's requests to change files or run commands** is on by default. While it is on:
+
+- When the agent asks to do something, TAPAAL answers **no** at once unless the request only reads, searches, thinks
+  or fetches, or it is one of TAPAAL's own tools. The chat shows "Refused: … (TAPAAL does not let the agent change
+  files or run commands)".
+- TAPAAL's own tools run without asking. They never touch files, and their edits can be undone.
+- TAPAAL offers the agent no file or terminal access of its own.
+- The agent runs in an **empty temporary folder**, so it does not load settings, instructions or MCP servers from the
+  folder of a net you downloaded. With the box off, it runs in the open net's folder (or your home folder).
+- **For Claude Code** TAPAAL also forbids its file, shell and subagent tools (such as Bash, Write and Edit) for the
+  conversation, loads only your user settings, and switches it from a mode that acts without asking (such as Auto)
+  to one that asks (Manual).
+- If another agent switches to a mode that acts without asking and TAPAAL cannot switch it back, the chat shows a
+  warning: TAPAAL can only refuse what the agent asks about.
+
+To turn it off, untick the box in Tools > Connect an AI agent (shown when Run the agent is *In TAPAAL's chat panel*).
+The change applies to the next request at once. Claude Code's forbidden tools come back only in a new conversation
+(**Reset chat**).
+
+The box covers only the chat panel. An agent in a terminal follows its own permission settings.
+
+## See and stop what the agent does
+
+While the endpoint is on, the status bar shows the agent's state as a coloured pill:
+
+| Pill | Colour | Meaning |
+|---|---|---|
+| Agent: connected | green | The agent called TAPAAL in the last 5 minutes. |
+| Agent: working — editNet | amber | A tool call is running (here `editNet`). |
+| Agent: verifying q73 (1 of 1) | amber | An agent verification run, with a **Stop** button inside the pill. |
+| Agent: idle | grey | No call for a while. |
+| Agent: stopped by you | red | You pressed Stop agent. |
+
+- **Click** the pill for the **Agent activity** window: the last 100 tool calls, newest first (time, tool, net,
+  arguments, duration, result, error), with **Clear log**.
+- **Right-click** the pill for **Activity log…** and **Stop agent**.
+- **Stop agent** refuses the agent's further tool calls, telling it that you stopped it, and ends its running
+  verification and random simulation. In the chat panel it also stops the agent's turn. A call already running finishes
+  first, so an edit is never left half done. **Let the agent continue** lifts the stop.
+
+## Highlights and layout warnings
+
+When the agent explains the net, it puts **numbered orange badges** on elements and queries, with notes in a panel
+beside the canvas (or under **Highlights** next to the docked chat). Click a note to show what it points at; **Clear**
+removes the highlights. Highlights follow edits and undo. A deleted element stays in the list, greyed out. Highlights
+are not part of the net and are not saved.
+
+The agent cannot see the canvas. After each edit TAPAAL tells it where a label or element is off the canvas or a label
+overlaps an arc, an element or another label, so it can tidy the drawing.
+
+## Troubleshooting
+
+**"Agent endpoint port in use".** Another program uses the port. Choose another port in Tools > Connect an AI agent,
+press Apply and connect your agents again with the new snippet. Agents still set up for the old port may be talking to
+that other program.
+
+**The agent does not see TAPAAL's tools.**
+
+- Check that "Let AI agents connect" is on and that **Test connection** says OK.
+- The terminal starts the agent in the open net's folder. Claude Code must know TAPAAL in every folder: use the
+  dialog's command, which registers it with `--scope user`. If you added TAPAAL before without `--scope user`, remove
+  that entry (`claude mcp remove tapaal`), run the dialog's command, then check with `/mcp` in Claude Code.
+- After a new token or port, connect the agent again.
+- A 401 answer means the agent has the wrong token.
+
+**The chat says the agent's command was not found** (exit code 127). The adapter or `npx` is not on the PATH that
+TAPAAL's login shell sees. This is common when Node.js comes from **nvm**, which is often set up only for interactive
+shells. Either put the full path of the program in the ACP command (for example the path `which npx` prints in your
+terminal), or install the adapter globally into one of the folders TAPAAL checks.
+
+**The chat says "The agent needs you to log in first."** Press one of the login buttons the agent offers. For a login
+that needs a terminal, set Run the agent to *In a terminal*, open the agent, log in there, then come back to the chat
+and press **Reset chat**.
+
+**"The agent endpoint is off"** when you open the agent. Turn on "Let AI agents connect" in Tools > Connect an AI agent.
+
+**"TAPAAL is showing a dialog"**. The agent's tools wait while a modal dialog is open in TAPAAL. Close it and let the
+agent try again.
+
+**"The net is in simulation mode"**. Edits and verification are refused in simulation mode. The agent is told to
+stop a simulation it started itself, and to ask you before stopping one you started (stopping discards the run).
+
+**"TAPAAL is busy with another tool call"**. TAPAAL runs one tool call at a time; the agent should try again.
+
+## Known limits
+
+- The agent works on the selected tab only, one tool call at a time.
+- The chat conversation is never saved.
+- The refusal setting covers only what the agent asks about in the chat panel. An agent whose own settings skip asking
+  (for example a bypass mode or an allow list) acts without asking, and TAPAAL cannot refuse that.
+- Your own Verify is not blocked while an agent verification runs.
+- While an unfolding runs, the status bar tooltip and the edit refusal still say "verification".
+- Untimed UPPAAL traces cannot be loaded into the simulator.
+- A note's background (solid or transparent) is not saved in the `.tapn` file.
+- HyperLTL queries have no `->` or `<->`.
+- Saved `.tapn` files now contain element ids (`uid` attributes). Older TAPAAL versions ignore them.
