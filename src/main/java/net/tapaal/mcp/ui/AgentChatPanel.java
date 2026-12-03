@@ -131,6 +131,11 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
+    /** While the agent has the turn: "Working… 12 s · <the step it is on>", animated, above the plan and the input. */
+    final JLabel workingLabel = new JLabel();
+    private final javax.swing.Timer workingTimer = new javax.swing.Timer(400, e -> updateWorking());
+    private long workingSince;
+    private int workingPhase;
     /** The input, which shows {@link #PLACEHOLDER} in grey while it is empty. */
     private final JTextArea input = new JTextArea(3, 40) {
         @Override
@@ -261,8 +266,16 @@ final class AgentChatPanel extends JPanel {
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         inputPanel.add(inputScroll, BorderLayout.CENTER);
         inputPanel.add(buttonRow, BorderLayout.SOUTH);
+        workingLabel.setFont(workingLabel.getFont().deriveFont(Font.ITALIC));
+        workingLabel.setForeground(WORKING_COLOR);
+        workingLabel.setBorder(BorderFactory.createEmptyBorder(4, 10, 0, 10));
+        workingLabel.putClientProperty("html.disable", Boolean.TRUE);
+        workingLabel.setVisible(false);
+        JPanel aboveInput = new JPanel(new BorderLayout());
+        aboveInput.add(workingLabel, BorderLayout.NORTH);
+        aboveInput.add(planPanel, BorderLayout.CENTER);
         JPanel south = new JPanel(new BorderLayout());
-        south.add(planPanel, BorderLayout.NORTH);
+        south.add(aboveInput, BorderLayout.NORTH);
         south.add(inputPanel, BorderLayout.CENTER);
 
         add(header, BorderLayout.NORTH);
@@ -454,6 +467,37 @@ final class AgentChatPanel extends JPanel {
         focusInput();
     }
 
+    /** Redraws the working line: the dots move, the seconds count, and the step follows the agent's tool calls. */
+    private void updateWorking() {
+        if (!session.isTurnRunning()) {
+            workingTimer.stop();
+            workingLabel.setVisible(false);
+            return;
+        }
+        workingPhase = (workingPhase + 1) % 3;
+        workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000, currentStep()));
+    }
+
+    /** The title of the agent's latest tool call that has not finished, or null. */
+    private String currentStep() {
+        List<Item> items = model.items();
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (items.get(i) instanceof ChatModel.ToolCall call) {
+                String status = call.status();
+                return "completed".equals(status) || "failed".equals(status) ? null : model.text(call);
+            }
+            if (items.get(i) instanceof ChatModel.AgentMessage) return null;
+        }
+        return null;
+    }
+
+    /** "Working." to "Working…" (by {@code phase}), the seconds so far, and the step in progress if any. */
+    static String workingText(int phase, long seconds, String step) {
+        String dots = phase == 0 ? "." : phase == 1 ? ".." : "…";
+        String time = seconds < 60 ? seconds + " s" : seconds / 60 + " min " + seconds % 60 + " s";
+        return "Working" + dots + " " + time + (step == null || step.isBlank() ? "" : " · " + step);
+    }
+
     private void scheduleRefresh() {
         if (refreshPending) return;
         refreshPending = true;
@@ -476,6 +520,15 @@ final class AgentChatPanel extends JPanel {
         });
         boolean running = session.isTurnRunning();
         stopButton.setEnabled(running);
+        if (running && !workingTimer.isRunning()) {
+            workingSince = System.currentTimeMillis();
+            workingPhase = 0;
+            workingTimer.start();
+        } else if (!running && workingTimer.isRunning()) {
+            workingTimer.stop();
+        }
+        workingLabel.setVisible(running);
+        if (running) updateWorking();
 
         List<ChatModel.PlanEntry> plan = model.plan();
         planPanel.setVisible(!plan.isEmpty());

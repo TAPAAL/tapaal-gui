@@ -38,6 +38,19 @@ class AgentChatPanelTest {
     }
 
     @Test
+    void theWorkingLineCountsAndNamesTheStep() throws Exception {
+        assertEquals("Working. 0 s", AgentChatPanel.workingText(0, 0, null));
+        assertEquals("Working.. 12 s · tapaal: verifyQueries", AgentChatPanel.workingText(1, 12, "tapaal: verifyQueries"));
+        assertEquals("Working… 2 min 5 s", AgentChatPanel.workingText(2, 125, " "));
+        onEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            panel.refresh();
+            assertFalse(panel.workingLabel.isVisible(), "hidden while the agent has no turn");
+        });
+    }
+
+    @Test
     void exitAndQuitCloseTheWindowInsteadOfGoingToTheAgent() {
         for (String exit : List.of("exit", "/exit", " Quit ", "/QUIT")) assertTrue(AgentChatPanel.isExit(exit), exit);
         for (String not : List.of("exit now", "\\exit", "please quit", "", "exits")) assertFalse(AgentChatPanel.isExit(not), not);
