@@ -248,6 +248,9 @@ public final class AcpConnection {
             while ((line = reader.next()) != null) {
                 if (reader.cut()) {
                     malformedLines++;
+                    // It may have been the answer to a request: fail those, rather than leave them waiting for ever.
+                    failPending(new IOException("The agent sent a message over " + MAX_LINE_CHARS / (1024 * 1024)
+                        + " MB, which TAPAAL does not read."));
                     continue;
                 }
                 if (line.isBlank()) continue;

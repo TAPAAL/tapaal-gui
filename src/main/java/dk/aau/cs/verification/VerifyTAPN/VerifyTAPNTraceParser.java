@@ -271,7 +271,8 @@ public class VerifyTAPNTraceParser {
 
 	private Document loadDocument(String xml) {
 		try {
-			var builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			// Traces may come from agents or files: no external entities or DTDs.
+			var builder = dk.aau.cs.io.XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(new InputSource(new StringReader(xml)));
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			e.printStackTrace();

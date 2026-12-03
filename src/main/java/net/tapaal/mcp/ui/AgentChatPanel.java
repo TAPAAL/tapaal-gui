@@ -287,15 +287,16 @@ final class AgentChatPanel extends JPanel {
     }
 
     /**
-     * The settings changed: a running agent started with another agent, command, port or token ends (and starts again
-     * when {@code restart}); the refusal setting applies at once.
+     * The settings changed: a running agent started with another agent, command, port, token or refusal setting ends
+     * (and starts again when {@code restart}), as the refusal decides its folder and the settings it loads at its start.
      */
     void settingsChanged(boolean restart) {
-        session.setRefuseChanges(Preferences.getInstance().getAgentRefusesChanges());
         if (session.isAlive() && !settingsKey().equals(startedFor)) {
             session.close();
             model.addNote(ChatModel.Note.Level.INFO, "The agent's settings changed, so it was stopped.", null);
             if (restart) startIfNeeded(false);
+        } else {
+            session.setRefuseChanges(Preferences.getInstance().getAgentRefusesChanges());
         }
     }
 
@@ -303,7 +304,9 @@ final class AgentChatPanel extends JPanel {
     private String settingsKey() {
         AgentSetup agent = AgentSetup.chosen();
         McpServerController controller = McpServerController.getInstance();
-        return agent.name() + "\n" + agent.acpCommand() + "\n" + controller.url() + "\n" + Preferences.getInstance().getAgentToken();
+        // The refusal too: it decides the agent's folder and which of its settings it loads, fixed at its start.
+        return agent.name() + "\n" + agent.acpCommand() + "\n" + controller.url() + "\n" + Preferences.getInstance().getAgentToken()
+            + "\n" + Preferences.getInstance().getAgentRefusesChanges();
     }
 
     /**

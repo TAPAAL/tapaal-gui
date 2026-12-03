@@ -177,8 +177,8 @@ class AcpSessionTest {
         assertNotNull(info.get("version"));
 
         Map<String, Object> newSession = paramsOf("session/new");
-        assertEquals(new File(System.getProperty("user.home")).getAbsolutePath(), newSession.get("cwd"),
-            "while changes are refused the agent runs in the home folder, away from the net folder's project configuration");
+        assertEquals(AcpSession.emptyFolder().getAbsolutePath(), newSession.get("cwd"),
+            "while changes are refused the agent runs in an empty folder of TAPAAL's, away from project configuration and the user's files");
         assertEquals(List.of(Map.of("type", "http", "name", "tapaal", "url", URL,
                 "headers", List.of(Map.of("name", "Authorization", "value", "Bearer " + TOKEN)))),
             newSession.get("mcpServers"));

@@ -197,12 +197,28 @@ public final class AcpSession {
     }
 
     /**
-     * Where the agent runs and its session's cwd: the net's folder, but the user's home folder while changes are
-     * refused, so that no agent loads project configuration (hooks, MCP servers, instructions) from a folder the user
-     * may have downloaded.
+     * Where the agent runs and its session's cwd: the net's folder, but while changes are refused an empty folder of
+     * TAPAAL's own, so that no agent loads project configuration (hooks, MCP servers, instructions) from a folder the
+     * user may have downloaded, and none reads files without asking as being in its working folder (an agent may read
+     * there freely; the home folder would expose all of it).
      */
     static File workFolder(File netFolder, boolean refuse) {
-        return refuse ? new File(System.getProperty("user.home")) : netFolder;
+        return refuse ? emptyFolder() : netFolder;
+    }
+
+    private static File emptyFolder;
+
+    /** An empty folder in the temporary folder, made once per TAPAAL run and removed when TAPAAL exits. */
+    static synchronized File emptyFolder() {
+        if (emptyFolder == null || !emptyFolder.isDirectory()) {
+            try {
+                emptyFolder = java.nio.file.Files.createTempDirectory("tapaal-agent-").toFile();
+                emptyFolder.deleteOnExit();
+            } catch (IOException e) {
+                emptyFolder = new File(System.getProperty("java.io.tmpdir"));
+            }
+        }
+        return emptyFolder;
     }
 
     /** Starts the agent and opens a session; the model shows how it goes. Ends a running agent first. */
