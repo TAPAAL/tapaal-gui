@@ -30,6 +30,9 @@ import java.util.Map;
 public final class ReadingTools {
     public static final String GROUP = "reading";
     public static final String NO_NET = "No net is open in TAPAAL. Open one with openNet or create one with newNet.";
+    /** getContext's answer while no net is open: a state to act on, not an error. */
+    static final String NO_NET_CONTEXT = "Open tabs: none. No net is open in TAPAAL yet: open an example or a file with "
+        + "openNet, or create a new net with newNet (it opens in a new tab and is selected).";
 
     private static final String FORMAT_SCHEMA = "\"format\": {\"type\": \"string\", \"enum\": [\"summary\", \"statistics\", \"xml\"], \"default\": \"summary\","
         + " \"description\": \"summary (default): compact text with element ids. statistics: the counts of TAPAAL's Tools > Net statistics. "
@@ -52,7 +55,14 @@ public final class ReadingTools {
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
-                    Workspace.EditorContext ctx = ws.context();
+                    Workspace.EditorContext ctx;
+                    try {
+                        ctx = ws.context();
+                    } catch (ToolException noNet) {
+                        // No net open is a normal state, not a failed call: the agent's first call says what to do.
+                        if (!NO_NET.equals(noNet.getMessage())) throw noNet;
+                        return ToolResult.ok(NO_NET_CONTEXT + "\n" + changes.report(ws));
+                    }
                     return ToolResult.ok(getContext(ctx, ws.ids(ctx.document())) + changes.report(ws));
                 }),
             new Tool("getModel", GROUP,

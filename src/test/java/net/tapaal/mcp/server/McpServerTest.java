@@ -626,7 +626,7 @@ class McpServerTest {
     }
 
     @Test
-    void noTabOpenIsAToolErrorEndToEnd() throws Exception {
+    void noTabOpenIsAToolErrorEndToEndExceptForGetContext() throws Exception {
         Workspace empty = new Workspace() {
             @Override
             public NetDocument selected() throws ToolException {
@@ -659,8 +659,14 @@ class McpServerTest {
                     .POST(HttpRequest.BodyPublishers.ofString(callBody(tool, "{}"))).build());
                 assertEquals(200, response.statusCode(), response.body());
                 Object[] r = toolResult((Map<?, ?>) Json.parse(response.body()));
-                assertEquals(true, r[1], tool);
-                assertEquals(ReadingTools.NO_NET, r[0], tool);
+                if (tool.equals("getContext")) {
+                    // no net open is a state to act on: getContext answers, and says to open or create one
+                    assertEquals(false, r[1], tool);
+                    assertTrue(String.valueOf(r[0]).startsWith("Open tabs: none."), String.valueOf(r[0]));
+                } else {
+                    assertEquals(true, r[1], tool);
+                    assertEquals(ReadingTools.NO_NET, r[0], tool);
+                }
             }
         } finally {
             local.stop();
