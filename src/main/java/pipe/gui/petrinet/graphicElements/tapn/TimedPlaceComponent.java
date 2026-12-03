@@ -34,6 +34,7 @@ import dk.aau.cs.model.tapn.LocalTimedPlace;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimeInvariant;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.event.TimedPlaceEvent;
@@ -199,14 +200,26 @@ public class TimedPlaceComponent extends Place {
         Collection<ArcExpression> expressions = expression instanceof AddExpression
             ? ((AddExpression)expression).getAddExpression()
             : Collections.singleton(expression);
-        List<TimedToken> tokens = place.tokens();
+        // The ages are display only: a place that is not (yet) in a network, as during a
+        // copy, or a marking that cannot be evaluated is shown without them, never thrown.
         ExpressionContext context = isTimed() ? getExpressionContext() : null;
+        if (context != null) {
+            try {
+                return formatColoredTokens(expressions, place.tokens(), context);
+            } catch (RuntimeException e) {
+                // fall back to the expression text without ages
+            }
+        }
+        return formatColoredTokens(expressions, List.of(), null);
+    }
+
+    private static String formatColoredTokens(Collection<ArcExpression> expressions, List<TimedToken> tokens, ExpressionContext context) {
         StringBuilder buffer = new StringBuilder();
         int tokenIndex = 0;
 
         for (ArcExpression child : expressions) {
             var token = child.toString();
-            if (isTimed() && tokenIndex < tokens.size()) {
+            if (tokenIndex < tokens.size()) {
                 token = formatTokenWithAge(token, tokens.get(tokenIndex).age());
                 tokenIndex += child.eval(context).values().stream().mapToInt(Integer::intValue).sum();
             }
@@ -217,9 +230,10 @@ public class TimedPlaceComponent extends Place {
     }
 
     private ExpressionContext getExpressionContext() {
-        return place.isShared()
-            ? ((SharedPlace)place).network().getContext()
-            : ((LocalTimedPlace)place).model().parentNetwork().getContext();
+        TimedArcPetriNetNetwork network = place.isShared()
+            ? ((SharedPlace)place).network()
+            : ((LocalTimedPlace)place).model() == null ? null : ((LocalTimedPlace)place).model().parentNetwork();
+        return network == null ? null : network.getContext();
     }
 
     public static String formatTokenWithAge(Object token, BigDecimal age) {
