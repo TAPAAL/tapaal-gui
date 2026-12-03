@@ -19,6 +19,8 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
+    // Compile against Java 17's class library, not the local JDK's, so newer APIs fail here and not only on CI.
+    options.release = targetJavaVersion.toInteger()
 }
 
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
@@ -26,6 +28,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
         jvmTarget = targetJavaVersion
         apiVersion = targetKotlinVersion
         languageVersion = targetKotlinVersion
+        freeCompilerArgs += ["-Xjdk-release=" + targetJavaVersion]
     }
 }
 
