@@ -416,9 +416,10 @@ public final class LayeredLayout {
      * first each arc's label (weight, interval, expression), then each element's name label, on the first of a few spots
      * whose label overlaps no place or transition, no note, no arc (an arc's own excepted), no label placed so far or
      * kept, and is on the canvas; when none is clear, the one with the fewest overlaps (the first of those), where a note
-     * counts as {@link #NOTE_OVERLAP} overlaps. A hidden or
-     * empty label goes to the default spot. Notes stay where they are. Uses the geometry of {@link LayoutWarnings}, so a
-     * label put on a clear spot here gets no warning there.
+     * counts as {@link #NOTE_OVERLAP} overlaps. A hidden or empty label goes to the default spot. Notes stay where they
+     * are. With {@code movable}, the other labels are kept, except those that now overlap a moved element or an arc at
+     * one, and then those that overlap a label placed here: those are placed again too, the same way. Uses the geometry
+     * of {@link LayoutWarnings}, so a label put on a clear spot here gets no warning there.
      */
     private void placeLabels(Set<PlaceTransitionObject> movable) {
         List<Arc> arcs = List.of(guiModel.getArcs());
@@ -426,64 +427,101 @@ public final class LayeredLayout {
         for (Arc arc : arcs) {
             if (movable == null || movable.contains(arc.getSource()) || movable.contains(arc.getTarget())) placedArcs.add(arc);
         }
+        Set<PlaceTransitionObject> placedNodes = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (PlaceTransitionObject o : nodes) if (movable == null || movable.contains(o)) placedNodes.add(o);
         Scene scene = new Scene();
-        for (PlaceTransitionObject o : nodes) {
-            scene.addBox(LayoutWarnings.body(o));
-            if (movable != null && !movable.contains(o)) scene.addBox(LayoutWarnings.nameLabel(o));
-        }
         for (AnnotationNote note : guiModel.getLabels()) scene.addNote(LayoutWarnings.noteBox(note));
-        for (Arc arc : arcs) {
-            scene.addArc(arc, LayoutWarnings.path(arc));
-            if (!placedArcs.contains(arc)) scene.addBox(LayoutWarnings.arcLabel(arc));
-        }
+        for (Arc arc : arcs) scene.addArc(arc, LayoutWarnings.path(arc));
+        for (PlaceTransitionObject o : nodes) scene.addBox(LayoutWarnings.body(o));
 
-        for (Arc arc : arcs) {
-            if (!placedArcs.contains(arc)) continue;
-            Dimension size = arc.getNameLabel().isVisible() ? LayoutWarnings.textSize(arc.getNameLabel()) : null;
-            int[] best = {0, 0};
-            if (size != null) {
-                int fewest = Integer.MAX_VALUE;
-                Rectangle bestLabel = null;
-                for (int[] spot : arcLabelSpots(LayoutWarnings.middle(arc), size)) {
-                    Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
-                    int overlaps = scene.overlaps(label, arc);
-                    if (overlaps < fewest) {
-                        fewest = overlaps;
-                        best = spot;
-                        bestLabel = label;
-                        if (overlaps == 0) break;
-                    }
-                }
-                scene.addBox(bestLabel);
+        // the kept labels, but those over a moved element or an arc at one, which are placed again
+        Map<Object, Rectangle> kept = new IdentityHashMap<>();
+        if (movable != null) {
+            Scene moved = new Scene();
+            for (PlaceTransitionObject o : movable) moved.addBox(LayoutWarnings.body(o));
+            for (Arc arc : placedArcs) moved.addArc(arc, LayoutWarnings.path(arc));
+            for (Arc arc : arcs) {
+                Rectangle label = LayoutWarnings.arcLabel(arc);
+                if (placedArcs.contains(arc) || label == null) continue;
+                if (moved.covers(label, arc) > 0) placedArcs.add(arc); else kept.put(arc, label);
             }
-            if (arc.getNameOffsetX() != best[0] || arc.getNameOffsetY() != best[1]) {
-                execute(new UpdateNameLabelOffsetCommand(best[0], best[1], arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
+            for (PlaceTransitionObject o : nodes) {
+                Rectangle label = LayoutWarnings.nameLabel(o);
+                if (placedNodes.contains(o) || label == null) continue;
+                if (moved.covers(label, null) > 0) placedNodes.add(o); else kept.put(o, label);
             }
         }
+        for (Rectangle label : kept.values()) scene.addBox(label);
 
-        for (PlaceTransitionObject o : nodes) {
-            if (movable != null && !movable.contains(o)) continue;
-            Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
-            int[] best = {Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y};
-            if (size != null) {
-                int fewest = Integer.MAX_VALUE;
-                Rectangle bestLabel = null;
-                for (int[] spot : labelSpots(size)) {
-                    Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
-                    int overlaps = scene.overlaps(label, null);
-                    if (overlaps < fewest) {
-                        fewest = overlaps;
-                        best = spot;
-                        bestLabel = label;
-                        if (overlaps == 0) break;
-                    }
+        List<Rectangle> placed = new ArrayList<>();
+        for (Arc arc : arcs) if (placedArcs.contains(arc)) placed.add(placeLabel(arc, scene));
+        for (PlaceTransitionObject o : nodes) if (placedNodes.contains(o)) placed.add(placeLabel(o, scene));
+        if (movable == null) return;
+
+        // then the kept labels a label placed here overlaps (when no spot was clear for it)
+        List<Arc> coveredArcs = new ArrayList<>();
+        List<PlaceTransitionObject> coveredNodes = new ArrayList<>();
+        for (Arc arc : arcs) if (kept.containsKey(arc) && overlapsAny(kept.get(arc), placed)) coveredArcs.add(arc);
+        for (PlaceTransitionObject o : nodes) if (kept.containsKey(o) && overlapsAny(kept.get(o), placed)) coveredNodes.add(o);
+        for (Arc arc : coveredArcs) scene.removeBox(kept.get(arc));
+        for (PlaceTransitionObject o : coveredNodes) scene.removeBox(kept.get(o));
+        for (Arc arc : coveredArcs) placeLabel(arc, scene);
+        for (PlaceTransitionObject o : coveredNodes) placeLabel(o, scene);
+    }
+
+    private static boolean overlapsAny(Rectangle label, List<Rectangle> others) {
+        for (Rectangle other : others) if (other != null && label.intersects(other)) return true;
+        return false;
+    }
+
+    /** Puts the arc's label on its best spot (see {@link #placeLabels}) and adds it to {@code scene}; returns it, or null. */
+    private Rectangle placeLabel(Arc arc, Scene scene) {
+        Dimension size = arc.getNameLabel().isVisible() ? LayoutWarnings.textSize(arc.getNameLabel()) : null;
+        int[] best = {0, 0};
+        Rectangle bestLabel = null;
+        if (size != null) {
+            int fewest = Integer.MAX_VALUE;
+            for (int[] spot : arcLabelSpots(LayoutWarnings.middle(arc), size)) {
+                Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
+                int overlaps = scene.overlaps(label, arc);
+                if (overlaps < fewest) {
+                    fewest = overlaps;
+                    best = spot;
+                    bestLabel = label;
+                    if (overlaps == 0) break;
                 }
-                scene.addBox(bestLabel);
             }
-            if (o.getNameOffsetX() != best[0] || o.getNameOffsetY() != best[1]) {
-                execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
-            }
+            scene.addBox(bestLabel);
         }
+        if (arc.getNameOffsetX() != best[0] || arc.getNameOffsetY() != best[1]) {
+            execute(new UpdateNameLabelOffsetCommand(best[0], best[1], arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
+        }
+        return bestLabel;
+    }
+
+    /** Puts the element's name label on its best spot (see {@link #placeLabels}) and adds it to {@code scene}; returns it, or null. */
+    private Rectangle placeLabel(PlaceTransitionObject o, Scene scene) {
+        Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
+        int[] best = {Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y};
+        Rectangle bestLabel = null;
+        if (size != null) {
+            int fewest = Integer.MAX_VALUE;
+            for (int[] spot : labelSpots(size)) {
+                Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
+                int overlaps = scene.overlaps(label, null);
+                if (overlaps < fewest) {
+                    fewest = overlaps;
+                    best = spot;
+                    bestLabel = label;
+                    if (overlaps == 0) break;
+                }
+            }
+            scene.addBox(bestLabel);
+        }
+        if (o.getNameOffsetX() != best[0] || o.getNameOffsetY() != best[1]) {
+            execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
+        }
+        return bestLabel;
     }
 
     /**
@@ -506,6 +544,13 @@ public final class LayeredLayout {
             for (long c : cells(r)) boxes.computeIfAbsent(c, k -> new ArrayList<>()).add(r);
         }
 
+        void removeBox(Rectangle r) {
+            for (long c : cells(r)) {
+                List<Rectangle> cell = boxes.get(c);
+                if (cell != null) cell.removeIf(box -> box == r);
+            }
+        }
+
         void addArc(Arc arc, List<Point2D.Double> path) {
             paths.put(arc, path);
             Set<Long> covered = new HashSet<>();
@@ -524,7 +569,12 @@ public final class LayeredLayout {
          * and {@link #NOTE_OVERLAP} for each note it overlaps.
          */
         int overlaps(Rectangle label, Arc own) {
-            int count = label.x < 0 || label.y < 0 ? 1 : 0;
+            return (label.x < 0 || label.y < 0 ? 1 : 0) + covers(label, own);
+        }
+
+        /** {@link #overlaps} but for being off the canvas: how much of the scene {@code label} lies on. */
+        int covers(Rectangle label, Arc own) {
+            int count = 0;
             for (Rectangle note : notes) if (label.intersects(note)) count += NOTE_OVERLAP;
             Set<Rectangle> seenBoxes = Collections.newSetFromMap(new IdentityHashMap<>());
             Set<Arc> seenArcs = Collections.newSetFromMap(new IdentityHashMap<>());

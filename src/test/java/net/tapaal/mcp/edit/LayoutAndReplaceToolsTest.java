@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import pipe.gui.Constants;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.PetriNetObject;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
@@ -287,6 +288,60 @@ class LayoutAndReplaceToolsTest {
             assertTrue(changed.stream().allMatch(l -> l.contains(".P1 ") || l.contains("." + t1.name() + " ")), changed.toString());
             assertNoOverlaps(template);
         });
+    }
+
+    @Test
+    void improveLayoutWithElementsPlacesAgainOnlyTheLabelsItDisturbs() throws Exception {
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        pipe.gui.canvas.Grid.disableGrid();
+        try {
+            PetriNetTab tab = TestTabs.load("intro-example.tapn");
+            PetriNetTab twin = TestTabs.load("intro-example.tapn");
+            TestTabs.runOnEdt(() -> {
+                // P1 and T1 on top of Start, so they must move; in the twin, to learn where P1 goes
+                for (PetriNetTab t : List.of(tab, twin)) {
+                    Template template = t.allTemplates().iterator().next();
+                    PlaceTransitionObject start = template.guiModel().getPlaceByName("Start");
+                    for (PetriNetObject o : template.guiModel().getPlaceTransitionObjects()) {
+                        if (o.getName().equals("P1") || o.getName().equals("T1")) {
+                            o.setOriginalX(start.getOriginalX());
+                            o.setOriginalY(start.getOriginalY());
+                        }
+                    }
+                }
+                Map<String, Object> args = Map.of("elements", List.of("P1", "T1"));
+                ok(twin, "improveLayout", args);
+                Template twinTemplate = twin.allTemplates().iterator().next();
+                PlaceTransitionObject p1There = twinTemplate.guiModel().getPlaceByName("P1");
+                java.awt.Point landing = new java.awt.Point(p1There.getOriginalX(), p1There.getOriginalY());
+
+                // Target's name label put where P1 will land: improveLayout must place it again
+                Template template = tab.allTemplates().iterator().next();
+                PlaceTransitionObject target = template.guiModel().getPlaceByName("Target");
+                new net.tapaal.gui.petrinet.undo.UpdateNameLabelOffsetCommand(landing.x + 20 - target.getOriginalX(),
+                    landing.y + 17 - target.getOriginalY(), target.getNameOffsetX(), target.getNameOffsetY(), target).redo();
+                java.awt.Rectangle landingBody = new java.awt.Rectangle(landing.x, landing.y, 30, 30);
+                assertTrue(LayoutWarnings.nameLabel(target).intersects(landingBody), "the label lies where P1 lands");
+
+                String answer = ok(tab, "improveLayout", args).text();
+                PlaceTransitionObject p1 = template.guiModel().getPlaceByName("P1");
+                assertEquals(landing, new java.awt.Point(p1.getOriginalX(), p1.getOriginalY()), "labels do not change where P1 goes");
+                assertFalse(LayoutWarnings.nameLabel(target).intersects(LayoutWarnings.body(p1)), "Target's label left P1");
+                assertEquals(new java.awt.Point(Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y),
+                    new java.awt.Point(target.getNameOffsetX(), target.getNameOffsetY()), "back on the first clear spot, TAPAAL's default");
+                assertFalse(answer.contains("Label of Target"), answer);
+
+                // only that label changed besides what the twin changed too: the moved elements' and their arcs' labels
+                List<String> changed = new ArrayList<>(layoutWithLabels(tab));
+                changed.removeAll(layoutWithLabels(twin));
+                for (String line : changed) {
+                    assertTrue(line.contains(".Target ") || line.contains(".P1") || line.contains("P1->") || line.contains(".T1")
+                        || line.contains("T1->") || line.contains("->T1 ") || line.contains("->P1 "), "only labels it disturbed: " + changed);
+                }
+            });
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+        }
     }
 
     @Test
