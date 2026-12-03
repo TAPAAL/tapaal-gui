@@ -481,14 +481,14 @@ public class QueryDialog extends JPanel {
     private JButton addConstantButton;
     private Component constantRowStrut;
 
-    private static final String name_verifyTAPN = "TAPAAL: Continuous Engine (verifytapn)";
-	private static final String name_COMBI = "UPPAAL: Optimized Broadcast Reduction";
-	private static final String name_OPTIMIZEDSTANDARD = "UPPAAL: Optimized Standard Reduction";
-	private static final String name_STANDARD = "UPPAAL: Standard Reduction";
-	private static final String name_BROADCAST = "UPPAAL: Broadcast Reduction";
-	private static final String name_BROADCASTDEG2 = "UPPAAL: Broadcast Degree 2 Reduction";
-	private static final String name_DISCRETE = "TAPAAL: Discrete Engine (verifydtapn)";
-	private static final String name_UNTIMED = "TAPAAL: Untimed Engine (verifypn)";
+    private static final String name_verifyTAPN = new VerifyTAPNEngineOptions().getNameString();
+	private static final String name_COMBI = new UPPAALCombiOptions().getNameString();
+	private static final String name_OPTIMIZEDSTANDARD = new UPPAALOptimizedStandardOptions().getNameString();
+	private static final String name_STANDARD = new UPPAALStandardOptions().getNameString();
+	private static final String name_BROADCAST = new UPPAALBroadcastOptions().getNameString();
+	private static final String name_BROADCASTDEG2 = new UPPAALBroadcastDegree2Options().getNameString();
+	private static final String name_DISCRETE = new VerifyDTAPNEngineOptions().getNameString();
+	private static final String name_UNTIMED = new VerifyPNEngineOptions().getNameString();
 	private boolean userChangedAtomicPropSelection = true;
 	private boolean updatingQueryControls;
 
@@ -514,7 +514,8 @@ public class QueryDialog extends JPanel {
     private static boolean hasForcedDisabledTimeDarts = false;
     private static boolean hasForcedDisabledStubbornReduction = false;
     private static boolean hasForcedDisabledGCD = false;
-    private static boolean disableSymmetryUpdate = false;
+    private boolean hasForcedDisabledTraceRefinement = false;
+    private boolean disableSymmetryUpdate = false;
     private boolean wasCTLType = true;
     private boolean wasLTLType = true;
     private boolean wasHyperLTLType = true;
@@ -1801,6 +1802,17 @@ public class QueryDialog extends JPanel {
         ArrayList<String> options = new ArrayList<String>();
 
         disableSymmetryUpdate = true;
+        try {
+            rebuildReductionOptions(reductionOptionString, options);
+        } finally {
+            disableSymmetryUpdate = false;
+        }
+        if (!lens.isTimed()) {
+            refreshTraceRefinement();
+        }
+    }
+
+    private void rebuildReductionOptions(String reductionOptionString, ArrayList<String> options) {
         EnumSet<EngineFeature> requiredFeatures = EnumSet.noneOf(EngineFeature.class);
         if (fastestTraceRadioButton.isSelected()) requiredFeatures.add(EngineFeature.FASTEST_TRACE);
         if (queryHasDeadlock() && (newProperty.toString().contains("EF") || newProperty.toString().contains("AG")) && highestNetDegree <= 2) requiredFeatures.add(EngineFeature.DEADLOCK_NET_DEGREE_2_EXP);
@@ -1895,8 +1907,6 @@ public class QueryDialog extends JPanel {
                 fastestTraceRadioButton.setSelected(true);
             }
         }
-
-        disableSymmetryUpdate = false;
     }
 
     private boolean hasNonzeroInitialTokenAges() {
@@ -2563,6 +2573,7 @@ public class QueryDialog extends JPanel {
 
     private void setupTarOptionsFromQuery(TAPNQuery queryToCreateFrom) {
         if (queryToCreateFrom.isTarOptionEnabled()) {
+            hasForcedDisabledTraceRefinement = false;
             useTraceRefinement.setSelected(true);
         }
     }
@@ -2643,6 +2654,7 @@ public class QueryDialog extends JPanel {
         useQueryReduction.setSelected(queryToCreateFrom.isQueryReductionEnabled());
         useStubbornReduction.setSelected(queryToCreateFrom.isStubbornReductionEnabled());
         useReduction.setSelected(queryToCreateFrom.useReduction());
+        hasForcedDisabledTraceRefinement = false;
         useTraceRefinement.setSelected(queryToCreateFrom.isTarOptionEnabled());
         useTarjan.setSelected(queryToCreateFrom.isTarjan());
 
@@ -5270,7 +5282,10 @@ public class QueryDialog extends JPanel {
 
         Vector<Object> items = new Vector<>(tapnNetwork.activeTemplates().size()+1);
         items.addAll(tapnNetwork.activeTemplates());
-        if(tapnNetwork.numberOfSharedPlaces() > 0) items.add(SHARED);
+        // Transitions can only be used in queries of untimed nets
+        if (tapnNetwork.numberOfSharedPlaces() > 0 || (!lens.isTimed() && tapnNetwork.numberOfSharedTransitions() > 0)) {
+            items.add(SHARED);
+        }
 
 
         templateBox = new JComboBox<>(new DefaultComboBoxModel<>(items));
@@ -5338,8 +5353,10 @@ public class QueryDialog extends JPanel {
             searchableItems.add(new Tuple<>(place, SHARED.toString()));
         }
 
-        for (SharedTransition transition : tapnNetwork.sharedTransitions()) {
-            searchableItems.add(new Tuple<>(transition, SHARED.toString()));
+        if (!lens.isTimed()) {
+            for (SharedTransition transition : tapnNetwork.sharedTransitions()) {
+                searchableItems.add(new Tuple<>(transition, SHARED.toString()));
+            }
         }
 
         searcher = new Searcher<>(searchableItems, obj -> {
@@ -5378,6 +5395,8 @@ public class QueryDialog extends JPanel {
                 isShared = ((TimedPlace)result.value1()).isShared();
             } else if (result.value1() instanceof TimedTransition) {
                 isShared = ((TimedTransition)result.value1()).isShared();
+            } else if (result.value1() instanceof SharedTransition) {
+                isShared = true;
             }
 
             if (isShared) {
@@ -6595,6 +6614,10 @@ public class QueryDialog extends JPanel {
     }
 
     private void refreshTraceRefinement() {
+        // The engine list is empty while it is rebuilt, and that listener must not clear the box.
+        if (disableSymmetryUpdate) {
+            return;
+        }
         ReductionOption reduction = getReductionOption();
 
         boolean isSupported = queryType.getSelectedIndex() == 0 && !lens.isGame() &&
@@ -6604,7 +6627,14 @@ public class QueryDialog extends JPanel {
 
         useTraceRefinement.setEnabled(isSupported);
         if (!isSupported) {
+            // Remember a forced uncheck so the user's choice comes back once the option is supported again.
+            if (useTraceRefinement.isSelected()) {
+                hasForcedDisabledTraceRefinement = true;
+            }
             useTraceRefinement.setSelected(false);
+        } else if (hasForcedDisabledTraceRefinement) {
+            hasForcedDisabledTraceRefinement = false;
+            useTraceRefinement.setSelected(true);
         }
     }
 
@@ -7257,7 +7287,7 @@ public class QueryDialog extends JPanel {
 
                     exit();
                    
-                    Verifier.runVerifyTAPNVerification(tapnNetwork, query,null, guiModels, true, null);
+                    Verifier.runVerifyTAPNVerification(tapnNetwork, query, null, guiModels, true, lens);
 
                     File reducedNetFile = new File(Verifier.getReducedNetFilePath());
 
