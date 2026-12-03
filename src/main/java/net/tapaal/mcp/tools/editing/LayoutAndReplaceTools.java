@@ -45,7 +45,8 @@ public final class LayoutAndReplaceTools {
                     + "where it overlaps no other arc, element, note or other label (when none is clear, the least crowded); notes "
                     + "stay where they are and elements keep clear of them (a whole component moves right or down if it must, so "
                     + "that no arc passes behind a note either). With `elements`, only those move (next to their connected elements) and everything else "
-                    + "stays put (only their labels, their arcs' labels and the labels these now cover are placed again); use that to tidy up elements you just added. Answers with how many elements moved, then the "
+                    + "stays put (only their labels, their arcs' labels and the labels these now cover are placed again; their arcs "
+                    + "keep clear of notes too where a spot near their neighbours allows); use that to tidy up elements you just added. Answers with how many elements moved, then the "
                     + "net's problems. One undo step for the user. Use it after adding many elements or when the user asks to "
                     + "tidy up the drawing; it changes only positions, never the net's behaviour.",
                 "{\"type\": \"object\", \"properties\": {"

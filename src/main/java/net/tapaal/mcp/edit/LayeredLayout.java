@@ -209,29 +209,71 @@ public final class LayeredLayout {
 
     /**
      * {@code target} moved by the fewest grid steps right and down (down first) for which no element is near a note and
-     * no arc between two passes behind one; moved far enough down, nothing is, so there always is such a move.
+     * no arc between two passes behind one. Moved below every note, or right of every note, nothing is: the search
+     * stops at the nearer of the two.
      */
     private Point[] awayFromNotes(Point[] target) {
-        if (noteAreas.isEmpty()) return target;
-        for (int distance = 0; ; distance += GRID) {
-            for (int dx = 0; dx <= distance; dx += GRID) {
-                Point[] moved = new Point[target.length];
-                for (int v = 0; v < target.length; v++) moved[v] = new Point(target[v].x + dx, target[v].y + distance - dx);
-                if (clearOfNotes(moved)) return moved;
+        if (noteAreas.isEmpty() || target.length == 0) return target;
+        int size = Constants.PLACE_TRANSITION_HEIGHT;
+        Rectangle bounds = new Rectangle(target[0].x, target[0].y, size, size);
+        for (Point p : target) bounds.add(new Rectangle(p.x, p.y, size, size));
+        int bottom = Integer.MIN_VALUE;
+        int right = Integer.MIN_VALUE;
+        for (Rectangle area : noteAreas) {
+            bottom = Math.max(bottom, area.y + area.height);
+            right = Math.max(right, area.x + area.width);
+        }
+        // the least shift down, and right, that puts every element past every note (in grid steps)
+        int down = Math.max(0, Math.floorDiv(bottom - bounds.y + GRID - 1, GRID) * GRID);
+        int across = Math.max(0, Math.floorDiv(right - bounds.x + GRID - 1, GRID) * GRID);
+        int dx = 0;
+        int dy = down;
+        search:
+        for (int distance = 0; distance <= Math.min(down, across); distance += GRID) {
+            for (int x = 0; x <= distance; x += GRID) {
+                if (clearOfNotes(target, bounds, x, distance - x)) {
+                    dx = x;
+                    dy = distance - x;
+                    break search;
+                }
             }
         }
+        Point[] moved = new Point[target.length];
+        for (int v = 0; v < target.length; v++) moved[v] = new Point(target[v].x + dx, target[v].y + dy);
+        return moved;
     }
 
-    /** Whether no element at {@code target} is near a note and no arc between two passes behind one. */
-    private boolean clearOfNotes(Point[] target) {
+    /**
+     * Whether, with every element of {@code target} (within {@code bounds}) moved by {@code (dx, dy)}, no element is near a
+     * note and no arc between two passes behind one.
+     */
+    private boolean clearOfNotes(Point[] target, Rectangle bounds, int dx, int dy) {
+        Rectangle moved = new Rectangle(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
+        boolean near = false;
+        for (Rectangle area : noteAreas) near |= area.intersects(moved);
+        if (!near) return true;
         int size = Constants.PLACE_TRANSITION_HEIGHT;
+        Rectangle body = new Rectangle(size, size);
         for (int v = 0; v < target.length; v++) {
-            Rectangle body = new Rectangle(target[v].x, target[v].y, size, size);
+            body.setLocation(target[v].x + dx, target[v].y + dy);
             for (Rectangle area : noteAreas) if (area.intersects(body)) return false;
             for (int w : out.get(v)) {
+                double half = size / 2.0;
                 for (Rectangle area : noteAreas) {
-                    if (area.intersectsLine(target[v].x + size / 2.0, target[v].y + size / 2.0, target[w].x + size / 2.0, target[w].y + size / 2.0)) return false;
+                    if (area.intersectsLine(target[v].x + dx + half, target[v].y + dy + half, target[w].x + dx + half, target[w].y + dy + half)) return false;
                 }
+            }
+        }
+        return true;
+    }
+
+    /** Whether the straight arcs between an element at {@code (x, y)} and its placed neighbours in {@code target} pass behind no note. */
+    private boolean arcsClearOfNotes(int v, int x, int y, Point[] target) {
+        double half = Constants.PLACE_TRANSITION_HEIGHT / 2.0;
+        for (int u : neighbours(v)) {
+            if (target[u] == null) continue;
+            for (Rectangle area : noteAreas) {
+                if (area.intersectsLine(x + half, y + half, target[u].x + half, target[u].y + half)) return false;
             }
         }
         return true;
@@ -324,7 +366,7 @@ public final class LayeredLayout {
                 x = right + LAYER_GAP;
                 y = MARGIN;
             }
-            target[v] = freeSpot(Math.max(MARGIN / 2, snap(x)), Math.max(MARGIN / 2, snap(y)), placedCells);
+            target[v] = freeSpot(v, Math.max(MARGIN / 2, snap(x)), Math.max(MARGIN / 2, snap(y)), placedCells, target);
             placed.add(target[v]);
             addToCell(placedCells, target[v]);
             rightmost = Math.max(rightmost, target[v].x);
@@ -342,17 +384,31 @@ public final class LayeredLayout {
     }
 
     /**
-     * The nearest free grid spot at {@code x}, trying {@code y}, then half rows below and above, alternating; free means
-     * apart from the placed elements and clear of the notes. Only the placed points in the cells around a spot are looked
-     * at ({@link #cell}).
+     * The nearest free grid spot for element {@code v} at {@code x}, trying {@code y}, then half rows below and above,
+     * alternating; free means apart from the placed elements and clear of the notes, and, while the spots tried are at
+     * most three rows past every note, with no straight arc to a neighbour placed in {@code target} passing behind a
+     * note. Only the placed points in the cells around a spot are looked at ({@link #cell}).
      */
-    private Point freeSpot(int x, int y, Map<Long, List<Point>> placed) {
+    private Point freeSpot(int v, int x, int y, Map<Long, List<Point>> placed, Point[] target) {
+        // Three rows past every note's far edge, an arc from there still passing behind a note runs from a neighbour right
+        // next to the note: then the nearest spot is taken, though its arcs pass behind a note.
+        int reach = 0;
+        for (Rectangle area : noteAreas) reach = Math.max(reach, Math.max(area.y + area.height - y, y - area.y) + 3 * ROW_GAP);
+        for (int k = 0; (k + 1) / 2 * (ROW_GAP / 2) <= reach; k++) {
+            int candidate = y + spotOffset(k);
+            if (candidate < MARGIN / 2) continue;
+            if (free(x, candidate, placed) && clearOfNotes(x, candidate) && arcsClearOfNotes(v, x, candidate, target)) return new Point(x, candidate);
+        }
         for (int k = 0; ; k++) {
-            int offset = (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
-            int candidate = y + offset;
+            int candidate = y + spotOffset(k);
             if (candidate < MARGIN / 2) continue;
             if (free(x, candidate, placed) && clearOfNotes(x, candidate)) return new Point(x, candidate);
         }
+    }
+
+    /** The k-th spot's distance from the first: 0, half a row below, half a row above, a row below, and so on. */
+    private static int spotOffset(int k) {
+        return (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
     }
 
     private static boolean free(int x, int y, Map<Long, List<Point>> placed) {

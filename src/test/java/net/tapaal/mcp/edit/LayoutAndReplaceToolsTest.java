@@ -262,6 +262,50 @@ class LayoutAndReplaceToolsTest {
     }
 
     @Test
+    void improveLayoutWithElementsKeepsTheirArcsFromPassingBehindANote() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        PetriNetTab twin = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            // Target (whose only arc comes from T4) on top of Start, so it must move; the note small and far away
+            for (PetriNetTab t : List.of(tab, twin)) {
+                Template template = t.allTemplates().iterator().next();
+                PlaceTransitionObject start = template.guiModel().getPlaceByName("Start");
+                PlaceTransitionObject target = template.guiModel().getPlaceByName("Target");
+                target.setOriginalX(start.getOriginalX());
+                target.setOriginalY(start.getOriginalY());
+                pipe.gui.petrinet.graphicElements.AnnotationNote note = template.guiModel().getLabels()[0];
+                note.setOriginalX(3000);
+                note.getNote().setSize(4, 4);
+            }
+            Map<String, Object> args = Map.of("elements", List.of("Target"));
+            ok(twin, "improveLayout", args);
+            Template twinTemplate = twin.allTemplates().iterator().next();
+            PlaceTransitionObject landed = twinTemplate.guiModel().getPlaceByName("Target");
+            PlaceTransitionObject t4 = (PlaceTransitionObject) twinTemplate.guiModel().getTransitionByName("T4");
+
+            // in the tab, the note halfway along the arc from T4 to where Target lands without it
+            Template template = tab.allTemplates().iterator().next();
+            pipe.gui.petrinet.graphicElements.AnnotationNote note = template.guiModel().getLabels()[0];
+            java.awt.Rectangle box = LayoutWarnings.noteBox(note);
+            note.setOriginalX((landed.getOriginalX() + t4.getOriginalX()) / 2 + 15 - (box.x - note.getOriginalX()) - box.width / 2);
+            note.setOriginalY((landed.getOriginalY() + t4.getOriginalY()) / 2 + 15 - (box.y - note.getOriginalY()) - box.height / 2);
+            java.awt.Rectangle area = LayoutWarnings.noteBox(note);
+            area.grow(LayeredLayout.NOTE_CLEARANCE, LayeredLayout.NOTE_CLEARANCE);
+            java.awt.Rectangle landing = new java.awt.Rectangle(landed.getOriginalX(), landed.getOriginalY(), 30, 30);
+            assertFalse(area.intersects(landing), "the note leaves Target's spot free: " + area + " " + landing);
+            assertTrue(area.intersectsLine(landed.getOriginalX() + 15, landed.getOriginalY() + 15, t4.getOriginalX() + 15, t4.getOriginalY() + 15));
+
+            ok(tab, "improveLayout", args);
+            PlaceTransitionObject target = template.guiModel().getPlaceByName("Target");
+            PlaceTransitionObject t4There = (PlaceTransitionObject) template.guiModel().getTransitionByName("T4");
+            assertNotEquals(landing.getLocation(), new java.awt.Point(target.getOriginalX(), target.getOriginalY()), "Target went elsewhere");
+            assertFalse(area.intersectsLine(target.getOriginalX() + 15, target.getOriginalY() + 15, t4There.getOriginalX() + 15, t4There.getOriginalY() + 15),
+                "the arc T4 -> Target passes behind the note");
+            assertFalse(area.intersects(LayoutWarnings.body(target)), "Target is clear of the note");
+        });
+    }
+
+    @Test
     void improveLayoutWithElementsMovesOnlyThose() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
