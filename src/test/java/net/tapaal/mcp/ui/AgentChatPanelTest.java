@@ -39,9 +39,10 @@ class AgentChatPanelTest {
 
     @Test
     void theWorkingLineCounts() throws Exception {
-        assertEquals("Working for 0s .", AgentChatPanel.workingText(0, 0));
-        assertEquals("Working for 12s ..", AgentChatPanel.workingText(1, 12));
-        assertEquals("Working for 125s ...", AgentChatPanel.workingText(2, 125));
+        assertEquals("Working for 0s -..", AgentChatPanel.workingText(0, 0));
+        assertEquals("Working for 12s .-.", AgentChatPanel.workingText(1, 12));
+        assertEquals("Working for 125s ..-", AgentChatPanel.workingText(2, 125));
+        assertEquals("Working for 125s -..", AgentChatPanel.workingText(3, 125), "the frames repeat");
         onEdt(() -> {
             ChatModel model = new ChatModel();
             AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));

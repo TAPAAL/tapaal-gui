@@ -131,7 +131,7 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    /** While the agent has the turn: "Working for 12s ...", above the plan and the input (the steps are in the chat). */
+    /** While the agent has the turn: "Working for 12s -..", above the plan and the input (the steps are in the chat). */
     final JLabel workingLabel = new JLabel();
     /** The working line and Stop after it, shown only while the agent has the turn. */
     final JPanel workingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -270,6 +270,10 @@ final class AgentChatPanel extends JPanel {
         workingLabel.setFont(workingLabel.getFont().deriveFont(Font.ITALIC));
         workingLabel.setForeground(WORKING_COLOR);
         workingLabel.putClientProperty("html.disable", Boolean.TRUE);
+        // As wide as the line will get, so that Stop after it stays put while the seconds grow.
+        java.awt.FontMetrics metrics = workingLabel.getFontMetrics(workingLabel.getFont());
+        workingLabel.setPreferredSize(new Dimension(metrics.stringWidth(workingText(0, 9999)) + 2,
+            metrics.getHeight()));
         workingRow.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 10));
         workingRow.add(workingLabel);
         workingRow.add(stopButton);
@@ -481,9 +485,12 @@ final class AgentChatPanel extends JPanel {
         workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000));
     }
 
-    /** "Working for 12s" and dots animated by {@code phase} at the end, so that nothing before them moves. */
+    /** The animation at the end of the working line: a dash moving through three dots, always the same width. */
+    private static final String[] WORKING_FRAMES = {"-..", ".-.", "..-"};
+
+    /** "Working for 12s" and the animation frame {@code phase}, whose width never changes. */
     static String workingText(int phase, long seconds) {
-        return "Working for " + seconds + "s " + (phase == 0 ? "." : phase == 1 ? ".." : "...");
+        return "Working for " + seconds + "s " + WORKING_FRAMES[Math.floorMod(phase, WORKING_FRAMES.length)];
     }
 
     private void scheduleRefresh() {
