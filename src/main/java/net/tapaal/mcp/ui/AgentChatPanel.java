@@ -207,7 +207,7 @@ final class AgentChatPanel extends JPanel {
         // Room around the buttons, so Close does not touch the panel's edge.
         headerButtons.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 4));
         header.add(headerButtons);
-        for (JButton b : List.of(stopButton, dockButton, closeButton, copyButton, newButton)) {
+        for (JButton b : List.of(dockButton, closeButton, copyButton, newButton)) {
             b.putClientProperty("JComponent.sizeVariant", "small"); // smaller on macOS; other looks ignore it
             b.setMargin(new java.awt.Insets(2, 8, 2, 8)); // narrower in the other looks, so the rows fit a narrow chat
         }
@@ -238,6 +238,15 @@ final class AgentChatPanel extends JPanel {
             }
         });
         JScrollPane inputScroll = new JScrollPane(input);
+        // A plain clickable square, not a look-and-feel button: macOS's buttons keep a wide minimum size.
+        stopButton.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+        stopButton.setContentAreaFilled(false);
+        stopButton.setBorderPainted(false);
+        stopButton.setFocusPainted(false);
+        stopButton.setOpaque(false);
+        stopButton.setForeground(ERROR_COLOR);
+        stopButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        stopButton.setFont(stopButton.getFont().deriveFont(stopButton.getFont().getSize2D() + 2f));
         stopButton.setToolTipText("Stop: end the agent's turn");
         stopButton.getAccessibleContext().setAccessibleName("Stop");
 
