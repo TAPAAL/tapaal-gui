@@ -131,7 +131,7 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    /** While the agent has the turn: "Working for 12 seconds · <the step it is on> ...", above the plan and the input. */
+    /** While the agent has the turn: "Working for 12s ...", above the plan and the input (the steps are in the chat). */
     final JLabel workingLabel = new JLabel();
     private final javax.swing.Timer workingTimer = new javax.swing.Timer(400, e -> updateWorking());
     private long workingSince;
@@ -467,7 +467,7 @@ final class AgentChatPanel extends JPanel {
         focusInput();
     }
 
-    /** Redraws the working line: the dots move, the seconds count, and the step follows the agent's tool calls. */
+    /** Redraws the working line: the dots move and the seconds count. */
     private void updateWorking() {
         if (!session.isTurnRunning()) {
             workingTimer.stop();
@@ -475,37 +475,12 @@ final class AgentChatPanel extends JPanel {
             return;
         }
         workingPhase = (workingPhase + 1) % 3;
-        workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000, currentStep()));
+        workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000));
     }
 
-    /** The title of the agent's latest tool call that has not finished, or null. */
-    private String currentStep() {
-        List<Item> items = model.items();
-        for (int i = items.size() - 1; i >= 0; i--) {
-            if (items.get(i) instanceof ChatModel.ToolCall call) {
-                String status = call.status();
-                return "completed".equals(status) || "failed".equals(status) ? null : model.text(call);
-            }
-            if (items.get(i) instanceof ChatModel.AgentMessage) return null;
-        }
-        return null;
-    }
-
-    /**
-     * "Working for 12 seconds · step ...": the time so far, the step in progress if any, and dots animated by
-     * {@code phase} at the end, so that nothing before them moves.
-     */
-    static String workingText(int phase, long seconds, String step) {
-        String dots = phase == 0 ? "." : phase == 1 ? ".." : "...";
-        long minutes = seconds / 60;
-        long rest = seconds % 60;
-        String time = minutes == 0 ? plural(rest, "second")
-            : plural(minutes, "minute") + (rest == 0 ? "" : " " + plural(rest, "second"));
-        return "Working for " + time + (step == null || step.isBlank() ? "" : " · " + step) + " " + dots;
-    }
-
-    private static String plural(long n, String unit) {
-        return n + " " + unit + (n == 1 ? "" : "s");
+    /** "Working for 12s" and dots animated by {@code phase} at the end, so that nothing before them moves. */
+    static String workingText(int phase, long seconds) {
+        return "Working for " + seconds + "s " + (phase == 0 ? "." : phase == 1 ? ".." : "...");
     }
 
     private void scheduleRefresh() {

@@ -138,8 +138,8 @@ Using the chat:
   trigger TAPAAL's single-key shortcuts.
 - **Element names are links.** Names of elements of the selected net that the agent writes in bold or as code are
   shown in blue. Click one to select and show that element in the net.
-- While the agent works, a line above the input shows it, for example "Working for 12 seconds · tapaal: verifyQueries ...": the
-  time so far and the tool call in progress.
+- While the agent works, a line above the input shows it, for example "Working for 12s ...", with the time so far;
+  its steps appear in the conversation.
 - **Stop** ends the agent's current turn.
 - **Copy** copies the whole conversation as text. Right-click a message for Copy, Copy conversation and Copy this
   message.

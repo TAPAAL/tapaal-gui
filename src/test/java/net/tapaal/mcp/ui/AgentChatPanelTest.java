@@ -38,11 +38,10 @@ class AgentChatPanelTest {
     }
 
     @Test
-    void theWorkingLineCountsAndNamesTheStep() throws Exception {
-        assertEquals("Working for 0 seconds .", AgentChatPanel.workingText(0, 0, null));
-        assertEquals("Working for 1 second · tapaal: verifyQueries ..", AgentChatPanel.workingText(1, 1, "tapaal: verifyQueries"));
-        assertEquals("Working for 2 minutes 5 seconds ...", AgentChatPanel.workingText(2, 125, " "));
-        assertEquals("Working for 1 minute .", AgentChatPanel.workingText(0, 60, null));
+    void theWorkingLineCounts() throws Exception {
+        assertEquals("Working for 0s .", AgentChatPanel.workingText(0, 0));
+        assertEquals("Working for 12s ..", AgentChatPanel.workingText(1, 12));
+        assertEquals("Working for 125s ...", AgentChatPanel.workingText(2, 125));
         onEdt(() -> {
             ChatModel model = new ChatModel();
             AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
