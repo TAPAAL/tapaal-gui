@@ -29,9 +29,9 @@ class AgentLauncherTest {
     void defaultAcpCommandsPreferTheInstalledAdapter() {
         Set<String> installed = Set.of("claude-agent-acp", "codex-acp");
         assertEquals("claude-agent-acp", AgentSetup.CLAUDE_CODE.defaultAcpCommand(installed::contains));
-        assertEquals("npx -y @agentclientprotocol/claude-agent-acp", AgentSetup.CLAUDE_CODE.defaultAcpCommand(p -> false));
+        assertEquals("npx -y @agentclientprotocol/claude-agent-acp@0.114.0", AgentSetup.CLAUDE_CODE.defaultAcpCommand(p -> false));
         assertEquals("codex-acp", AgentSetup.CODEX.defaultAcpCommand(installed::contains));
-        assertEquals("npx -y @agentclientprotocol/codex-acp", AgentSetup.CODEX.defaultAcpCommand(p -> false));
+        assertEquals("npx -y @agentclientprotocol/codex-acp@2.13.0", AgentSetup.CODEX.defaultAcpCommand(p -> false));
         assertEquals("gemini --acp", AgentSetup.GEMINI_CLI.defaultAcpCommand(p -> false));
         assertNull(AgentSetup.CURSOR.defaultAcpCommand(p -> true));
         assertNull(AgentSetup.VS_CODE.defaultAcpCommand(p -> true));

@@ -106,15 +106,22 @@ public enum AgentSetup {
     }
 
     /**
+     * The ACP adapters npx runs when none is installed, pinned to the versions TAPAAL was tested with, so that a new
+     * release cannot change the chat panel unseen. Update them deliberately, after trying the new versions in the chat panel.
+     */
+    static final String CLAUDE_AGENT_ACP = "@agentclientprotocol/claude-agent-acp@0.114.0";
+    static final String CODEX_ACP = "@agentclientprotocol/codex-acp@2.13.0";
+
+    /**
      * The command that starts this agent as an Agent Client Protocol agent, by default: the ACP adapter when it is
-     * installed, else the adapter through npx. Null for an agent with no default (Cursor, VS Code, Other MCP client).
+     * installed, else the pinned adapter through npx. Null for an agent with no default (Cursor, VS Code, Other MCP client).
      *
      * @param installed whether a program is installed (on the PATH)
      */
     public String defaultAcpCommand(Predicate<String> installed) {
         return switch (this) {
-            case CLAUDE_CODE -> installed.test("claude-agent-acp") ? "claude-agent-acp" : "npx -y @agentclientprotocol/claude-agent-acp";
-            case CODEX -> installed.test("codex-acp") ? "codex-acp" : "npx -y @agentclientprotocol/codex-acp";
+            case CLAUDE_CODE -> installed.test("claude-agent-acp") ? "claude-agent-acp" : "npx -y " + CLAUDE_AGENT_ACP;
+            case CODEX -> installed.test("codex-acp") ? "codex-acp" : "npx -y " + CODEX_ACP;
             case GEMINI_CLI -> "gemini --acp";
             default -> null;
         };
