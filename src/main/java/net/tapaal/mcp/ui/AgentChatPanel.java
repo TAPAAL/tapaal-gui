@@ -131,10 +131,10 @@ final class AgentChatPanel extends JPanel {
     private final List<View> views = new ArrayList<>();
     private final JTextArea planArea = textArea("", null);
     private final JPanel planPanel = new JPanel(new BorderLayout());
-    /** While the agent has the turn: "Working for 12s •·", above the plan and the input (the steps are in the chat). */
+    /** While the agent has the turn: "Working for 12s •··" and Stop, above the plan and the input (the steps are in the chat). */
     final JLabel workingLabel = new JLabel();
     /** The working line and Stop after it, shown only while the agent has the turn. */
-    final JPanel workingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+    final JPanel workingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     private final javax.swing.Timer workingTimer = new javax.swing.Timer(400, e -> updateWorking());
     private long workingSince;
     private int workingPhase;
@@ -156,7 +156,8 @@ final class AgentChatPanel extends JPanel {
             }
         }
     };
-    private final JButton stopButton = new JButton("Stop");
+    /** Stop as a small square, so that the working line and it fit a narrow chat; its tooltip and name say Stop. */
+    private final JButton stopButton = new JButton("\u25a0");
     private final JButton dockButton = new JButton();
     /** The header (the agent, its state, Stop, Float or Dock, Close) and the row under the input; they wrap when narrow. */
     final JPanel header = new JPanel();
@@ -237,7 +238,8 @@ final class AgentChatPanel extends JPanel {
             }
         });
         JScrollPane inputScroll = new JScrollPane(input);
-        stopButton.setToolTipText("Stop the agent's turn");
+        stopButton.setToolTipText("Stop: end the agent's turn");
+        stopButton.getAccessibleContext().setAccessibleName("Stop");
 
         closeButton.setToolTipText("Close the chat (also Escape, or typing exit); the agent and the conversation stay until you open it again");
         closeButton.addActionListener(e -> closeWindow());
@@ -272,7 +274,7 @@ final class AgentChatPanel extends JPanel {
         workingLabel.putClientProperty("html.disable", Boolean.TRUE);
         // As wide as the line will get, so that Stop after it stays put while the seconds grow.
         java.awt.FontMetrics metrics = workingLabel.getFontMetrics(workingLabel.getFont());
-        workingLabel.setPreferredSize(new Dimension(metrics.stringWidth(workingText(0, 9999)) + 2,
+        workingLabel.setPreferredSize(new Dimension(metrics.stringWidth(workingText(0, 999)) + 2,
             metrics.getHeight()));
         workingRow.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 10));
         workingRow.add(workingLabel);
@@ -485,8 +487,8 @@ final class AgentChatPanel extends JPanel {
         workingLabel.setText(workingText(workingPhase, (System.currentTimeMillis() - workingSince) / 1000));
     }
 
-    /** The animation at the end of the working line: a big and a small dot that switch places, always the same width. */
-    private static final String[] WORKING_FRAMES = {"\u2022\u00b7", "\u00b7\u2022"};
+    /** The animation at the end of the working line: a big dot moving through three dots, always the same width. */
+    private static final String[] WORKING_FRAMES = {"\u2022\u00b7\u00b7", "\u00b7\u2022\u00b7", "\u00b7\u00b7\u2022"};
 
     /** "Working for 12s" and the animation frame {@code phase}, whose width never changes. */
     static String workingText(int phase, long seconds) {

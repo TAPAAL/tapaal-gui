@@ -39,9 +39,10 @@ class AgentChatPanelTest {
 
     @Test
     void theWorkingLineCounts() throws Exception {
-        assertEquals("Working for 0s \u2022\u00b7", AgentChatPanel.workingText(0, 0));
-        assertEquals("Working for 12s \u00b7\u2022", AgentChatPanel.workingText(1, 12), "the dots switch places");
-        assertEquals("Working for 125s \u2022\u00b7", AgentChatPanel.workingText(2, 125), "and back");
+        assertEquals("Working for 0s \u2022\u00b7\u00b7", AgentChatPanel.workingText(0, 0));
+        assertEquals("Working for 12s \u00b7\u2022\u00b7", AgentChatPanel.workingText(1, 12), "the big dot moves on");
+        assertEquals("Working for 125s \u00b7\u00b7\u2022", AgentChatPanel.workingText(2, 125));
+        assertEquals("Working for 125s \u2022\u00b7\u00b7", AgentChatPanel.workingText(3, 125), "and starts again");
         onEdt(() -> {
             ChatModel model = new ChatModel();
             AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
@@ -87,7 +88,7 @@ class AgentChatPanelTest {
                 if (l.getText() != null && l.getText().contains("<html><i>")) assertEquals(Boolean.TRUE, l.getClientProperty("html.disable"));
             }
             List<String> buttons = all(panel, AbstractButton.class).stream().map(AbstractButton::getText).toList();
-            assertTrue(buttons.containsAll(List.of("Allow once", "Reject", "Show the agent's last output", "Stop", "Reset chat")),
+            assertTrue(buttons.containsAll(List.of("Allow once", "Reject", "Show the agent's last output", "\u25a0", "Reset chat")),
                 buttons.toString());
             List<String> texts = all(panel, JTextComponent.class).stream().map(JTextComponent::getText).toList();
             assertTrue(texts.contains("✓ Check"), "the plan: " + texts);
