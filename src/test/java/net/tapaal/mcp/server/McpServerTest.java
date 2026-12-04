@@ -106,7 +106,9 @@ class McpServerTest {
     @AfterEach
     void reset() {
         server.stopped().set(false);
-        server.modalDialogProbe = McpServer::visibleModalDialogTitle;
+        server.modalDialogProbe = McpServer::visibleModalDialog;
+        server.readsOnly = tool -> false;
+        server.dialogWaitMillis = McpServer.DIALOG_WAIT_MILLIS;
     }
 
     // ---- helpers ----
@@ -371,17 +373,53 @@ class McpServerTest {
     }
 
     @Test
-    void modalDialogBlocksEdtToolsOnly() throws Exception {
-        AtomicBoolean probedOnEdt = new AtomicBoolean(false);
-        server.modalDialogProbe = () -> {
-            probedOnEdt.set(SwingUtilities.isEventDispatchThread());
-            return "Save changes";
-        };
+    void aCallThatMayChangeSomethingIsRefusedWhenTheDialogStaysOpen() throws Exception {
+        server.dialogWaitMillis = 1000;
+        server.modalDialogProbe = () -> "file dialog (Open or Save)"; // the user is choosing a file
         Object[] r = call("edtTool", "{\"format\":\"xml\"}");
         assertEquals(true, r[1]);
-        assertEquals("TAPAAL is showing a dialog (\"Save changes\"). Close it and try again.", r[0]);
-        assertTrue(probedOnEdt.get(), "the dialog probe runs on the EDT, in the same step as the tool");
-        assertEquals("edt=false", call("engineTool", "{}")[0]);
+        assertEquals("TAPAAL is showing a file dialog (Open or Save) and it stayed open for 1 s; ask the user to close it, then try "
+            + "again.", r[0]);
+        assertEquals("edt=false", call("engineTool", "{}")[0], "a tool with no EDT part does not wait");
+    }
+
+    @Test
+    void aReadingToolRunsWhileADialogShows() throws Exception {
+        server.readsOnly = tool -> tool.name().equals("edtTool");
+        server.modalDialogProbe = () -> "dialog";
+        assertEquals("edt=true format=xml", call("edtTool", "{\"format\":\"xml\"}")[0]);
+    }
+
+    @Test
+    void aCallThatMayChangeSomethingWaitsUntilTheDialogCloses() throws Exception {
+        server.dialogWaitMillis = 30_000;
+        java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
+        server.modalDialogProbe = () -> probes.incrementAndGet() <= 3 ? "dialog (\"Open\")" : null; // closes after a few looks
+        List<String> statuses = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Runnable listener = () -> statuses.add(server.activity().status(System.currentTimeMillis()));
+        server.activity().addListener(listener);
+        try {
+            Object[] r = call("edtTool", "{\"format\":\"xml\"}");
+            assertEquals("edt=true format=xml", r[0]);
+            assertTrue(statuses.contains("Agent: edtTool: waiting for TAPAAL's dialog (\"Open\") to close"), statuses.toString());
+            assertNull(server.activity().waitingFor(), "no longer waiting");
+        } finally {
+            server.activity().removeListener(listener);
+        }
+    }
+
+    @Test
+    void stoppingTheAgentEndsTheWait() throws Exception {
+        server.modalDialogProbe = () -> "dialog";
+        Thread stopper = new Thread(() -> {
+            long end = System.currentTimeMillis() + 10_000;
+            while (server.activity().waitingFor() == null && System.currentTimeMillis() < end) Thread.onSpinWait();
+            server.stopped().set(true);
+        });
+        stopper.start();
+        Object[] r = call("edtTool", "{\"format\":\"xml\"}");
+        stopper.join();
+        assertEquals(McpServer.STOPPED_MESSAGE, r[0], "the user's Stop ends the wait at once, not after a minute");
     }
 
     @Test

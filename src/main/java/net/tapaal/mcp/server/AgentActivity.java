@@ -110,6 +110,20 @@ public final class AgentActivity {
         changed();
     }
 
+    /** What the running call waits for ("waiting for TAPAAL's dialog to close"), or null. */
+    private volatile String waiting;
+
+    /** The call of {@code tool} waits for {@code what} (shown in the indicator), or no longer when null. */
+    void waiting(String tool, String what) {
+        waiting = what == null ? null : tool + ": " + what;
+        changed();
+    }
+
+    /** What the running call waits for, like "editNet: waiting for TAPAAL's dialog to close", or null. */
+    public String waitingFor() {
+        return waiting;
+    }
+
     /** The tool running now (the oldest, if calls are nested), or null. */
     public String running() {
         synchronized (running) {
@@ -131,6 +145,8 @@ public final class AgentActivity {
     public String status(long nowMillis) {
         if (stopped.get()) return "Agent: stopped by you";
         String tool = running();
+        String wait = waiting;
+        if (wait != null) return "Agent: " + wait;
         if (tool != null) return "Agent: working — " + tool;
         return connected(nowMillis) ? "Agent: connected" : "Agent: idle";
     }

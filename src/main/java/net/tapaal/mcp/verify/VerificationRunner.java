@@ -457,9 +457,9 @@ public final class VerificationRunner implements TraceSource {
         synchronized (LOCK) {
             if (active != null) throw new ToolException(busyMessage(active));
         }
-        String dialog = McpServer.visibleModalDialogTitle();
+        String dialog = McpServer.visibleModalDialog();
         if (dialog != null) {
-            throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+            throw new ToolException("TAPAAL is showing a " + dialog + ". Close it and try again.");
         }
         String id;
         synchronized (LOCK) {
@@ -476,9 +476,9 @@ public final class VerificationRunner implements TraceSource {
         if (tab.isInAnimationMode()) {
             throw new ToolException(EditTransaction.inSimulation(tab));
         }
-        String dialog = McpServer.visibleModalDialogTitle();
+        String dialog = McpServer.visibleModalDialog();
         if (dialog != null) {
-            throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+            throw new ToolException("TAPAAL is showing a " + dialog + ". Close it and try again.");
         }
     }
 

@@ -316,8 +316,9 @@ and press **Reset chat**.
 
 **"The agent endpoint is off"** when you open the agent. Turn on "Let AI agents connect" in Tools > Connect an AI agent.
 
-**"TAPAAL is showing a dialog"**. The agent's tools wait while a modal dialog is open in TAPAAL. Close it and let the
-agent try again.
+**"TAPAAL is showing a dialog"**. While a modal dialog is open in TAPAAL (for example File > Open's file chooser),
+the agent's reading tools still answer, and every other tool waits, for up to a minute, until it closes; the activity
+indicator then says what it waits for. If the dialog stays open longer, the agent is told to ask you to close it.
 
 **"The net is in simulation mode"**. Edits and verification are refused in simulation mode. The agent is told to
 stop a simulation it started itself, and to ask you before stopping one you started (stopping discards the run).

@@ -370,8 +370,8 @@ public final class SimulatingTools {
             throw new ToolException("An agent verification run is going on in this net; wait for it with getVerificationResults, "
                 + "or stop it with stopVerification, before simulating.");
         }
-        String dialog = McpServer.visibleModalDialogTitle();
-        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        String dialog = McpServer.visibleModalDialog();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a " + dialog + ". Close it and try again.");
         if (tab.isInAnimationMode()) return;
         if (tab.guiModelManager.inTransaction()) throw new ToolException(EditTransaction.UNFINISHED_EDIT);
         if (tab.numberOfActiveTemplates() == 0) {
@@ -1385,8 +1385,8 @@ public final class SimulatingTools {
             return "the user selected another tab.";
         }
         if (!tab.isInAnimationMode()) return "the user left simulation mode.";
-        String dialog = McpServer.visibleModalDialogTitle();
-        if (dialog != null) return "TAPAAL is showing a dialog (\"" + dialog + "\").";
+        String dialog = McpServer.visibleModalDialog();
+        if (dialog != null) return "TAPAAL is showing a " + dialog + ".";
         if (animator.getCurrentMarkingIndex() != run.at || animator.getActionHistory().size() != run.size) {
             return "the user changed the simulation meanwhile (it is now at step " + animator.getCurrentMarkingIndex() + " of "
                 + animator.getActionHistory().size() + ").";

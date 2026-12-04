@@ -32,8 +32,8 @@ own code paths (`GuiModelManager`, the editors' undo commands, the loaders and w
 [`McpServer`](../src/main/java/net/tapaal/mcp/server/McpServer.java) is the HTTP endpoint: Host and Origin checks
 (against DNS rebinding), the bearer token compared with `MessageDigest.isEqual`, a 4 MiB body limit, JSON-RPC dispatch
 (`initialize`, `ping`, `tools/list`, `tools/call`), argument validation against each tool's schema, and one tool call
-at a time (a fair lock; a call that waits more than 5 s gets "TAPAAL is busy"). It runs EDT tools on the EDT, refuses
-them while a modal dialog is open, and records every call in the activity log. Besides `POST /mcp` it accepts
+at a time (a fair lock; a call that waits more than 5 s gets "TAPAAL is busy"). It runs EDT tools on the EDT, lets them wait
+while a modal dialog is open (see Modal dialogs), and records every call in the activity log. Besides `POST /mcp` it accepts
 `POST /mcp/c/<key>` (key: 16 to 64 letters and digits, the same bearer token), the address of one chat conversation, and
 runs that request's tool call with the key set (`OnEdt.inConversation`).
 [`McpServerController`](../src/main/java/net/tapaal/mcp/server/McpServerController.java) owns the one endpoint of the
@@ -313,8 +313,14 @@ exported model file (deleted when the interactive engine is no longer used).
 
 ### Modal dialogs
 
-`McpServer.invokeUnlessDialog` (and `OnEdt.call` for `ENGINE` tools) refuses a call while TAPAAL shows a visible modal
-dialog: "TAPAAL is showing a dialog (…). Close it and try again." Inside the tools, dialogs TAPAAL would show are
+The tools in `ToolCatalog.READS_ONLY` change neither the net nor the window and run while TAPAAL shows a modal dialog
+(which applies its changes only on OK). Every other call waits, off the EDT, until no modal dialog shows, for up to
+`McpServer.DIALOG_WAIT_MILLIS` (60 s), and checks again on the EDT in the same task that runs it (`OnEdt.DialogGate`,
+also for the EDT parts of `ENGINE` tools through `OnEdt.call`); a dialog shown meanwhile makes it wait again. The
+activity indicator shows "waiting for TAPAAL's … to close", Stop agent ends the wait, and a dialog still open after
+the wait gives "TAPAAL is showing a file dialog (Open or Save) and it stayed open for 60 s; ask the user to close it,
+then try again." (`McpServer.visibleModalDialog` names a FileDialog so, an untitled one "dialog", others by title.)
+Inside the tools, dialogs TAPAAL would show are
 replaced by text: messengers that collect instead of showing, `NameTransformer.collectingNotices`,
 `PetriNetTab.createNewTabQuietly`, `checkQueriesQuietly` and `convertedCopyQuietly`.
 

@@ -87,7 +87,18 @@ public final class McpServer {
      */
     volatile java.util.function.Function<String, String> conversationCheck = key -> null;
     /** Returns the title of a visible modal dialog, or null when there is none. Replaceable for tests. */
-    volatile Supplier<String> modalDialogProbe = McpServer::visibleModalDialogTitle;
+    volatile Supplier<String> modalDialogProbe = McpServer::visibleModalDialog;
+    /** How long a call that may change something waits for TAPAAL's modal dialog to close before it is refused. */
+    public static final long DIALOG_WAIT_MILLIS = 60_000;
+    /** {@link #DIALOG_WAIT_MILLIS}; shorter in tests. */
+    volatile long dialogWaitMillis = DIALOG_WAIT_MILLIS;
+    /**
+     * Whether a tool only reads (neither the net nor the window changes), so that it runs while TAPAAL shows a modal
+     * dialog, which applies its changes only on OK. Set by {@link McpServerController}; by default no tool.
+     */
+    volatile java.util.function.Predicate<Tool> readsOnly = tool -> false;
+    /** An EDT step that did not run because a modal dialog showed again: the call waits once more. */
+    private static final ToolResult DIALOG_SHOWN = ToolResult.error("a dialog showed");
 
     /** Binds 127.0.0.1:{@code port} (0 picks a free port). Call {@link #start()} to begin serving. */
     public McpServer(int port, String token, ToolRegistry registry, String instructions) throws IOException {
@@ -543,8 +554,9 @@ public final class McpServer {
             }
             began[0] = System.nanoTime();
             activity.begin(name);
+            OnEdt.DialogGate gate = gate(tool);
             if (tool.mark() == ThreadMark.EDT) {
-                return runOnEdt(tool, args);
+                return runOnEdt(tool, args, gate);
             }
             // The user may edit while this tool runs, so their changes are kept before it. Afterwards a tool that
             // changes the net itself (simulating, editing) takes the snapshot, so its own changes are not reported as
@@ -554,7 +566,7 @@ public final class McpServer {
             onEdt(this::beforeCall);
             Runnable after = changesTheNet(tool) ? () -> afterCall(tool) : this::beforeCall;
             OnEdt.Hooks hooks = new OnEdt.Hooks(this::beforeCall, after);
-            ToolResult result = OnEdt.withHooks(hooks, () -> invoke(tool, args));
+            ToolResult result = OnEdt.withHooks(hooks, gate, () -> invoke(tool, args));
             if (!hooks.used()) onEdt(after);
             return result;
         } finally {
@@ -619,13 +631,71 @@ public final class McpServer {
      * is interrupted while the task is still queued abandons it (it then never runs) and answers "interrupted"; once the
      * EDT has claimed the task, the caller waits for its result, so a call that ran is never reported as interrupted.
      */
-    private ToolResult runOnEdt(Tool tool, Map<String, Object> args) {
+    private ToolResult runOnEdt(Tool tool, Map<String, Object> args, OnEdt.DialogGate gate) {
         if (SwingUtilities.isEventDispatchThread()) {
+            String dialog = gate.dialogNow(); // on the EDT nothing can wait
+            if (dialog != null) return ToolResult.error("TAPAAL is showing a " + dialog + ". Close it and try again.");
             beforeCall();
-            ToolResult result = invokeUnlessDialog(tool, args);
+            ToolResult result = invoke(tool, args);
             afterCall(tool);
             return result;
         }
+        while (true) {
+            try {
+                gate.awaitNoDialog();
+            } catch (ToolException e) {
+                return ToolResult.error(e.getMessage());
+            }
+            ToolResult result = runOnEdtOnce(tool, args, gate);
+            if (result != DIALOG_SHOWN) return result;
+        }
+    }
+
+    /**
+     * For a call that may change something: waits, off the EDT, while TAPAAL shows a modal dialog (the user may be
+     * choosing a file), noting it in the activity log, then checks again on the EDT in the same task that runs the tool.
+     * Reading tools run at once.
+     */
+    private OnEdt.DialogGate gate(Tool tool) {
+        if (readsOnly.test(tool)) return OnEdt.DialogGate.NONE;
+        long waitMillis = dialogWaitMillis;
+        long end = System.currentTimeMillis() + waitMillis;
+        return new OnEdt.DialogGate() {
+            @Override
+            public void awaitNoDialog() throws ToolException {
+                String dialog = modalDialogProbe.get();
+                if (dialog == null) return;
+                activity.waiting(tool.name(), "waiting for TAPAAL's " + dialog + " to close");
+                try {
+                    while (dialog != null) {
+                        if (stopped().get()) throw new ToolException(STOPPED_MESSAGE);
+                        if (System.currentTimeMillis() >= end) throw new ToolException(dialogStayedOpen(dialog, waitMillis));
+                        Thread.sleep(Math.max(1, Math.min(100, end - System.currentTimeMillis())));
+                        dialog = modalDialogProbe.get();
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ToolException("The call to `" + tool.name() + "` was interrupted.");
+                } finally {
+                    activity.waiting(tool.name(), null);
+                }
+            }
+
+            @Override
+            public String dialogNow() {
+                return modalDialogProbe.get();
+            }
+        };
+    }
+
+    /** The refusal of a call after TAPAAL's {@code dialog} stayed open for {@code millis}. */
+    public static String dialogStayedOpen(String dialog, long millis) {
+        return "TAPAAL is showing a " + dialog + " and it stayed open for " + Math.round(millis / 1000.0) + " s; ask the user to "
+            + "close it, then try again.";
+    }
+
+    /** One try of {@link #runOnEdt}: {@link #DIALOG_SHOWN} when a modal dialog showed again before the tool ran. */
+    private ToolResult runOnEdtOnce(Tool tool, Map<String, Object> args, OnEdt.DialogGate gate) {
         AtomicInteger state = new AtomicInteger(PENDING);
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<ToolResult> out = new AtomicReference<>();
@@ -634,8 +704,12 @@ public final class McpServer {
             if (!state.compareAndSet(PENDING, RUNNING)) return;
             try {
                 OnEdt.inConversation(key, () -> {
+                    if (gate.dialogNow() != null) { // it showed meanwhile: wait again, nothing ran
+                        out.set(DIALOG_SHOWN);
+                        return null;
+                    }
                     beforeCall();
-                    out.set(invokeUnlessDialog(tool, args));
+                    out.set(invoke(tool, args));
                     afterCall(tool);
                     return null;
                 });
@@ -671,15 +745,6 @@ public final class McpServer {
         if (interrupted) Thread.currentThread().interrupt();
     }
 
-    /** Runs an EDT tool, unless a modal dialog is open; call on the EDT so the dialog cannot appear in between. */
-    private ToolResult invokeUnlessDialog(Tool tool, Map<String, Object> args) {
-        String dialog = modalDialogProbe.get();
-        if (dialog != null) {
-            return ToolResult.error("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
-        }
-        return invoke(tool, args);
-    }
-
     private static ToolResult invoke(Tool tool, Map<String, Object> args) {
         try {
             ToolResult r = tool.handler().call(args);
@@ -705,18 +770,26 @@ public final class McpServer {
             + "). This is a bug in TAPAAL; the details are in TAPAAL's log.");
     }
 
-    /** The title of a visible modal dialog of TAPAAL, or null when none is shown (always null headless). */
-    public static String visibleModalDialogTitle() {
+    /**
+     * The visible modal dialog of TAPAAL, as the answers name it after "a": "file dialog (Open or Save)" for the file
+     * chooser (its title is blank on macOS), "dialog" for another one without a title, else "dialog ("<title>")"; null when
+     * none is shown (always null headless).
+     */
+    public static String visibleModalDialog() {
         if (GraphicsEnvironment.isHeadless()) {
             return null;
         }
         for (Window w : Window.getWindows()) {
-            if (w instanceof Dialog && w.isVisible() && ((Dialog) w).isModal()) {
-                String title = ((Dialog) w).getTitle();
-                return title == null || title.isBlank() ? "untitled" : title;
-            }
+            if (w instanceof Dialog d && w.isVisible() && d.isModal()) return describe(d);
         }
         return null;
+    }
+
+    /** How {@link #visibleModalDialog} names {@code dialog}. */
+    static String describe(Dialog dialog) {
+        if (dialog instanceof java.awt.FileDialog) return "file dialog (Open or Save)";
+        String title = dialog.getTitle();
+        return title == null || title.isBlank() ? "dialog" : "dialog (\"" + title + "\")";
     }
 
     private static InetAddress loopback() {

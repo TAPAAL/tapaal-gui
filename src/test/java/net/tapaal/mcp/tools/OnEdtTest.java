@@ -135,4 +135,33 @@ class OnEdtTest {
         assertEquals("The call was interrupted.", thrown.get().getMessage());
         assertFalse(net.tapaal.mcp.edit.TestTabs.onEdt(tab::isInAnimationMode), "the cancelled call never entered simulation mode");
     }
+
+    /** An EDT part of a tool that may change something runs only when no dialog shows on the EDT; else it waits again. */
+    @Test
+    void anEdtPartWaitsAgainWhenADialogShowedMeanwhile() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger waits = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger looks = new java.util.concurrent.atomic.AtomicInteger();
+        OnEdt.DialogGate gate = new OnEdt.DialogGate() {
+            @Override
+            public void awaitNoDialog() {
+                waits.incrementAndGet();
+            }
+
+            @Override
+            public String dialogNow() {
+                return looks.incrementAndGet() == 1 ? "dialog" : null; // one showed just before the first try
+            }
+        };
+        java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
+        String result = OnEdt.withHooks(new OnEdt.Hooks(() -> { }, () -> { }), gate, () -> OnEdt.call(() -> {
+            ran.incrementAndGet();
+            return "ran";
+        }));
+        assertEquals("ran", result);
+        assertEquals(1, ran.get(), "it ran once, after the dialog was gone");
+        assertEquals(2, waits.get(), "it waited again after the dialog showed");
+
+        // a reading call's parts run at once
+        assertEquals("read", OnEdt.withHooks(new OnEdt.Hooks(() -> { }, () -> { }), OnEdt.DialogGate.NONE, () -> OnEdt.call(() -> "read")));
+    }
 }

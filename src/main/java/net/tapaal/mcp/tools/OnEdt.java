@@ -39,6 +39,32 @@ public final class OnEdt {
     }
 
     private static final ThreadLocal<Hooks> HOOKS = new ThreadLocal<>();
+    private static final ThreadLocal<DialogGate> GATE = new ThreadLocal<>();
+
+    /**
+     * How a tool call's EDT parts treat TAPAAL's modal dialogs (see the server): a reading call runs at once
+     * ({@link #NONE}); another waits, off the EDT, until no dialog shows ({@link #awaitNoDialog}, which refuses when it
+     * stays open), and its part runs only if none shows on the EDT ({@link #dialogNow}), else it waits again.
+     */
+    public interface DialogGate {
+        /** Never waits: for calls that only read. */
+        DialogGate NONE = new DialogGate() {
+            @Override
+            public void awaitNoDialog() {
+            }
+
+            @Override
+            public String dialogNow() {
+                return null;
+            }
+        };
+
+        /** Waits, off the EDT, while a modal dialog shows; refuses when it stays open too long. */
+        void awaitNoDialog() throws ToolException;
+
+        /** The modal dialog showing now, or null; called on the EDT. */
+        String dialogNow();
+    }
     /** The key of the chat conversation whose tool call runs on this thread (from its endpoint address), or null. */
     private static final ThreadLocal<String> CONVERSATION = new ThreadLocal<>();
 
@@ -55,12 +81,23 @@ public final class OnEdt {
      * still the user's.
      */
     public static <T, E extends Exception> T withHooks(Hooks hooks, ThrowingSupplier<T, E> task) throws E {
+        return withHooks(hooks, null, task);
+    }
+
+    /**
+     * {@link #withHooks(Hooks, ThrowingSupplier)}, the EDT parts of {@link #call} treating modal dialogs as {@code gate}
+     * says (null: refused at once while one shows).
+     */
+    public static <T, E extends Exception> T withHooks(Hooks hooks, DialogGate gate, ThrowingSupplier<T, E> task) throws E {
         Hooks before = HOOKS.get();
+        DialogGate gateBefore = GATE.get();
         HOOKS.set(hooks);
+        GATE.set(gate);
         try {
             return task.get();
         } finally {
             HOOKS.set(before);
+            GATE.set(gateBefore);
         }
     }
 
@@ -118,7 +155,24 @@ public final class OnEdt {
     }
 
     private static <T> T call(Call<T> call, boolean refuseWithDialog) throws ToolException {
-        Call<T> part = refuseWithDialog ? () -> checked(call) : call;
+        DialogGate gate = refuseWithDialog && !SwingUtilities.isEventDispatchThread() ? GATE.get() : null;
+        if (gate == null) return once(refuseWithDialog ? () -> checked(call) : call);
+        while (true) {
+            gate.awaitNoDialog();
+            boolean[] shown = {false};
+            T result = once(() -> {
+                if (gate.dialogNow() != null) { // it showed meanwhile: nothing runs, the call waits again
+                    shown[0] = true;
+                    return null;
+                }
+                return call.call();
+            });
+            if (!shown[0]) return result;
+        }
+    }
+
+    /** {@code part} on the EDT, with the server's hooks around it when set. */
+    private static <T> T once(Call<T> part) throws ToolException {
         Hooks hooks = HOOKS.get();
         if (hooks != null) {
             return run(() -> {
@@ -135,8 +189,8 @@ public final class OnEdt {
     }
 
     private static <T> T checked(Call<T> call) throws ToolException {
-        String dialog = net.tapaal.mcp.server.McpServer.visibleModalDialogTitle();
-        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        String dialog = net.tapaal.mcp.server.McpServer.visibleModalDialog();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a " + dialog + ". Close it and try again.");
         return call.call();
     }
 

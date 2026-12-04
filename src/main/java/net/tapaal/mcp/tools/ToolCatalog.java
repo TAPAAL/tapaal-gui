@@ -86,6 +86,14 @@ public final class ToolCatalog {
     public static final java.util.Set<String> NEED_THE_NET_SHOWN = java.util.Set.of("startSimulation", "stopSimulation", "fire",
         "delay", "randomSteps", "goToStep", "importTrace", "setView", "openNet", "newNet", "convertNet", "mergeComponents", "unfoldNet");
 
+    /**
+     * The tools that only read: they change neither the net nor the window, so they run while TAPAAL shows a modal
+     * dialog (which applies its changes only on OK); every other tool waits for the dialog to close (McpServer).
+     */
+    public static final java.util.Set<String> READS_ONLY = java.util.Set.of("getContext", "getModel", "getComponent",
+        "checkSyntax", "exportNet", "getGuide", "getQueryOptions", "getTrace", "getVerificationResults", "getSimulationState",
+        "exportTrace");
+
     /** {@code tool}, refused first when it is one of {@link #NEED_THE_NET_SHOWN} and its net is not shown. */
     private static Tool onScreen(Workspace workspace, Tool tool) {
         if (!NEED_THE_NET_SHOWN.contains(tool.name())) return tool;
@@ -148,7 +156,9 @@ public final class ToolCatalog {
             + "(share). Before you build a net or change its layout, read getGuide topic=layout. Editing answers end with layout warnings where a label "
             + "(a name, or an arc's weight, interval or expression) or an element is outside the canvas (left of or above its "
             + "edge, so not shown), a label overlaps an arc, an element or another label, or an annotation note is partly "
-            + "outside the canvas or covers an element or a name label; fix them. improveLayout gives a first arrangement to refine. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "outside the canvas or covers an element or a name label; fix them. improveLayout gives a first arrangement to refine. While TAPAAL shows a dialog (the user may be "
+            + "choosing a file), tools that change something wait until it closes, for up to a minute; reading tools answer at once. "
+            + "Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }

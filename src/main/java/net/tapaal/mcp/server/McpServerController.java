@@ -67,6 +67,7 @@ public final class McpServerController {
         } catch (BindException e) {
             throw new PortInUseException(port, e);
         }
+        s.readsOnly = tool -> ToolCatalog.READS_ONLY.contains(tool.name()); // these run while TAPAAL shows a dialog
         // a call of a chat conversation that has ended is refused before any tool runs, also one reading no net
         s.conversationCheck = key -> {
             try {

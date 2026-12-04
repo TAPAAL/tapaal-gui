@@ -256,8 +256,8 @@ public final class TraceFiles {
      */
     static String load(PetriNetTab tab, Prepared prepared, String traceName, boolean replace) throws ToolException {
         if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.notSimulating("importTrace"));
-        String dialog = McpServer.visibleModalDialogTitle();
-        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        String dialog = McpServer.visibleModalDialog();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a " + dialog + ". Close it and try again.");
         SimulatingTools.checkNoRandomSimulation();
         Animator animator = tab.getAnimator();
         // The engine may have stopped meanwhile; TAPAAL would then show an error dialog.
