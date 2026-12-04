@@ -213,10 +213,55 @@ public final class AgentSideArea extends JPanel {
         private int pressedX;
         private int pressedWidth;
         private boolean hover;
+        /** The window's tabs, once found, watched so the dots follow the shown net. */
+        private javax.swing.JTabbedPane watchedTabs;
 
         @Override
         protected void paintComponent(java.awt.Graphics g) {
-            net.tapaal.swinghelpers.GripDivider.paint(g, getWidth(), getHeight(), hover);
+            net.tapaal.swinghelpers.GripDivider.paint(g, getWidth(), getHeight(), hover, dotsAt());
+        }
+
+        /**
+         * Where the dots go: level with those of the divider between the shown net's side panels and its canvas, which
+         * spans the net below the tab bar; halfway down this edge when no net is shown.
+         */
+        int dotsAt() {
+            java.awt.Component net = shownNet();
+            if (net != null && net.isShowing() && isShowing()) {
+                int middle = javax.swing.SwingUtilities.convertPoint(net, 0, net.getHeight() / 2, this).y;
+                if (middle > 10 && middle < getHeight() - 10) return middle;
+            }
+            return getHeight() / 2;
+        }
+
+        /** The net tab shown in the window's tabs, or null. */
+        private java.awt.Component shownNet() {
+            javax.swing.JRootPane root = javax.swing.SwingUtilities.getRootPane(this);
+            javax.swing.JTabbedPane tabs = root == null ? null : findTabs(root.getContentPane());
+            if (tabs != null && tabs != watchedTabs) {
+                watchedTabs = tabs;
+                // the tab bar appears with the first net, and nets have other sizes: draw the dots again then
+                tabs.addComponentListener(new java.awt.event.ComponentAdapter() {
+                    @Override
+                    public void componentResized(java.awt.event.ComponentEvent e) {
+                        repaint();
+                    }
+                });
+                tabs.addChangeListener(e -> repaint());
+            }
+            return tabs == null ? null : tabs.getSelectedComponent();
+        }
+
+        private javax.swing.JTabbedPane findTabs(java.awt.Container in) {
+            for (java.awt.Component c : in.getComponents()) {
+                if (c == AgentSideArea.this) continue;
+                if (c instanceof javax.swing.JTabbedPane t) return t;
+                if (c instanceof java.awt.Container inner) {
+                    javax.swing.JTabbedPane found = findTabs(inner);
+                    if (found != null) return found;
+                }
+            }
+            return null;
         }
 
         Grip() {

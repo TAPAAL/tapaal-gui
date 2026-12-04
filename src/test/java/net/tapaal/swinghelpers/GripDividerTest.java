@@ -1,5 +1,6 @@
 package net.tapaal.swinghelpers;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,5 +38,15 @@ class GripDividerTest {
             // a grip dot in the middle differs from the background at the top
             assertNotEquals(image.getRGB(0, 2), image.getRGB(2, 100), "the grip dots are drawn in the middle");
         });
+    }
+
+    @Test
+    void theDotsCanBeCentredElsewhereToLineUpWithAnotherGrip() {
+        BufferedImage image = new BufferedImage(8, 200, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = image.createGraphics();
+        GripDivider.paint(g, 8, 200, false, 60);
+        g.dispose();
+        assertNotEquals(0, image.getRGB(2, 60), "a dot at the given height");
+        assertEquals(0, image.getRGB(2, 100), "none halfway down");
     }
 }

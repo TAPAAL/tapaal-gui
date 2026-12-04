@@ -16,8 +16,13 @@ import javax.swing.plaf.basic.BasicSplitPaneUI;
 public final class GripDivider {
     private GripDivider() {}
 
-    /** Paints the grip into a {@code width} × {@code height} area, its line in the middle. */
+    /** Paints the grip into a {@code width} × {@code height} area, its line in the middle and its dots halfway down. */
     public static void paint(Graphics g, int width, int height, boolean hover) {
+        paint(g, width, height, hover, height / 2);
+    }
+
+    /** As {@link #paint(Graphics, int, int, boolean)}, with the dots centred at {@code middle}. */
+    public static void paint(Graphics g, int width, int height, boolean hover, int middle) {
         Color line = UIManager.getColor("Separator.foreground");
         if (line == null) line = Color.GRAY;
         Color dots = hover ? line.darker().darker() : line.darker();
@@ -25,7 +30,6 @@ public final class GripDivider {
         g.setColor(hover ? line.darker() : line);
         g.drawLine(x, 0, x, height);
         g.setColor(dots);
-        int middle = height / 2;
         for (int i = -2; i <= 2; i++) g.fillRect(x - 2, middle + i * 5 - 1, 2, 2);
         for (int i = -2; i <= 2; i++) g.fillRect(x + 1, middle + i * 5 - 1, 2, 2);
     }
