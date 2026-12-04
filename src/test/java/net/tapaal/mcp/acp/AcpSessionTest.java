@@ -37,8 +37,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The chat panel's ACP client against {@link FakeAcpAgent}, a scripted agent started as a process of its own with this
  * JVM's java. No real agent and no network. Each test ends the agent it started.
  */
-@Timeout(60)
+@Timeout(180)
 class AcpSessionTest {
+    /**
+     * How long a test waits for what the fake agent does. Each fake agent is a JVM of its own, which may take long to
+     * start on a loaded machine (a full build, CI): the waits are for conditions, so a generous limit costs nothing.
+     */
+    private static final long WAIT_MILLIS = 90_000;
     private static final String TOKEN = "TEST-SECRET-TOKEN-4711";
     private static final String URL = "http://127.0.0.1:7347/mcp";
 
@@ -101,11 +106,11 @@ class AcpSessionTest {
 
     /** Runs on the events thread, where the session and its model live. */
     private <T> T on(Callable<T> task) throws Exception {
-        return events.submit(task).get(30, TimeUnit.SECONDS);
+        return events.submit(task).get(WAIT_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     private void await(String what, Callable<Boolean> condition) throws Exception {
-        long end = System.currentTimeMillis() + 30_000;
+        long end = System.currentTimeMillis() + WAIT_MILLIS;
         while (System.currentTimeMillis() < end) {
             if (on(condition)) return;
             Thread.sleep(20);
@@ -162,7 +167,7 @@ class AcpSessionTest {
     }
 
     private void awaitReceived(String what, Predicate<Map<String, Object>> match) throws Exception {
-        long end = System.currentTimeMillis() + 30_000;
+        long end = System.currentTimeMillis() + WAIT_MILLIS;
         while (System.currentTimeMillis() < end) {
             if (received().stream().anyMatch(match)) return;
             Thread.sleep(20);
@@ -777,7 +782,7 @@ class AcpSessionTest {
 
     /** Waits until the process (one this test's agent started) is gone. */
     private static void awaitGone(long pid) throws Exception {
-        long end = System.currentTimeMillis() + 15_000;
+        long end = System.currentTimeMillis() + WAIT_MILLIS;
         while (System.currentTimeMillis() < end) {
             Optional<ProcessHandle> p = ProcessHandle.of(pid);
             if (p.isEmpty() || !p.get().isAlive()) return;

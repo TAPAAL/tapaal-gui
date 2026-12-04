@@ -70,7 +70,14 @@ import java.util.regex.Pattern;
  */
 public final class SimulatingTools {
     public static final String GROUP = "simulating";
-    public static final String NOT_SIMULATING = "The net is not in simulation mode; call startSimulation first.";
+    /** The start of the description of every tool that needs simulation mode. */
+    static final String NEEDS_SIMULATION = "Needs simulation mode (call startSimulation first). ";
+
+    /** The refusal of {@code tool}, which needs simulation mode, in the editor. */
+    public static String notSimulating(String tool) {
+        return "TAPAAL is in editing mode, not simulation mode: call startSimulation first, then " + tool + " again. "
+            + "(To load a stored trace, importTrace starts simulation mode by itself.)";
+    }
     /** Who stops a simulation: said in stopSimulation's description and the server's instructions. */
     public static final String STOP_RULE = "Stop a simulation you started when you are done; ask the user before stopping one they "
         + "started (stopping discards the run).";
@@ -114,7 +121,7 @@ public final class SimulatingTools {
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
                 ThreadMark.EDT, args -> onTab(workspace, SimulatingTools::stopSimulation)),
             new Tool("fire", GROUP,
-                "Fires a transition in the simulator, optionally after letting time pass (delay). Uses the token choice set by "
+                NEEDS_SIMULATION + "Fires a transition in the simulator, optionally after letting time pass (delay). Uses the token choice set by "
                     + "startSimulation, or in a timed net without colors the tokens you choose, as TAPAAL's manual token choice "
                     + "does: tokens gives, per input place, the ages of the tokens to consume at the moment of firing (after the "
                     + "delay), as many as the arc's weight; places left out use the token choice. In a colored net give the binding "
@@ -132,15 +139,15 @@ public final class SimulatingTools {
                     + "or Component.Name), as their ages when the transition fires, like {\\\"P1\\\": [2.5]}; places left out use the "
                     + "token choice.\"}}, "
                     + "\"required\": [\"transition\"], \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> fire(tab, args))),
+                ThreadMark.EDT, args -> onSimulatingTab(workspace, "fire", (tab, header) -> fire(tab, args))),
             new Tool("delay", GROUP,
-                "Lets time pass in the simulator (timed nets). Refused when an age invariant or an enabled urgent transition "
+                NEEDS_SIMULATION + "Lets time pass in the simulator (timed nets). Refused when an age invariant or an enabled urgent transition "
                     + "forbids it; the answer then says how much time can pass. Answers with the new state.",
                 "{\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"number\", \"minimum\": 0, \"description\": "
                     + "\"Time units to let pass.\"}}, \"required\": [\"amount\"], \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> delay(tab, decimal(args.get("amount"))))),
+                ThreadMark.EDT, args -> onSimulatingTab(workspace, "delay", (tab, header) -> delay(tab, decimal(args.get("amount"))))),
             new Tool("randomSteps", GROUP,
-                "Takes random steps like TAPAAL's random simulation: each step picks a random transition that is enabled now or "
+                NEEDS_SIMULATION + "Takes random steps like TAPAAL's random simulation: each step picks a random transition that is enabled now or "
                     + "after some delay, lets a random time within its window pass (at most maxDelay) and fires it. The user sees "
                     + "each step as it is taken. Stops early at a deadlock, or when the user leaves simulation mode or simulates by "
                     + "hand meanwhile. Answers with the steps taken and the final state.",
@@ -150,7 +157,7 @@ public final class SimulatingTools {
                     + "\"required\": [\"count\"], \"additionalProperties\": false}",
                 ThreadMark.ENGINE, args -> randomSteps(workspace, args)),
             new Tool("goToStep", GROUP,
-                "Goes to a step of the simulation history (0 = the initial marking), back or forward, as clicking it in the "
+                NEEDS_SIMULATION + "Goes to a step of the simulation history (0 = the initial marking), back or forward, as clicking it in the "
                     + "simulator's history does; with a loaded trace, forward follows the trace, and past its listed steps continues a "
                     + "trace that repeats a loop or delays forever. With several loaded traces (a HyperLTL query's, one per trace "
                     + "of the query), traceName shows another of them, as the simulator's \"Select a trace\" box does (first, then "
@@ -158,18 +165,18 @@ public final class SimulatingTools {
                 "{\"type\": \"object\", \"properties\": {\"step\": {\"type\": \"integer\", \"minimum\": 0, \"description\": "
                     + "\"The step to go to.\"}, \"traceName\": {\"type\": \"string\", \"description\": \"The loaded trace to show "
                     + "(like T2), when several are loaded.\"}}, \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> goToStepOrTrace(tab, args))),
+                ThreadMark.EDT, args -> onSimulatingTab(workspace, "goToStep", (tab, header) -> goToStepOrTrace(tab, args))),
             new Tool("getSimulationState", GROUP,
-                "The simulator's current state: the step and global time, the marking (token ages; colors), the transitions "
+                NEEDS_SIMULATION + "The simulator's current state: the step and global time, the marking (token ages; colors), the transitions "
                     + "enabled now (colored: with valid bindings) and after a delay, how much time can pass, whether a loaded "
                     + "trace continues ahead, and the last steps of the history. Read it again after the user may have simulated by hand.",
                 "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}",
-                ThreadMark.EDT, args -> onSimulatingTab(workspace, (tab, header) -> new SimulationText(tab).state()))
+                ThreadMark.EDT, args -> onSimulatingTab(workspace, "getSimulationState", (tab, header) -> new SimulationText(tab).state()))
         );
     }
 
     @FunctionalInterface
-    private interface TabCall {
+    interface TabCall {
         String call(PetriNetTab tab, String header) throws ToolException;
     }
 
@@ -188,9 +195,9 @@ public final class SimulatingTools {
         }
     }
 
-    private static ToolResult onSimulatingTab(Workspace workspace, TabCall call) throws ToolException {
+    private static ToolResult onSimulatingTab(Workspace workspace, String tool, TabCall call) throws ToolException {
         return onTab(workspace, (tab, header) -> {
-            if (!tab.isInAnimationMode()) throw new ToolException(NOT_SIMULATING);
+            if (!tab.isInAnimationMode()) throw new ToolException(notSimulating(tool));
             return call.call(tab, header);
         });
     }
@@ -202,6 +209,15 @@ public final class SimulatingTools {
     // ---- startSimulation / stopSimulation ----
 
     private static ToolResult startSimulation(Workspace workspace, Supplier<TraceSource> traces, Map<String, Object> args) throws ToolException {
+        return startable(workspace, "startSimulation", (tab, header) -> start(tab, traces.get(), args));
+    }
+
+    /**
+     * Runs {@code body} on the EDT on the selected tab, after the checks of entering simulation mode as startSimulation
+     * makes them (the refusals of {@link #checkStartable}, and for a colored net in the editor whether TAPAAL's engine can
+     * simulate it, which is checked off the EDT); {@code body} may then enter simulation mode with {@link #start}.
+     */
+    private static ToolResult startable(Workspace workspace, String tool, TabCall body) throws ToolException {
         AtomicReference<PetriNetTab> selected = new AtomicReference<>();
         boolean needsEngine = onEdt(() -> {
             PetriNetTab tab = workspace.selectedTab();
@@ -226,13 +242,31 @@ public final class SimulatingTools {
         return onEdt(() -> {
             PetriNetTab tab = workspace.selectedTab();
             String header = header(tab);
-            if (tab != selected.get()) throw new ToolException(header + "The user selected another tab meanwhile; call startSimulation again.");
-            workspace.requireShown("startSimulation"); // the user may have switched to another net meanwhile
+            if (tab != selected.get()) throw new ToolException(header + "The user selected another tab meanwhile; call " + tool + " again.");
+            workspace.requireShown(tool); // the user may have switched to another net meanwhile
             try {
                 checkStartable(tab);
-                return ToolResult.ok(header + start(tab, traces.get(), args));
+                return ToolResult.ok(header + body.call(tab, header));
             } catch (ToolException e) {
                 throw new ToolException(header + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * For importTrace: {@code load} runs in simulation mode. In the editor, TAPAAL first enters it as startSimulation
+     * does (with its checks), and leaves it again when {@code load} is refused, so that nothing changed.
+     */
+    static ToolResult inSimulationMode(Workspace workspace, String tool, TabCall load) throws ToolException {
+        return startable(workspace, tool, (tab, header) -> {
+            if (tab.isInAnimationMode()) return load.call(tab, header);
+            start(tab, null, Map.of());
+            try {
+                String loaded = load.call(tab, header);
+                return "Switched to simulation mode and " + Character.toLowerCase(loaded.charAt(0)) + loaded.substring(1);
+            } catch (ToolException | RuntimeException e) {
+                if (tab.isInAnimationMode()) tab.toggleAnimationMode(); // back to the editor, as it was
+                throw e;
             }
         });
     }
@@ -1199,7 +1233,7 @@ public final class SimulatingTools {
         RandomRun run = onEdt(() -> {
             PetriNetTab tab = workspace.selectedTab();
             try {
-                if (!tab.isInAnimationMode()) throw new ToolException(NOT_SIMULATING);
+                if (!tab.isInAnimationMode()) throw new ToolException(notSimulating("randomSteps"));
                 Animator animator = tab.getAnimator();
                 if (animator.getTrace() != null || animator.isDisplayingUntimedTrace()) {
                     throw new ToolException("A trace is loaded, and random steps would leave it (TAPAAL would ask the user to discard it). "

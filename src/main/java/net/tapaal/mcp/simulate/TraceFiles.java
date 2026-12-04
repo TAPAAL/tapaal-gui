@@ -76,7 +76,8 @@ public final class TraceFiles {
             new Tool("importTrace", SimulatingTools.GROUP,
                 "Loads a trace in TAPAAL's trace file format into the simulator, as the simulator's Import trace does: give the "
                     + "file's text as text (e.g. from exportTrace), or path (an absolute path of a .trc file; it is only read, at "
-                    + "most " + ReadFile.MAX_BYTES + " bytes). Needs simulation mode (startSimulation). A trace that does not "
+                    + "most " + ReadFile.MAX_BYTES + " bytes). In the editor it first enters simulation mode, as startSimulation does, "
+                    + "and leaves it again when the trace is refused. A trace that does not "
                     + "parse or does not fit the net (a transition or place it does not have, a step that cannot happen) is "
                     + "refused with the reason, and nothing changes (the steps of a colored trace are checked by TAPAAL's engine "
                     + "only while they are loaded; one that does not fit then ends the simulation). Refused while TAPAAL's own "
@@ -107,17 +108,12 @@ public final class TraceFiles {
                     }
                     String content = path != null ? read : text;
                     ToolException refusal = early;
-                    return OnEdt.call(() -> {
-                        workspace.requireShown("importTrace"); // the user may have switched to another net while it was read
-                        PetriNetTab tab = workspace.selectedTab();
-                        String header = header(tab);
-                        try {
-                            if (refusal != null) throw refusal;
-                            return ToolResult.ok(header + importTrace(tab, content, path, traceName));
-                        } catch (ToolException e) {
-                            throw new ToolException(header + e.getMessage());
-                        }
-                    });
+                    if (refusal != null) {
+                        // refused before anything changes, also before entering simulation mode
+                        throw OnEdt.call(() -> new ToolException(header(workspace.selectedTab()) + refusal.getMessage()));
+                    }
+                    // in the editor, it enters simulation mode first, and leaves it again when the trace is refused
+                    return SimulatingTools.inSimulationMode(workspace, "importTrace", (tab, header) -> importTrace(tab, content, path, traceName));
                 })
         );
     }
@@ -138,8 +134,8 @@ public final class TraceFiles {
         if (query == null) {
             if (runId != null) throw new ToolException("runId needs query: the query whose trace to export.");
             if (!tab.isInAnimationMode()) {
-                throw new ToolException("The net is not in simulation mode, so there is no simulator trace; call startSimulation "
-                    + "first, or give query to export a verification trace.");
+                throw new ToolException("TAPAAL is in editing mode, not simulation mode, so there is no simulator trace: call "
+                    + "startSimulation first, then exportTrace again, or give query to export a verification trace.");
             }
             // As TAPAAL's Export trace: the loaded traces by name while one of them is shown, else the history.
             traces.putAll(TraceImportExport.simulatorTraces(animator));
@@ -210,7 +206,7 @@ public final class TraceFiles {
 
     /** @param traceName of a file with several traces, the one to show first; null for the first, as TAPAAL */
     static String importTrace(PetriNetTab tab, String text, String path, String traceName) throws ToolException {
-        if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.NOT_SIMULATING);
+        if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.notSimulating("importTrace"));
         String dialog = McpServer.visibleModalDialogTitle();
         if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
         SimulatingTools.checkNoRandomSimulation();

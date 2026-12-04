@@ -129,7 +129,8 @@ class TraceFilesTest {
     void anExportedTraceImportsBackToTheSameSteps() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         Tools t = new Tools(tab, null);
-        assertTrue(t.refused("exportTrace", Map.of()).contains("not in simulation mode"));
+        assertTrue(t.refused("exportTrace", Map.of()).contains("TAPAAL is in editing mode, not simulation mode, so there is no "
+            + "simulator trace: call startSimulation first, then exportTrace again"));
         simulateIntroExample(t);
         List<String> simulated = t.history();
         assertEquals(8, simulated.size(), simulated.toString());
@@ -155,6 +156,22 @@ class TraceFilesTest {
     }
 
     @Test
+    void importTraceInTheEditorStartsSimulationModeItself() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        simulateIntroExample(t);
+        String text = traceText(t.ok("exportTrace", Map.of()));
+        t.ok("stopSimulation", Map.of());
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+
+        String imported = t.ok("importTrace", args("text", text));
+        assertTrue(imported.contains("Switched to simulation mode and imported a trace of 8 steps from the text"), imported);
+        assertTrue(TestTabs.onEdt(tab::isInAnimationMode), "it ends in simulation mode, with the trace");
+        assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
+        t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
     void aMalformedTraceOrOneOfAnotherNetIsRefusedAndNothingChanges(@TempDir Path dir) throws Exception {
         PetriNetTab intro = TestTabs.load("intro-example.tapn");
         Tools source = new Tools(intro, null);
@@ -164,7 +181,11 @@ class TraceFilesTest {
 
         PetriNetTab other = TestTabs.load("producer-consumer.tapn");
         Tools t = new Tools(other, null);
-        assertTrue(t.refused("importTrace", args("text", introTrace)).endsWith(SimulatingTools.NOT_SIMULATING));
+        String inTheEditor = t.refused("importTrace", args("text", introTrace));
+        assertTrue(inTheEditor.contains("The trace does not belong to this net"), inTheEditor);
+        assertFalse(TestTabs.onEdt(other::isInAnimationMode), "a refused trace leaves the editor as it was");
+        assertTrue(t.refused("importTrace", args("text", "this is not a trace")).contains("TAPAAL finds no trace in the text"));
+        assertFalse(TestTabs.onEdt(other::isInAnimationMode));
         t.ok("startSimulation", Map.of());
         List<String> before = t.history();
 

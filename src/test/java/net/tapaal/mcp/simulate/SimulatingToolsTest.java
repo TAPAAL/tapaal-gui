@@ -114,8 +114,9 @@ class SimulatingToolsTest {
     void introExampleFireDelayUrgencyAndHistory() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         Sim sim = new Sim(tab, null);
-        assertTrue(sim.refused("fire", args("transition", "T0")).endsWith(SimulatingTools.NOT_SIMULATING));
-        assertTrue(sim.refused("getSimulationState", Map.of()).endsWith(SimulatingTools.NOT_SIMULATING));
+        assertTrue(sim.refused("fire", args("transition", "T0")).endsWith("TAPAAL is in editing mode, not simulation mode: call "
+            + "startSimulation first, then fire again. (To load a stored trace, importTrace starts simulation mode by itself.)"));
+        assertTrue(sim.refused("getSimulationState", Map.of()).endsWith(SimulatingTools.notSimulating("getSimulationState")));
 
         String started = sim.ok("startSimulation", Map.of());
         assertTrue(TestTabs.onEdt(tab::isInAnimationMode));

@@ -134,7 +134,10 @@ tools are in [`VerifyingTools`](../src/main/java/net/tapaal/mcp/verify/Verifying
 [`SimulatingTools`](../src/main/java/net/tapaal/mcp/simulate/SimulatingTools.java) drives the tab's `Animator` as the
 simulator's controls do, and refuses whatever would open a dialog.
 [`SimulationText`](../src/main/java/net/tapaal/mcp/simulate/SimulationText.java) is the live state as text.
-[`TraceFiles`](../src/main/java/net/tapaal/mcp/simulate/TraceFiles.java) is `exportTrace` (as text) and `importTrace`.
+[`TraceFiles`](../src/main/java/net/tapaal/mcp/simulate/TraceFiles.java) is `exportTrace` (as text) and `importTrace`, which in
+the editor enters simulation mode first through startSimulation's own checks and code (`SimulatingTools.inSimulationMode`)
+and leaves it again when the trace is refused. The other simulation tools refuse in the editor with a message that
+names them and points to startSimulation (and to importTrace for a stored trace).
 
 ### explain
 

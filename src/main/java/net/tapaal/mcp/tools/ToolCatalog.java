@@ -135,7 +135,7 @@ public final class ToolCatalog {
             + "started, and edits are refused while it runs; batchVerify verifies the queries of model files as TAPAAL's batch "
             + "processing does. To show the user how the net behaves, drive TAPAAL's simulator: start with startSimulation (optionally "
             + "loading a verified query's trace), then fire, delay, randomSteps and goToStep while the user watches, and "
-            + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one. Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
+            + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one (entering simulation mode itself when needed). Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
             + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
             + "the window or bring an element into view. When you build or lay out a net, make the drawing easy to read: "
