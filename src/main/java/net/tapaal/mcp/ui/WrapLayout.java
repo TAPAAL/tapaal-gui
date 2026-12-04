@@ -24,6 +24,8 @@ final class WrapLayout extends FlowLayout {
      * the height asked for was for another width, and the container is revalidated once to ask again.
      */
     private int preferredFor = -1;
+    /** The width and height a new layout was last asked for, so it is asked once for each and the layout settles. */
+    private long lastAsked = Long.MIN_VALUE;
 
     /**
      * @param spring a component (of no width) that pushes the components after it to the right, or null
@@ -138,9 +140,12 @@ final class WrapLayout extends FlowLayout {
                 }
                 y += line.height() + getVgap();
             }
-            // The height asked for was worked out at another width: ask again for this one.
+            // The lines do not fit the height the container was given (worked out at another width, or before a
+            // component's size changed): ask again, once for each width and height, so that it settles.
             int needed = y - (lines.isEmpty() ? 0 : getVgap()) + in.bottom;
-            if (maxWidth != preferredFor && needed != target.getHeight() && target instanceof javax.swing.JComponent jc) {
+            long attempt = ((long) maxWidth << 32) ^ (needed & 0xffffffffL);
+            if (needed != target.getHeight() && attempt != lastAsked && target instanceof javax.swing.JComponent jc) {
+                lastAsked = attempt;
                 preferredFor = maxWidth;
                 SwingUtilities.invokeLater(jc::revalidate);
             }
