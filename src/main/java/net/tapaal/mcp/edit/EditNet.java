@@ -210,7 +210,8 @@ public final class EditNet {
         + "(false = the environment's). Refer to elements by id (p12, t4, s2, a7, c1, notes n4), by unique name, or by Component.Name; new elements can "
         + "take an \"as\" name (not shaped like an id: src, not p0) that later operations in the same call can use. component defaults to the component shown "
         + "on the canvas. Layout fields of update: showName (place, transition: show or hide its name, as the editor's \"Show name\"), "
-        + "nameOffsetX/nameOffsetY (where the name label is, relative to the element's (x, y); default -5, 35; on an arc, "
+        + "nameOffsetX/nameOffsetY (where the name label is, relative to the element's (x, y); a new place's or transition's label "
+        + "without them goes centred below or above it, whichever has more room, a few pixels away; on an arc, "
         + "where its interval/weight label is, relative to the arc's middle; default 0, 0), angle (transition: 0, 45, 90, ..., 315, "
         + "turned as the editor's Rotate does), bends (arc: the whole list of its intermediate points [{x, y, curved?}] "
         + "from source to target, replacing the old ones; [] makes it straight; to add or remove one, give the list getComponent "
@@ -349,6 +350,8 @@ public final class EditNet {
     /** New places and transitions without x and y, with the element given as near (or null), placed at the end. */
     private final Map<PlaceTransitionObject, PlaceTransitionObject> toPlace = new LinkedHashMap<>();
     private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
+    /** New places and transitions whose name label is placed at the end (no update of this call gave its offset). */
+    private final Map<PlaceTransitionObject, Template> newLabels = new LinkedHashMap<>();
     /** New notes without x and y, placed at the end below the drawing of their component. */
     private final List<AnnotationNote> notesToPlace = new ArrayList<>();
 
@@ -409,6 +412,7 @@ public final class EditNet {
             }
         }
         placeNewElements();
+        placeNewLabels();
         reportRewrittenQueries(queriesBefore);
         IdSource ids = tx.ids();
         for (Supplier<String> line : report) {
@@ -894,6 +898,20 @@ public final class EditNet {
         object.updateOnMoveOrZoom();
     }
 
+    /**
+     * Puts the name labels of the new places and transitions (but those an update gave an offset) below or above them, as
+     * improveLayout does, once all are where they end up.
+     */
+    private void placeNewLabels() {
+        Map<Template, List<PlaceTransitionObject>> byTemplate = new LinkedHashMap<>();
+        for (Map.Entry<PlaceTransitionObject, Template> entry : newLabels.entrySet()) {
+            byTemplate.computeIfAbsent(entry.getValue(), k -> new ArrayList<>()).add(entry.getKey());
+        }
+        for (Map.Entry<Template, List<PlaceTransitionObject>> entry : byTemplate.entrySet()) {
+            if (entry.getKey().guiModel() != null) LayeredLayout.placeNameLabels(tx, entry.getKey(), entry.getValue());
+        }
+    }
+
     /** Places the new elements without x and y: next to their placed neighbours (or near), else right of the component. */
     private void placeNewElements() {
         Set<PlaceTransitionObject> pending = new LinkedHashSet<>(toPlace.keySet());
@@ -1133,6 +1151,7 @@ public final class EditNet {
         if (ages != null) checkAges(place);
         List<String> colors = lensFields.placeColors(op, place);
         if (at == null) autoPlace(op, object, c);
+        newLabels.put(object, template(c));
 
         defineAs(op, place, c, place.name());
         String details = (tokens != null && tokens > 0 ? ", " + tokens + (tokens == 1 ? " token" : " tokens") : "")
@@ -1168,6 +1187,7 @@ public final class EditNet {
         }
         List<String> fields = lensFields.transitionFields(op, transition, true);
         if (at == null) autoPlace(op, object, c);
+        newLabels.put(object, template(c));
 
         defineAs(op, transition, c, transition.name());
         Supplier<String> position = at(object);
@@ -1463,8 +1483,15 @@ public final class EditNet {
         }
         if (LayoutFields.anyGiven(op, LayoutFields.NAME_LABEL)) {
             TimedArcPetriNet c = place instanceof LocalTimedPlace local ? local.model() : node.component();
-            layoutFields.nameLabel(op, placeObject(place, c), changes);
+            PlaceTransitionObject object = placeObject(place, c);
+            layoutFields.nameLabel(op, object, changes);
+            keepLabel(op, object);
         }
+    }
+
+    /** A new element whose label offset an update of this call gives keeps it: its label is not placed at the end. */
+    private void keepLabel(Map<?, ?> op, PlaceTransitionObject object) {
+        if (op.get("nameOffsetX") != null || op.get("nameOffsetY") != null) newLabels.remove(object);
     }
 
     private void move(Map<?, ?> op, PlaceTransitionObject object, List<String> changes) throws ToolException {
@@ -1518,7 +1545,10 @@ public final class EditNet {
         }
         if (element instanceof TimedTransition t) {
             layoutFields.angle(op, transitionObject(t), changes);
-            if (LayoutFields.anyGiven(op, LayoutFields.NAME_LABEL)) layoutFields.nameLabel(op, transitionObject(t), changes);
+            if (LayoutFields.anyGiven(op, LayoutFields.NAME_LABEL)) {
+                layoutFields.nameLabel(op, transitionObject(t), changes);
+                keepLabel(op, transitionObject(t));
+            }
         }
     }
 

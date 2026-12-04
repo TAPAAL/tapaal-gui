@@ -22,6 +22,7 @@ import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
@@ -70,8 +71,13 @@ public final class LayeredLayout {
     static final int ARC_LABEL_CLEARANCE = 3;
     /** How far along its arc an arc's label is tried away from the midpoint. */
     private static final int[] ARC_LABEL_SHIFTS = {20, 40};
-    /** Around a label, how far what is nearby is counted, to put an arc's label on the side of its arc with less on it. */
-    private static final int ARC_LABEL_ROOM = 10;
+    /**
+     * Around a label, how far what is nearby is counted, to put a label on the side with more room: an arc's label on the
+     * side of its arc with less on it, a name label below or above its element.
+     */
+    private static final int LABEL_ROOM = 10;
+    /** How far the nearest thing to a name label is looked for, to tell which of two spots has more room. */
+    private static final int LABEL_REACH = 30;
     /** How far elements and arcs keep from a note, so that labels fit between. */
     static final int NOTE_CLEARANCE = 30;
     /** What a label over a note counts as, so that one goes there only when every other spot is over a note too. */
@@ -489,8 +495,9 @@ public final class LayeredLayout {
      * Places the labels of what could move (all, or the elements in {@code movable} and the arcs at them), in net order:
      * first each arc's label (weight, interval, expression), then each element's name label, on the first of a few spots
      * whose label overlaps no place or transition, no note, no arc, no label placed so far or kept, and is on the canvas;
-     * an arc's label also keeps {@link #ARC_LABEL_CLEARANCE} from its own arc, and a name label a gap from its element
-     * (see {@link #labelSpots}). When none is clear, the one with the fewest overlaps (the first of those), where a note
+     * an arc's label stays on TAPAAL's own spot (0, 0) when its arc does not run through it, and elsewhere keeps
+     * {@link #ARC_LABEL_CLEARANCE} from its arc; a name label goes below or above its element, a gap from it (see
+     * {@link #placeLabel(PlaceTransitionObject, Scene)}). When none is clear, the one with the fewest overlaps (the first of those), where a note
      * counts as {@link #NOTE_OVERLAP} overlaps. A hidden or empty label goes to the default spot. Notes stay where they
      * are. With {@code movable}, the other labels are kept, except those that now overlap a moved element or an arc at
      * one, and then those that overlap a label placed here: those are placed again too, the same way. Uses the geometry
@@ -504,10 +511,7 @@ public final class LayeredLayout {
         }
         Set<PlaceTransitionObject> placedNodes = Collections.newSetFromMap(new IdentityHashMap<>());
         for (PlaceTransitionObject o : nodes) if (movable == null || movable.contains(o)) placedNodes.add(o);
-        Scene scene = new Scene();
-        for (AnnotationNote note : guiModel.getLabels()) scene.addNote(LayoutWarnings.noteBox(note));
-        for (Arc arc : arcs) scene.addArc(arc, LayoutWarnings.path(arc));
-        for (PlaceTransitionObject o : nodes) scene.addBox(LayoutWarnings.body(o));
+        Scene scene = scene();
 
         // the kept labels, but those over a moved element or an arc at one, which are placed again
         Map<Object, Rectangle> kept = new IdentityHashMap<>();
@@ -544,6 +548,30 @@ public final class LayeredLayout {
         for (PlaceTransitionObject o : coveredNodes) placeLabel(o, scene);
     }
 
+    /** The notes, arcs, places and transitions, without labels. */
+    private Scene scene() {
+        Scene scene = new Scene();
+        for (AnnotationNote note : guiModel.getLabels()) scene.addNote(LayoutWarnings.noteBox(note));
+        for (Arc arc : guiModel.getArcs()) scene.addArc(arc, LayoutWarnings.path(arc));
+        for (PlaceTransitionObject o : nodes) scene.addBody(o, LayoutWarnings.body(o));
+        return scene;
+    }
+
+    /**
+     * Puts the name labels of {@code objects} (places and transitions an edit added) where improveLayout would (see
+     * {@link #placeLabel(PlaceTransitionObject, Scene)}), clear of everything else in {@code template}, which stays where
+     * it is. Each change is an executed command recorded in the transaction.
+     */
+    static void placeNameLabels(EditTransaction tx, Template template, Collection<PlaceTransitionObject> objects) {
+        LayeredLayout layout = new LayeredLayout(tx, template);
+        Set<PlaceTransitionObject> placing = Collections.newSetFromMap(new IdentityHashMap<>());
+        placing.addAll(objects);
+        Scene scene = layout.scene();
+        for (Arc arc : layout.guiModel.getArcs()) scene.addBox(LayoutWarnings.arcLabel(arc));
+        for (PlaceTransitionObject o : layout.nodes) if (!placing.contains(o)) scene.addBox(LayoutWarnings.nameLabel(o));
+        for (PlaceTransitionObject o : layout.nodes) if (placing.contains(o)) layout.placeLabel(o, scene);
+    }
+
     private static boolean overlapsAny(Rectangle label, List<Rectangle> others) {
         for (Rectangle other : others) if (other != null && label.intersects(other)) return true;
         return false;
@@ -555,9 +583,11 @@ public final class LayeredLayout {
         int[] best = {0, 0};
         Rectangle bestLabel = null;
         if (size != null) {
-            int fewest = Integer.MAX_VALUE;
             List<Point2D.Double> path = LayoutWarnings.path(arc);
-            for (List<int[]> group : arcLabelSpots(LayoutWarnings.middle(arc), size, gridSpacing())) {
+            // TAPAAL's own spot (0, 0) stays where its arc does not run through it and nothing else is under it
+            bestLabel = LayoutWarnings.arcLabel(arc, 0, 0);
+            int fewest = scene.overlaps(bestLabel, arc, -1) + (LayoutWarnings.crossesOwnArc(path, bestLabel) ? 1 : 0);
+            for (List<int[]> group : fewest == 0 ? List.<List<int[]>>of() : arcLabelSpots(LayoutWarnings.middle(arc), size, gridSpacing())) {
                 // in a group, of the clear spots the one with the least around it, then the nearest its arc
                 double[] bestInGroup = null;
                 for (int[] spot : group) {
@@ -570,9 +600,9 @@ public final class LayeredLayout {
                     }
                     if (overlaps > 0) continue;
                     Rectangle room = new Rectangle(label);
-                    room.grow(ARC_LABEL_ROOM, ARC_LABEL_ROOM);
-                    double[] rank = {scene.covers(room, arc, -1), distance(path, label)};
-                    if (bestInGroup == null || rank[0] < bestInGroup[0] || rank[0] == bestInGroup[0] && rank[1] < bestInGroup[1]) {
+                    room.grow(LABEL_ROOM, LABEL_ROOM);
+                    double[] rank = {scene.covers(room, arc, -1, null), distance(path, label)};
+                    if (bestInGroup == null || less(rank, bestInGroup)) {
                         bestInGroup = rank;
                         best = spot;
                         bestLabel = label;
@@ -588,22 +618,58 @@ public final class LayeredLayout {
         return bestLabel;
     }
 
-    /** Puts the element's name label on its best spot (see {@link #placeLabels}) and adds it to {@code scene}; returns it, or null. */
+    /**
+     * Puts the element's name label on its best spot (see {@link #placeLabels}) and adds it to {@code scene}; returns it,
+     * or null. Centred below or above the element, whichever has more room: on each side the clear spot with the best gap
+     * (see {@link #gapCost}; one touching or far does not count); of the two the better gap, then the one with less
+     * within {@link #LABEL_ROOM} of it, then the one whose nearest neighbour (within {@link #LABEL_REACH}) is further,
+     * then below. (With the grid at 15, a label below is 4 pixels away and one above 15, so above wins only where below
+     * is not clear.) Only when neither side has a clear spot, the first spot with the lowest cost of all.
+     */
     private Rectangle placeLabel(PlaceTransitionObject o, Scene scene) {
         Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
         int[] best = {Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y};
         Rectangle bestLabel = null;
         if (size != null) {
-            int lowest = Integer.MAX_VALUE;
-            for (int[] spot : labelSpots(size, gridSpacing())) {
-                Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
-                // an overlap weighs more than a gap out of bounds: a label touches or is far only where all else overlaps
-                int cost = 3 * scene.overlaps(label, null) + gapCost(LayoutWarnings.gap(label, o));
-                if (cost < lowest) {
-                    lowest = cost;
-                    best = spot;
-                    bestLabel = label;
-                    if (cost == 0) break;
+            List<List<int[]>> spots = labelSpots(size, gridSpacing());
+            Rectangle body = scene.body(o);
+            double[] bestRank = null;
+            for (List<int[]> side : spots.subList(0, 2)) {
+                int[] sideSpot = null;
+                Rectangle sideLabel = null;
+                int sideCost = 2;
+                for (int[] spot : side) {
+                    Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
+                    int cost = gapCost(LayoutWarnings.gap(label, o));
+                    if (cost < sideCost && scene.overlaps(label, null) == 0) {
+                        sideCost = cost;
+                        sideSpot = spot;
+                        sideLabel = label;
+                    }
+                }
+                if (sideSpot == null) continue;
+                Rectangle room = new Rectangle(sideLabel);
+                room.grow(LABEL_ROOM, LABEL_ROOM);
+                double[] rank = {sideCost, scene.covers(room, null, -1, body), -scene.nearest(sideLabel, body, LABEL_REACH)};
+                if (bestRank == null || less(rank, bestRank)) {
+                    bestRank = rank;
+                    best = sideSpot;
+                    bestLabel = sideLabel;
+                }
+            }
+            if (bestRank == null) {
+                int lowest = Integer.MAX_VALUE;
+                for (List<int[]> direction : spots) {
+                    for (int[] spot : direction) {
+                        Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
+                        // an overlap weighs more than a gap out of bounds: a label touches or is far only where all else overlaps
+                        int cost = 3 * scene.overlaps(label, null) + gapCost(LayoutWarnings.gap(label, o));
+                        if (cost < lowest) {
+                            lowest = cost;
+                            best = spot;
+                            bestLabel = label;
+                        }
+                    }
                 }
             }
             scene.addBox(bestLabel);
@@ -618,6 +684,12 @@ public final class LayeredLayout {
     private static int gapCost(double gap) {
         if (gap >= MIN_LABEL_GAP && gap <= MAX_LABEL_GAP) return 0;
         return gap >= LayoutWarnings.LABEL_TOUCH && gap <= LayoutWarnings.LABEL_FAR ? 1 : 2;
+    }
+
+    /** Whether {@code a} comes before {@code b}, comparing their first values, then the next, and so on. */
+    private static boolean less(double[] a, double[] b) {
+        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) return a[i] < b[i];
+        return false;
     }
 
     /** The grid's spacing when it is on (TAPAAL moves labels to its points), else 0. */
@@ -653,6 +725,7 @@ public final class LayeredLayout {
         private final Map<Long, List<Arc>> arcCells = new HashMap<>();
         private final Map<Arc, List<Point2D.Double>> paths = new IdentityHashMap<>();
         private final List<Rectangle> notes = new ArrayList<>();
+        private final Map<PlaceTransitionObject, Rectangle> bodies = new IdentityHashMap<>();
 
         void addNote(Rectangle r) {
             notes.add(r);
@@ -661,6 +734,15 @@ public final class LayeredLayout {
         void addBox(Rectangle r) {
             if (r == null) return;
             for (long c : cells(r)) boxes.computeIfAbsent(c, k -> new ArrayList<>()).add(r);
+        }
+
+        void addBody(PlaceTransitionObject o, Rectangle r) {
+            bodies.put(o, r);
+            addBox(r);
+        }
+
+        Rectangle body(PlaceTransitionObject o) {
+            return bodies.get(o);
         }
 
         void removeBox(Rectangle r) {
@@ -689,14 +771,24 @@ public final class LayeredLayout {
          * note it overlaps.
          */
         int overlaps(Rectangle label, Arc own) {
-            return (label.x < 0 || label.y < 0 ? 1 : 0) + covers(label, own, ARC_LABEL_CLEARANCE);
+            return overlaps(label, own, ARC_LABEL_CLEARANCE);
+        }
+
+        /** {@link #overlaps(Rectangle, Arc)}, the arc {@code own} counted as for {@link #covers}. */
+        int overlaps(Rectangle label, Arc own, int clearance) {
+            return (label.x < 0 || label.y < 0 ? 1 : 0) + covers(label, own, clearance, null);
+        }
+
+        int covers(Rectangle label, Arc own, int clearance) {
+            return covers(label, own, clearance, null);
         }
 
         /**
          * {@link #overlaps} but for being off the canvas: how much of the scene {@code label} lies on, the arc {@code own}
-         * counted when it comes within {@code clearance} of it, and left out when that is negative.
+         * counted when it comes within {@code clearance} of it, and left out when that is negative; the rectangle
+         * {@code ignore} (when not null) left out too.
          */
-        int covers(Rectangle label, Arc own, int clearance) {
+        int covers(Rectangle label, Arc own, int clearance, Rectangle ignore) {
             int count = 0;
             if (own != null && clearance >= 0) {
                 Rectangle around = new Rectangle(label);
@@ -708,13 +800,32 @@ public final class LayeredLayout {
             Set<Arc> seenArcs = Collections.newSetFromMap(new IdentityHashMap<>());
             for (long c : cells(label)) {
                 for (Rectangle r : boxes.getOrDefault(c, List.of())) {
-                    if (seenBoxes.add(r) && label.intersects(r)) count++;
+                    if (r != ignore && seenBoxes.add(r) && label.intersects(r)) count++;
                 }
                 for (Arc a : arcCells.getOrDefault(c, List.of())) {
                     if (a != own && seenArcs.add(a) && LayoutWarnings.crosses(paths.get(a), label)) count++;
                 }
             }
             return count;
+        }
+
+        /** Pixels from {@code label} to the nearest rectangle (but {@code ignore}), arc or note, or {@code reach} when none is nearer. */
+        double nearest(Rectangle label, Rectangle ignore, int reach) {
+            double nearest = reach;
+            Rectangle around = new Rectangle(label);
+            around.grow(reach, reach);
+            for (Rectangle note : notes) nearest = Math.min(nearest, gap(label, note));
+            for (long c : cells(around)) {
+                for (Rectangle r : boxes.getOrDefault(c, List.of())) if (r != ignore) nearest = Math.min(nearest, gap(label, r));
+                for (Arc a : arcCells.getOrDefault(c, List.of())) nearest = Math.min(nearest, distance(paths.get(a), label));
+            }
+            return nearest;
+        }
+
+        private static double gap(Rectangle a, Rectangle b) {
+            int dx = Math.max(0, Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width)));
+            int dy = Math.max(0, Math.max(b.y - (a.y + a.height), a.y - (b.y + b.height)));
+            return Math.hypot(dx, dy);
         }
 
         private static List<Long> cells(Rectangle r) {
@@ -732,9 +843,9 @@ public final class LayeredLayout {
 
     /**
      * Name offsets for an arc's label of {@code size} (relative to the arc's midpoint, where the label's right end and its
-     * top plus 12 are), in groups tried in turn: TAPAAL's default (0, 0); then beside the arc, {@link #ARC_LABEL_CLEARANCE}
-     * from it, on the side above it first (or left of an upright arc), then on the other; then the same moved along the
-     * arc by {@link #ARC_LABEL_SHIFTS} each way. With the grid on ({@code grid} its spacing), each spot beside the arc is
+     * top plus 12 are) for when TAPAAL's own spot (0, 0) is not clear, in groups tried in turn: beside the arc,
+     * {@link #ARC_LABEL_CLEARANCE} from it, on the side above it first (or left of an upright arc), then on the other; then
+     * the same moved along the arc by {@link #ARC_LABEL_SHIFTS} each way. With the grid on ({@code grid} its spacing), each spot beside the arc is
      * also tried half a grid and a grid further out, as the grid moves the label to its nearest point.
      */
     private static List<List<int[]>> arcLabelSpots(LayoutWarnings.Middle middle, Dimension size, int grid) {
@@ -750,7 +861,6 @@ public final class LayeredLayout {
         int midX = (int) middle.point().x;
         int midY = (int) middle.point().y;
         List<List<int[]>> groups = new ArrayList<>();
-        groups.add(List.<int[]>of(new int[]{0, 0}));
         List<Integer> shifts = new ArrayList<>(List.of(0));
         for (int shift : ARC_LABEL_SHIFTS) {
             shifts.add(shift);
@@ -780,9 +890,9 @@ public final class LayeredLayout {
      * of the square with the grid off and 1 with it on (at 15), so it touches. Each spot is also tried further out on each
      * axis it lies away on: by a grid when the grid is on ({@code grid} its spacing), as the grid moves the label to its
      * nearest point, which may touch the element; by {@link #MAX_LABEL_GAP} when it is off, for a label crowded out of
-     * the near spots.
+     * the near spots. One list per direction, in that order.
      */
-    private static List<int[]> labelSpots(Dimension size, int grid) {
+    private static List<List<int[]>> labelSpots(Dimension size, int grid) {
         int anchor = Constants.NAMELABEL_OFFSET;
         int side = Constants.PLACE_TRANSITION_HEIGHT;
         // the box (LayoutWarnings.box) with offset (x, y) is [x - width + 1, x - 1) by [y - anchor + 1, y - anchor + height - 1)
@@ -790,14 +900,16 @@ public final class LayeredLayout {
         int centredY = side / 2 + anchor - size.height / 2;
         int[][] directions = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
         int[] pushes = {0, grid > 0 ? grid : MAX_LABEL_GAP};
-        List<int[]> spots = new ArrayList<>();
+        List<List<int[]>> spots = new ArrayList<>();
         for (int[] d : directions) {
+            List<int[]> direction = new ArrayList<>();
+            spots.add(direction);
             int gap = d[0] != 0 && d[1] != 0 ? CORNER_GAP : LABEL_GAP;
             for (int pushX : d[0] == 0 ? new int[]{0} : pushes) {
                 for (int pushY : d[1] == 0 ? new int[]{0} : pushes) {
                     int x = d[0] == 0 ? centredX : d[0] < 0 ? 1 - gap - pushX : side + gap + pushX + size.width - 1;
                     int y = d[1] == 0 ? centredY : d[1] < 0 ? anchor + 1 - size.height - gap - pushY : side + gap + pushY + anchor - 1;
-                    spots.add(new int[]{x, y});
+                    direction.add(new int[]{x, y});
                 }
             }
         }

@@ -73,8 +73,10 @@ The examples are left to right and give (x, y) of the top-left corners.
 
 - A name label's default position is (-5, 35) from the element's (x, y): beside its lower left corner, ending 5 pixels
   left of it. It is the most common position in the example nets, but with the grid on TAPAAL moves it onto the element's
-  edge, so `improveLayout` puts a name label centred below its element instead. Where a label would overlap something,
-  move it to the side where there is room, consistently for alike elements.
+  edge. So `improveLayout`, and `editNet` for a new place or transition given no nameOffsetX or nameOffsetY, put a name
+  label centred below or above its element, whichever has more room; beside it or at a corner only when both are taken.
+  An offset you give is kept. Where a label would overlap something, move it to the side where there is room,
+  consistently for alike elements.
 - Leave a few pixels between a name label and its element: about 6, as `improveLayout` does, and at least 3 (closer, the
   label touches it). Keep it close: at most about 12, never over 20 (further, it no longer reads as the element's).
   Beside a corner, keep it as close on both axes, not far off diagonally. With the grid on, TAPAAL moves a label to the
@@ -84,9 +86,9 @@ The examples are left to right and give (x, y) of the top-left corners.
   default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
   and to the left of it: clear of an arc rising to the right, just above a level arc, but across an arc falling to the
   right.
-- Put an arc's label beside its arc, about 3 pixels from it, never across it: for an arc falling to the right, below
-  left of its middle or above right of it, on the side with nothing on it (the arc's nameOffsetX and nameOffsetY). Move
-  it too where it would overlap something.
+- Keep (0, 0) where the arc does not run through the label and nothing else is under it, as `improveLayout` does.
+  Otherwise put an arc's label beside its arc, about 3 pixels from it, never across it: for an arc falling to the right,
+  below left of its middle or above right of it, on the side with nothing on it (the arc's nameOffsetX and nameOffsetY).
 - A place's invariant (such as `Inv: <= 5`) is shown in its name label, under the name, so that label is taller: leave
   room for it below the place.
 - Give elements short names that say what they mean (`idle`, `waiting`, `critical`, `send`, `ack`). Hide names that add

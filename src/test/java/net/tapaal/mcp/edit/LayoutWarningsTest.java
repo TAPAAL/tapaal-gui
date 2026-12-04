@@ -165,6 +165,32 @@ class LayoutWarningsTest {
     }
 
     @Test
+    void newElementsGetTheirLabelsBelowOrAboveUnlessTheCallGivesAnOffset() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // Crowded has Beneath right under it, so its label goes above it; Free's goes below, as improveLayout puts
+            // it; Kept's stays where the call puts it.
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Crowded\", \"x\": 2000, \"y\": 600},"
+                + "{\"op\": \"addTransition\", \"name\": \"Beneath\", \"x\": 2000, \"y\": 645},"
+                + "{\"op\": \"addPlace\", \"name\": \"Free\", \"x\": 2300, \"y\": 600},"
+                + "{\"op\": \"addPlace\", \"name\": \"Kept\", \"x\": 2600, \"y\": 600},"
+                + "{\"op\": \"update\", \"target\": \"Kept\", \"nameOffsetX\": 60, \"nameOffsetY\": 20}]}");
+            assertFalse(text.contains("Layout warnings"), text);
+            PlaceTransitionObject crowded = template(tab).guiModel().getPlaceByName("Crowded");
+            Rectangle above = LayoutWarnings.nameLabel(crowded);
+            assertEquals(crowded.getOriginalY() - LayeredLayout.LABEL_GAP, above.y + above.height, "above Crowded: " + above);
+            PlaceTransitionObject free = template(tab).guiModel().getPlaceByName("Free");
+            assertEquals(free.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, LayoutWarnings.nameLabel(free).y, "below Free");
+            PlaceTransitionObject kept = template(tab).guiModel().getPlaceByName("Kept");
+            assertEquals(List.of(60, 20), List.of(kept.getNameOffsetX(), kept.getNameOffsetY()), "Kept's label where the call put it");
+
+            // one undo takes the elements and their labels away
+            tab.getUndoManager().undo();
+            assertEquals(null, template(tab).guiModel().getPlaceByName("Crowded"));
+        });
+    }
+
+    @Test
     void anArcLabelAcrossItsOwnArcIsReported() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
@@ -297,6 +323,8 @@ class LayoutWarningsTest {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Under\", \"x\": 2040, \"y\": 320},"
+                // its label where the agent puts it, so under the note too (without an offset it would go clear of the note)
+                + "{\"op\": \"update\", \"target\": \"Under\", \"nameOffsetX\": -5, \"nameOffsetY\": 35},"
                 + "{\"op\": \"addNote\", \"text\": \"covers\", \"x\": 2000, \"y\": 300, \"width\": 120, \"height\": 60}]}");
             AnnotationNote note = template(tab).guiModel().getLabels()[template(tab).guiModel().getLabels().length - 1];
             String under = uid(tab, template(tab).guiModel().getPlaceByName("Under"));
