@@ -7,9 +7,9 @@ of the model at a glance, look like the nets TAPAAL users draw (the shipped exam
 
 - Coordinates are canvas pixels at 100% zoom; x grows to the right, y grows downwards.
 - A place or transition is 30 × 30. Its (x, y) is its top-left corner, so its centre is at (x + 15, y + 15).
-- TAPAAL's grid is 15 pixels by default (the user can switch it to 7.5, 30 or off). Put every x, y and bend point on a
-  multiple of 15. The places and transitions of all shipped example nets but one are on it (their bend points often are
-  not; put yours on it anyway).
+- TAPAAL's grid is 15 pixels by default (the user can switch it to 7.5, 30 or off). Put every x, y and bend point on the
+  grid (15 by default); editNet puts points on the user's grid and says when it moved them. The places and transitions
+  of all shipped example nets but one are on the 15 grid (their bend points often are not; put yours on it anyway).
 - Leave a margin of about 60 from the top and left edges of the canvas, as `improveLayout` does: a label that sticks out
   above or left of the edge is not shown.
 
@@ -71,18 +71,28 @@ The examples are left to right and give (x, y) of the top-left corners.
 
 ## 6. Labels
 
-- A name label's default position is (-5, 35) from the element's (x, y): just below it. It is the most common position
-  in the example nets. Keep the default and move a label only where it would overlap something; then move it to the
-  side where there is room, consistently for alike elements.
+- A name label's default position is (-5, 35) from the element's (x, y): beside its lower left corner, ending 5 pixels
+  left of it. It is the most common position in the example nets, but with the grid on TAPAAL moves it onto the element's
+  edge, so `improveLayout` puts a name label centred below its element instead. Where a label would overlap something,
+  move it to the side where there is room, consistently for alike elements.
+- Leave a few pixels between a name label and its element: about 6, as `improveLayout` does, and at least 3 (closer, the
+  label touches it). Keep it close: at most about 12, never over 20 (further, it no longer reads as the element's).
+  Beside a corner, keep it as close on both axes, not far off diagonally. With the grid on, TAPAAL moves a label to the
+  nearest grid point: at 15, a label below an element ends up 4 pixels under it, and one above it either touches it or
+  is 15 away.
 - An arc's label (its interval, weight or expression) is drawn at the middle of the arc; its offset is (0, 0) by
-  default, and the example nets keep it for almost every arc. Move it only where it would overlap something (the arc's nameOffsetX and
-  nameOffsetY).
+  default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
+  and to the left of it: clear of an arc rising to the right, just above a level arc, but across an arc falling to the
+  right.
+- Put an arc's label beside its arc, about 3 pixels from it, never across it: for an arc falling to the right, below
+  left of its middle or above right of it, on the side with nothing on it (the arc's nameOffsetX and nameOffsetY). Move
+  it too where it would overlap something.
 - A place's invariant (such as `Inv: <= 5`) is shown in its name label, under the name, so that label is taller: leave
   room for it below the place.
 - Give elements short names that say what they mean (`idle`, `waiting`, `critical`, `send`, `ack`). Hide names that add
   nothing (`showName: false`), for example of transitions whose role is clear from their places.
-- Every editing answer ends with layout warnings: labels overlapping arcs, elements or other labels, and anything
-  outside the canvas. Fix them all.
+- Every editing answer ends with layout warnings: labels overlapping arcs, elements or other labels, a name label
+  touching its element or far from it, an arc's label across its own arc, and anything outside the canvas. Fix them all.
 
 ## 7. Transitions
 
@@ -136,11 +146,12 @@ connected by shared elements.
 
 Before you say the drawing is done, check that:
 
-- every x, y and bend point is on the 15 grid, and nothing is above or left of the canvas edge;
+- every x, y and bend point is on the grid (15 by default), and nothing is above or left of the canvas edge;
 - the flow runs in one direction per component, places and transitions alternate, and the start is first;
 - neighbours along a row are 90 to 210 apart, parallel rows about 90, spaced evenly, and no two elements are closer than 60;
 - no arc runs through an element or a label, and arcs cross as little as possible;
-- no label overlaps an arc, an element or another label (no layout warnings are left);
+- no label overlaps an arc, an element or another label, each name label is a few pixels from its element, and each
+  arc's label is beside its arc, not across it (no layout warnings are left);
 - alike parts are drawn alike, and all transitions of a component have the same orientation;
 - a net larger than one screen, or made of logically different parts, is split into components connected by shared
   places and transitions;

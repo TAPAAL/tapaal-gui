@@ -28,8 +28,10 @@ import pipe.gui.petrinet.PetriNetTab;
 /**
  * Advice on the drawing that editing answers add after the net's problems, since agents cannot see the canvas: a label
  * or an element outside the canvas (left of or above its edge, so not shown); a name label that overlaps an arc, a place
- * or transition (its own included) or another label; an arc's label (weight, interval, expression) that overlaps
- * another arc, a place or transition or another label (its own arc is where it belongs); and an annotation note partly
+ * or transition (its own included) or another label, or that touches its element or is far from it (see {@link
+ * #LABEL_TOUCH}, {@link #LABEL_FAR}); an arc's label (weight, interval, expression) that overlaps another arc, a place or
+ * transition or another label, or that crosses its own arc (a label touching it, as TAPAAL's default puts one on a
+ * level arc, is where it belongs); and an annotation note partly
  * outside the canvas or over a place, a transition or a name label (a note behind arcs is fine). Only what the edit laid
  * out is checked: a label or note whose owner was added or moved (or whose label was), against everything; any other
  * against the elements, labels, notes and arcs the edit added or moved. Hidden and empty labels are not checked. Worked
@@ -45,6 +47,14 @@ final class LayoutWarnings {
     static final int MAX = 10;
     private static final int SIZE = Constants.PLACE_TRANSITION_HEIGHT;
     private static final Font LABEL_FONT = new Font(Constants.LABEL_FONT, Font.BOLD, Constants.LABEL_DEFAULT_FONT_SIZE);
+    /**
+     * A name label closer than this to what is drawn of its element, a place's circle or a transition's bar (in pixels
+     * from the label's box, see {@link #visibleGap}), touches it. The box holds the font's ascent and descent, so above
+     * or below an element the text itself is two or three pixels further.
+     */
+    static final int LABEL_TOUCH = 3;
+    /** A name label further than this from its element's square (see {@link #gap}) no longer reads as its. */
+    static final int LABEL_FAR = 20;
     /** Lines a curved segment of an arc is sampled into. */
     private static final int CURVE_STEPS = 16;
     /** Where an arc point's curve control points are until TAPAAL works them out. */
@@ -224,6 +234,18 @@ final class LayoutWarnings {
             for (Arc a : moved ? arcs : laidOutArcs) {
                 if (a != owner && crosses(paths.get(a), label)) overlaps.add(describe(a, ids));
             }
+            if (moved && owner instanceof Arc a && crossesOwnArc(paths.get(a), label)) {
+                warnings.add(of + " crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).");
+            }
+            if (moved && owner instanceof PlaceTransitionObject o && !label.intersects(body(o))) {
+                double gap = gap(label, o);
+                if (visibleGap(label, o) < LABEL_TOUCH) {
+                    warnings.add("Name label of " + name(o, ids) + where + " touches " + o.getName() + ": leave a few pixels between them.");
+                } else if (gap > LABEL_FAR) {
+                    warnings.add("Name label of " + name(o, ids) + where + " is far from " + o.getName() + " (" + Math.round(gap)
+                        + " px): put it next to " + o.getName() + ".");
+                }
+            }
             if (!overlaps.isEmpty()) {
                 warnings.add(of + " overlaps " + String.join(", ", overlaps) + (owner instanceof Arc
                     ? ": move the label (the arc's nameOffsetX/nameOffsetY) or the elements."
@@ -299,6 +321,44 @@ final class LayoutWarnings {
         } catch (javax.swing.text.BadLocationException e) {
             return label.getName();
         }
+    }
+
+    /**
+     * Pixels between a name label's box and its element's 30 x 30 square (straight across, or corner to corner for a
+     * label beside a corner), 0 when they touch or overlap. The square holds a transition's bar however it is turned.
+     */
+    static double gap(Rectangle label, PlaceTransitionObject o) {
+        return gap(label, new Rectangle(o.getOriginalX(), o.getOriginalY(), SIZE, SIZE));
+    }
+
+    /**
+     * Pixels between a name label's box and what is drawn of its element: a place's circle, or a transition's bar (see
+     * {@link #body}); 0 when they touch or overlap. Never less than {@link #gap}.
+     */
+    static double visibleGap(Rectangle label, PlaceTransitionObject o) {
+        if (o instanceof Transition) return gap(label, body(o));
+        double radius = SIZE / 2.0;
+        double cx = o.getOriginalX() + radius;
+        double cy = o.getOriginalY() + radius;
+        double dx = Math.max(0, Math.max(label.x - cx, cx - (label.x + label.width)));
+        double dy = Math.max(0, Math.max(label.y - cy, cy - (label.y + label.height)));
+        return Math.max(0, Math.hypot(dx, dy) - radius);
+    }
+
+    private static double gap(Rectangle label, Rectangle r) {
+        int dx = Math.max(0, Math.max(r.x - (label.x + label.width), label.x - (r.x + r.width)));
+        int dy = Math.max(0, Math.max(r.y - (label.y + label.height), label.y - (r.y + r.height)));
+        return Math.hypot(dx, dy);
+    }
+
+    /**
+     * Whether the arc runs through its label, not only along its edge: TAPAAL's default spot (0, 0) puts a label's box
+     * right on a level arc, with its text just above, and that is where it belongs.
+     */
+    static boolean crossesOwnArc(List<Point2D.Double> path, Rectangle label) {
+        Rectangle inside = new Rectangle(label);
+        inside.grow(-1, -1);
+        return !inside.isEmpty() && crosses(path, inside);
     }
 
     /** Where the shown name label of {@code o} is, or null when it is hidden or empty; see {@link #nameLabel(PlaceTransitionObject, int, int)}. */

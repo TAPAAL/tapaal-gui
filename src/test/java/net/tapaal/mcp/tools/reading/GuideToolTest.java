@@ -84,6 +84,11 @@ class GuideToolTest {
         assertTrue(angleRefusal(30).contains("multiple of 45"), "editNet turns transitions in steps of 45");
         assertEquals("", angleRefusal(45), "45 is a step");
         assertEquals(15, layoutConstant("GRID"));
+        assertNear(text, "between a name label and its element", layoutConstant("LABEL_GAP"));
+        assertNear(text, "touches", constant("net.tapaal.mcp.edit.LayoutWarnings", "LABEL_TOUCH"));
+        assertNear(text, "at most about", layoutConstant("MAX_LABEL_GAP"));
+        assertNear(text, "never over", constant("net.tapaal.mcp.edit.LayoutWarnings", "LABEL_FAR"));
+        assertNear(text, "beside its arc", layoutConstant("ARC_LABEL_CLEARANCE"));
     }
 
     /** {@code text} with every run of white space (line breaks and indents included) as one space. */
@@ -117,7 +122,12 @@ class GuideToolTest {
 
     /** A constant of improveLayout's layered layout. */
     private static int layoutConstant(String name) throws Exception {
-        var field = Class.forName("net.tapaal.mcp.edit.LayeredLayout").getDeclaredField(name);
+        return constant("net.tapaal.mcp.edit.LayeredLayout", name);
+    }
+
+    /** An int constant of the class {@code className}. */
+    private static int constant(String className, String name) throws Exception {
+        var field = Class.forName(className).getDeclaredField(name);
         field.setAccessible(true);
         return field.getInt(null);
     }

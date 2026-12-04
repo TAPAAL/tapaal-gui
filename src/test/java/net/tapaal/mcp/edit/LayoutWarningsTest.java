@@ -111,11 +111,81 @@ class LayoutWarningsTest {
             // with wider fonts it may overlap more besides
             assertTrue(warnings.stream().anyMatch(w -> w.startsWith("Label of P4 (" + p4 + ") overlaps ") && w.contains("the arc P4 -> T2")
                 && w.endsWith(": move the label (nameOffsetX/nameOffsetY) or the element.")), warnings.toString());
-            // the others depend on the fonts (wider text reaches further); none is off the canvas
+            // the others depend on the fonts (wider text reaches further); none is off the canvas. The whole net is
+            // checked here; an edit checks only what it laid out (see theShippedNetsGetNoWarningsForAnEditElsewhere).
             for (String w : warnings) {
-                assertTrue(w.contains(" overlaps "), w);
+                assertTrue(w.contains(" overlaps ") || w.endsWith(" crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).")
+                    || w.endsWith(": leave a few pixels between them.") || w.contains(" px): put it next to "), w);
                 assertFalse(w.contains("canvas edge"), w);
             }
+        });
+    }
+
+    @Test
+    void theShippedNetsGetNoWarningsForAnEditElsewhere() throws Exception {
+        // Their drawings have labels across their arcs and touching their elements, but an edit reports only what it
+        // laid out: a place added far from the rest, its label below it (where a colored net's place shows its type too,
+        // a label at (0, 0) ends beside the circle).
+        String[] nets = new java.io.File("src/main/resources/Example nets").list((dir, name) -> name.endsWith(".tapn"));
+        java.util.Arrays.sort(nets);
+        for (String net : nets) {
+            PetriNetTab tab = TestTabs.load(net);
+            withoutGrid(() -> {
+                String component = template(tab).model().name();
+                String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"component\": \"" + component
+                    + "\", \"name\": \"FarAway\", \"x\": 9000, \"y\": 9000},"
+                    + "{\"op\": \"update\", \"target\": \"FarAway\", \"nameOffsetX\": -5, \"nameOffsetY\": 35}]}");
+                assertFalse(text.contains("Layout warnings"), net + ": " + text);
+            });
+        }
+    }
+
+    @Test
+    void aNameLabelTouchingOrFarFromItsElementIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // Close's label ends 1 pixel left of its square (its box one more), Far's 40 pixels; both beside the lower half
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Close\", \"x\": 2000, \"y\": 300},"
+                + "{\"op\": \"addTransition\", \"name\": \"Far\", \"x\": 2000, \"y\": 600},"
+                + "{\"op\": \"update\", \"target\": \"Close\", \"nameOffsetX\": 0, \"nameOffsetY\": 25},"
+                + "{\"op\": \"update\", \"target\": \"Far\", \"nameOffsetX\": -40, \"nameOffsetY\": 25}]}");
+            String close = uid(tab, template(tab).guiModel().getPlaceByName("Close"));
+            String far = uid(tab, (PlaceTransitionObject) template(tab).guiModel().getTransitionByName("Far"));
+            assertTrue(text.contains("  Name label of Close (" + close + ") touches Close: leave a few pixels between them.\n"), text);
+            assertTrue(text.contains("  Name label of Far (" + far + ") is far from Far (41 px): put it next to Far.\n"), text);
+            assertEquals(2, text.lines().filter(l -> l.startsWith("  Label of") || l.startsWith("  Name label of")).count(), text);
+
+            // a gap of 6, below Close and left of Far
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Close\", \"nameOffsetX\": -5, \"nameOffsetY\": 35},"
+                + "{\"op\": \"update\", \"target\": \"Far\", \"nameOffsetX\": -5, \"nameOffsetY\": 25}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+            assertEquals(6.0, LayoutWarnings.gap(LayoutWarnings.nameLabel(template(tab).guiModel().getPlaceByName("Close")),
+                template(tab).guiModel().getPlaceByName("Close")));
+        });
+    }
+
+    @Test
+    void anArcLabelAcrossItsOwnArcIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // An arc falling to the right, from (2015, 315) to (2415, 435): its label "[2,5]" at TAPAAL's default spot ends
+            // at the midpoint and lies up and left of it, where the arc runs through it.
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"High\", \"x\": 2000, \"y\": 300},"
+                + "{\"op\": \"addTransition\", \"name\": \"Low\", \"x\": 2400, \"y\": 420},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"High\", \"to\": \"Low\", \"interval\": \"[2,5]\"}]}");
+            assertTrue(text.contains("  Label of the arc High -> Low crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).\n"), text);
+            assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of") || l.startsWith("  Name label of")).count(), text);
+
+            // beside it, below and left of the midpoint
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "High", "Low"))
+                + "\", \"nameOffsetY\": 30}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+
+            // a level arc's label at the default spot lies along the arc, its text just above: that is fine
+            String level = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"West\", \"x\": 2000, \"y\": 900},"
+                + "{\"op\": \"addTransition\", \"name\": \"East\", \"x\": 2400, \"y\": 900},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"West\", \"to\": \"East\", \"interval\": \"[2,5]\"}]}");
+            assertFalse(level.contains("Layout warnings"), level);
         });
     }
 
@@ -210,8 +280,8 @@ class LayoutWarningsTest {
             // The arc runs down x = 15, so its label, which ends at the midpoint, starts left of the canvas edge.
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"L\", \"x\": 0, \"y\": 1500},"
                 + "{\"op\": \"addTransition\", \"name\": \"M\", \"x\": 0, \"y\": 1800},"
-                + "{\"op\": \"update\", \"target\": \"L\", \"nameOffsetX\": 60},"
-                + "{\"op\": \"update\", \"target\": \"M\", \"nameOffsetX\": 60},"
+                + "{\"op\": \"update\", \"target\": \"L\", \"nameOffsetX\": 45},"
+                + "{\"op\": \"update\", \"target\": \"M\", \"nameOffsetX\": 45},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"L\", \"to\": \"M\", \"interval\": \"[2,5]\"}]}");
             assertTrue(text.contains("Layout warnings (1; the edit is done, but the drawing is hard to read, so fix them):\n"
                 + "  Label of the arc L -> M is left of the canvas edge and not visible: move the arc's elements right or its "

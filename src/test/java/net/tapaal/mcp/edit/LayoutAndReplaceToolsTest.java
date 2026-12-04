@@ -227,6 +227,49 @@ class LayoutAndReplaceToolsTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void improveLayoutPutsLabelsBesideTheirArcsAndNearTheirElements(boolean on) throws Exception {
+        // label spots follow the global grid: pinned (on as TAPAAL starts, and off), then put back
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        try {
+            if (on) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+            PetriNetTab tab = TestTabs.load("intro-example.tapn");
+            TestTabs.runOnEdt(() -> {
+                ok(tab, "improveLayout", Map.of("component", "IntroExample"));
+                Template laidOut = template(tab, "IntroExample");
+                // Before, with the grid on, every name label touched its element (TAPAAL's default spot ends 1 pixel left of
+                // it, the spot above lay on it); now each is a few pixels away, and never far.
+                for (PetriNetObject po : laidOut.guiModel().getPlaceTransitionObjects()) {
+                    PlaceTransitionObject o = (PlaceTransitionObject) po;
+                    java.awt.Rectangle label = LayoutWarnings.nameLabel(o);
+                    if (label == null) continue;
+                    double gap = LayoutWarnings.gap(label, o);
+                    assertTrue(gap >= LayeredLayout.MIN_LABEL_GAP && gap <= LayeredLayout.MAX_LABEL_GAP,
+                        "grid " + on + ": " + o.getName() + "'s label is " + gap + " from it: " + label);
+                }
+                // The arc P6 -> T4 falls to the right: its label "[0,inf)" at TAPAAL's default spot, up and left of the
+                // midpoint, would lie across it. Every arc's label is beside its arc, a clearance away.
+                for (pipe.gui.petrinet.graphicElements.Arc a : laidOut.guiModel().getArcs()) {
+                    java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
+                    if (label == null) continue;
+                    String arc = a.getSource().getName() + " -> " + a.getTarget().getName();
+                    java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+                    if (arc.equals("P6 -> T4")) {
+                        assertTrue(a.getSource().getOriginalX() < a.getTarget().getOriginalX()
+                            && a.getSource().getOriginalY() < a.getTarget().getOriginalY(), "P6 -> T4 falls to the right");
+                        assertTrue(LayoutWarnings.crossesOwnArc(path, LayoutWarnings.arcLabel(a, 0, 0)), "the default spot is across it");
+                    }
+                    label.grow(LayeredLayout.ARC_LABEL_CLEARANCE, LayeredLayout.ARC_LABEL_CLEARANCE);
+                    assertFalse(LayoutWarnings.crosses(path, label), "grid " + on + ": the label of " + arc + " is on its arc: "
+                        + a.getNameOffsetX() + "," + a.getNameOffsetY());
+                }
+            });
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+        }
+    }
+
     private static Template template(PetriNetTab tab, String component) {
         for (Template t : tab.allTemplates()) {
             if (t.model().name().equals(component)) return t;
@@ -371,8 +414,10 @@ class LayoutAndReplaceToolsTest {
                 PlaceTransitionObject p1 = template.guiModel().getPlaceByName("P1");
                 assertEquals(landing, new java.awt.Point(p1.getOriginalX(), p1.getOriginalY()), "labels do not change where P1 goes");
                 assertFalse(LayoutWarnings.nameLabel(target).intersects(LayoutWarnings.body(p1)), "Target's label left P1");
-                assertEquals(new java.awt.Point(Constants.DEFAULT_OFFSET_X, Constants.DEFAULT_OFFSET_Y),
-                    new java.awt.Point(target.getNameOffsetX(), target.getNameOffsetY()), "back on the first clear spot, TAPAAL's default");
+                // back on the first clear spot: centred below Target, a gap from it
+                java.awt.Rectangle label = LayoutWarnings.nameLabel(target);
+                assertEquals(target.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, label.y, "below Target: " + label);
+                assertTrue(Math.abs(label.getCenterX() - (target.getOriginalX() + 15)) <= 1, "centred under Target: " + label);
                 assertFalse(answer.contains("Label of Target"), answer);
 
                 // only that label changed besides what the twin changed too: the moved elements' and their arcs' labels
