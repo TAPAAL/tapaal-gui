@@ -235,7 +235,7 @@ class ConversationBindingTest {
     }
 
     @Test
-    void theConversationOfNoNetCannotSelectOrCloseATabWhileNetsAreOpen() throws Exception {
+    void theConversationOfNoNetCannotSelectOrCloseTabsEither() throws Exception {
         PetriNetTab theirs = TestTabs.load("alternating-bit-protocol.tapn");
         PetriNetTab shown = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
@@ -248,26 +248,53 @@ class ConversationBindingTest {
         for (String tool : List.of("selectTab", "closeTab")) {
             ToolResult refused = call(KEY, tool, "{\"tab\": \"alternating-bit-protocol\"}");
             assertTrue(refused.isError(), refused.text());
-            assertTrue(refused.text().startsWith("This conversation has no net"), refused.text());
+            assertEquals("In TAPAAL's chat each net tab has its own conversation; you work only on intro-example.tapn. Ask the user "
+                + "to switch tabs.", refused.text(), "it took the first net without a conversation, and works only on it");
         }
         assertEquals(2, window.tabs.size());
         assertSame(shown, window.shown);
     }
 
     @Test
-    void theConversationOfNoNetHasNoNetToWorkOnWhileOthersAreOpen() throws Exception {
-        PetriNetTab other = TestTabs.load("intro-example.tapn");
+    void theConversationOfNoNetTakesTheFirstNetWithoutAConversationAtOnce() throws Exception {
+        PetriNetTab theirs = TestTabs.load("alternating-bit-protocol.tapn");
+        PetriNetTab first = TestTabs.load("intro-example.tapn");
+        PetriNetTab second = TestTabs.load("producer-consumer.tapn");
         TestTabs.runOnEdt(() -> {
-            window.open(other, false);
+            window.open(theirs, false);
+            ConversationTabs.register(OTHER);
+            ConversationTabs.adopt(OTHER, theirs);
             ConversationTabs.register(KEY);
         });
         ToolResult refused = call(KEY, "getContext", "{}");
-        assertTrue(refused.isError(), refused.text());
         assertTrue(refused.text().startsWith("This conversation has no net, and the nets open in TAPAAL each have their own conversation."),
-            refused.text());
+            "only another conversation's net is open: " + refused.text());
         ToolResult edit = call(KEY, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Stray\"}]}");
-        assertTrue(edit.isError(), "it never edits another net: " + edit.text());
-        assertFalse(TestTabs.snapshot(other).contains("Stray"));
+        assertTrue(edit.isError(), "it never edits another conversation's net: " + edit.text());
+        assertFalse(TestTabs.snapshot(theirs).contains("Stray"));
+
+        TestTabs.runOnEdt(() -> {
+            window.open(first, false); // the user opens two nets; the chat has not caught up yet
+            window.open(second, false);
+        });
+        assertTrue(call(KEY, "getContext", "{}").text().startsWith("Net: intro-example.tapn\n"), "the first net opened, at once");
+        TestTabs.runOnEdt(() -> assertEquals(KEY, ConversationTabs.keyOf(first)));
+    }
+
+    @Test
+    void aCallOfAnEndedConversationNeverActsOnTheNetShown() throws Exception {
+        PetriNetTab shown = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> window.open(shown, false));
+        String before = TestTabs.snapshot(shown);
+        String ended = "EndedConversation01234567"; // its tab closed, Stop agent ended it, and its queued call comes late
+        for (String tool : List.of("getContext", "editNet")) {
+            ToolResult refused = call(ended, tool, tool.equals("editNet")
+                ? "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Late\"}]}" : "{}");
+            assertTrue(refused.isError(), refused.text());
+            assertEquals(ConversationTabs.ENDED, refused.text(), tool);
+        }
+        assertEquals(before, TestTabs.snapshot(shown));
+        assertThrows(ToolException.class, () -> TestTabs.onEdt(() -> OnEdt.inConversation(ended, ws::ownTab)));
     }
 
     @Test
@@ -305,5 +332,19 @@ class ConversationBindingTest {
         assertEquals("alternating-bit-protocol.tapn was opened in a new tab, not shown as the user is looking at another tab, with "
             + "its own conversation; you keep working on intro-example.tapn; your answer stays in intro-example.tapn's chat.",
             net.tapaal.mcp.tools.workspace.WorkspaceTools.ownConversation(unfolded, own, false));
+    }
+
+    @Test
+    void aConversationStartedAfreshHearsOfChangesOnlyFromThenOn() throws Exception {
+        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+        PetriNetTab shown = TestTabs.load("alternating-bit-protocol.tapn");
+        twoNetsWithTheConversationsNotShown(ours, shown);
+        call(KEY, "getContext", "{}");
+        TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("BeforeReset"));
+        TestTabs.runOnEdt(() -> ConversationTabs.restarted(KEY)); // Reset chat, or its agent started again
+        String report = call(KEY, "getContext", "{}").text();
+        assertFalse(report.contains("BeforeReset") || report.contains("No changes"), "a fresh start: " + report);
+        TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("AfterReset"));
+        assertTrue(call(KEY, "getContext", "{}").text().contains("AfterReset"));
     }
 }

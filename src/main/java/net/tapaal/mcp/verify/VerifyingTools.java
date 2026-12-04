@@ -123,7 +123,9 @@ public final class VerifyingTools {
                 args -> {
                     // like every tool: says so when no net is open, unless the run is a batch, which needs no net
                     if (!isBatch(VerificationRunner.latest(), (String) args.get("runId"))) onEdt(workspace::selected);
-                    return ToolResult.ok(waitAndRender(withHeader(workspace, () -> findRun((String) args.get("runId"))), waitMillis(args), null));
+                    PetriNetTab own = onEdt(workspace::ownTab);
+                    return ToolResult.ok(waitAndRender(withHeader(workspace, () -> own == null ? findRun((String) args.get("runId"))
+                        : ownRun(own, (String) args.get("runId"), false)), waitMillis(args), null));
                 }),
             new Tool("stopVerification", GROUP,
                 "Stops a verification run: the engine working on a query is killed, and queued queries are not verified. "
@@ -134,7 +136,8 @@ public final class VerifyingTools {
                 args -> {
                     String id = (String) args.get("runId");
                     if (!isBatch(VerificationRunner.active(), id)) onEdt(workspace::selected);
-                    VerificationRunner.Run run = withHeader(workspace, () -> id == null
+                    PetriNetTab own = onEdt(workspace::ownTab);
+                    VerificationRunner.Run run = withHeader(workspace, () -> own != null ? ownRun(own, id, true) : id == null
                         ? VerificationRunner.active().orElseThrow(() -> new ToolException(noRunGoing()))
                         : findRun(id));
                     String finished = "Run " + run.id() + " had already finished; nothing was stopped.";
@@ -386,6 +389,28 @@ public final class VerifyingTools {
         Object w = args.get("waitSeconds");
         long seconds = w instanceof Number n ? n.longValue() : DEFAULT_WAIT_SECONDS;
         return Math.max(0, Math.min(MAX_WAIT_SECONDS, seconds)) * 1000;
+    }
+
+    /**
+     * For a chat conversation, which works only on its own net {@code own}: the run {@code id}, refused when it verified
+     * another net; without id the run going on on {@code own} ({@code going}) or its latest run.
+     */
+    private static VerificationRunner.Run ownRun(PetriNetTab own, String id, boolean going) throws ToolException {
+        if (id != null && !id.isBlank()) {
+            VerificationRunner.Run run = findRun(id);
+            if (run.isBatch() || run.tab() == own) return run;
+            throw new ToolException("Run " + run.id() + " verified another net (" + run.netName() + "); in TAPAAL's chat you work only "
+                + "on " + own.getTabTitle() + " and its runs.");
+        }
+        List<String> ids = VerificationRunner.runIds(own);
+        if (going) {
+            return VerificationRunner.active().filter(r -> r.tab() == own).orElseThrow(() -> new ToolException(ids.isEmpty()
+                ? "No verification is running on " + own.getTabTitle() + "."
+                : "No verification is running on " + own.getTabTitle() + "; its latest run, " + ids.get(ids.size() - 1)
+                    + ", has finished. Read its results with getVerificationResults " + ids.get(ids.size() - 1) + "."));
+        }
+        if (ids.isEmpty()) throw new ToolException("No verification has been run on " + own.getTabTitle() + " yet; start one with verifyQueries.");
+        return findRun(ids.get(ids.size() - 1));
     }
 
     private static VerificationRunner.Run findRun(String id) throws ToolException {

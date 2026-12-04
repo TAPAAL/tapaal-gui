@@ -157,19 +157,16 @@ public final class GuiWorkspace implements Workspace {
         if (own == null && ConversationTabs.isRegistered(key)) ConversationTabs.adopt(key, tab);
     }
 
+    /** Refused in a chat conversation's call, which works only on its own net (one of no net takes the first net open). */
     @Override
     public void select(PetriNetTab tab) throws ToolException {
         if (ownTab() != null) throw new ToolException(onlyOwnNet());
-        refuseIfAnotherConversations(tab, "select");
         window.select(tab);
-        String key = OnEdt.conversation();
-        if (ConversationTabs.isRegistered(key)) ConversationTabs.adopt(key, tab);
     }
 
     @Override
     public void close(PetriNetTab tab) throws ToolException {
         if (ownTab() != null) throw new ToolException(onlyOwnNet());
-        refuseIfAnotherConversations(tab, "close");
         if (tab.getNetChanged()) throw new ToolException("TAPAAL has unsaved changes in " + tab.getTabTitle() + "; only the user can close it.");
         window.close(tab);
     }
@@ -183,17 +180,6 @@ public final class GuiWorkspace implements Workspace {
     public static String onlyOwnNet(PetriNetTab own) {
         return "In TAPAAL's chat each net tab has its own conversation; you work only on " + own.getTabTitle()
             + ". Ask the user to switch tabs.";
-    }
-
-    /** In a call of the chat's conversation of no net: refuses to {@code what} a tab that has its own conversation. */
-    private static void refuseIfAnotherConversations(PetriNetTab tab, String what) throws ToolException {
-        String key = OnEdt.conversation();
-        if (!ConversationTabs.isRegistered(key)) return;
-        String owner = ConversationTabs.keyOf(tab);
-        if (owner != null && !owner.equals(key)) {
-            throw new ToolException(tab.getTabTitle() + " has its own conversation in TAPAAL's chat, so you cannot " + what
-                + " it. Ask the user to switch to it if it is needed.");
-        }
     }
 
     @Override
@@ -216,10 +202,17 @@ public final class GuiWorkspace implements Workspace {
         return shown;
     }
 
-    /** The net of the chat conversation whose call runs, or null when none runs or it has no net yet. */
+    /**
+     * The net of the chat conversation whose call runs, or null when none runs or it has no net yet (no net is open).
+     *
+     * @throws ToolException when the conversation has ended (a late call of an ended conversation never falls back to the
+     *                       tab shown, which may be another conversation's), or its net was closed
+     */
     private PetriNetTab conversationsTab() throws ToolException {
         String key = OnEdt.conversation();
-        return ConversationTabs.isRegistered(key) ? ConversationTabs.workingTab(key, window.tabs()) : null;
+        if (key == null) return null;
+        if (!ConversationTabs.isRegistered(key)) throw new ToolException(ConversationTabs.ENDED);
+        return ConversationTabs.workingTab(key, window.tabs());
     }
 
     @Override

@@ -206,10 +206,16 @@ tab in a chat conversation's call, else null. Then a tab the call opens (`Worksp
 conversation: the chat gives it a conversation of its own when it shows it, the answer says so, and the calling
 conversation goes on with its own tab in the background. `selectTab` and `closeTab` are refused, `getContext` marks the conversation's tab in the tab list, and the change
 report gives only that net's changes. The conversation of no net (the chat while no net is open) has no tab: the first
-tab opened, by the user or by its tools, becomes its tab (`ConversationTabs.adopt`); until then its calls are refused
-while any net is open, so it never acts on another conversation's net. A conversation's change report
-(`ChangeTracker`) starts afresh with its first call and keeps only its own net's changes; the lines not reported are
-capped at 200 per tab. Terminal agents and external clients use `/mcp` and keep following
+open tab without a conversation, opened by the user or by its tools, becomes its tab at its next call or tab change
+(`ConversationTabs.adoptFirst`); while only other conversations' nets are open its calls are refused, so it never acts
+on another conversation's net. A call with a key that is not (or no longer) registered, such as a late call of a
+conversation that has ended, is refused ("This conversation has ended."), never run on the tab shown. In a
+conversation's call, `getVerificationResults` and `stopVerification` default to its own net's runs and refuse a run
+of another net. A conversation's change report
+(`ChangeTracker`) starts afresh with the first call of each agent session (`ConversationTabs.restarted`, on every
+start and Reset chat) and keeps only its own net's changes; the lines not reported are capped at 200 per tab, and the
+next report says how many were left out. The record is shared: a terminal agent's report takes the selected tab's
+changes also when that tab has a chat conversation. Terminal agents and external clients use `/mcp` and keep following
 the selection; their new tabs are selected as before.
 
 The tools in `ToolCatalog.NEED_THE_NET_SHOWN` (the simulator, `setView`, and `openNet`, `newNet`, `convertNet`,
@@ -220,7 +226,9 @@ between their parts and steps. Everything else works in the background. `AgentUn
 started it; when the run ends, its tab is selected unless the user has moved on to another tab, as TAPAAL's Unfold net
 does, and gets its own conversation. While a conversation that is not
 shown has a turn running, its tab gets a ● before its title (`GuiFrame.setAgentBusy`, drawn by `TabComponent`; the
-title itself is unchanged). A conversation whose tab closed ends when its turn does. Stop agent cancels every running
+title itself is unchanged). A conversation whose tab closed ends when its turn does, at the latest 60 s after
+the tab closed. An unfolding that ends after the user moved to another tab opens its tab and selects the tab shown
+again in the same EDT task, so the new tab is not shown. Stop agent cancels every running
 turn; `settingsChanged` applies to every conversation.
 
 ### One undo step, all or none

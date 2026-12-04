@@ -37,6 +37,8 @@ public final class ChangeTracker {
     private final java.util.Map<Object, String> reportedIn = new java.util.WeakHashMap<>();
     /** At most this many changes are kept per tab, and tab lines, not reported yet; older ones are dropped. */
     static final int MAX_PENDING = 200;
+    /** How many older lines {@link #dropOldest} dropped since the last report said so. */
+    private int dropped;
     /** How many tab snapshots were built (for tests of the cost per call). */
     private int snapshotsBuilt;
 
@@ -109,14 +111,18 @@ public final class ChangeTracker {
     }
 
     /** Keeps the newest {@link #MAX_PENDING} lines: a chat conversation hears only of its own net, so others may pile up. */
-    private static void dropOldest(List<String> lines) {
-        if (lines.size() > MAX_PENDING) lines.subList(0, lines.size() - MAX_PENDING).clear();
+    private void dropOldest(List<String> lines) {
+        if (lines.size() <= MAX_PENDING) return;
+        dropped += lines.size() - MAX_PENDING;
+        lines.subList(0, lines.size() - MAX_PENDING).clear();
     }
 
     /**
      * The user's changes not reported yet: opened and closed tabs, a change of the selected tab, the changes in the
      * selected tab, and how many changes other tabs have; in a chat conversation's call only the changes in its own net
-     * ({@link Workspace#ownTab}). Empty on the first report when nothing was collected;
+     * ({@link Workspace#ownTab}), from its first report in its agent session on. The record of the user's changes is one
+     * for all callers: a terminal agent's or external client's report also takes the selected tab's changes when that tab
+     * has a chat conversation, which then does not hear of them. Empty on the first report when nothing was collected;
      * otherwise ends with a newline.
      */
     public synchronized String report(Workspace ws) {
@@ -131,7 +137,7 @@ public final class ChangeTracker {
         // stay for the others.
         boolean fresh = false;
         if (own != null) {
-            String key = net.tapaal.mcp.tools.OnEdt.conversation();
+            String key = net.tapaal.mcp.ui.ConversationTabs.sessionOf(net.tapaal.mcp.tools.OnEdt.conversation());
             fresh = !java.util.Objects.equals(reportedIn.put(own, key), key);
             TabState state = fresh ? state(own) : null;
             if (state != null) state.pending().clear();
@@ -153,6 +159,10 @@ public final class ChangeTracker {
         boolean first = noBaseline || fresh;
         noBaseline = false;
         if (!others.isEmpty()) lines.add("also changed by the user: " + String.join(", ", others) + "; select a tab to see its changes");
+        if (dropped > 0 && !lines.isEmpty()) {
+            lines.add("(" + dropped + " older " + (dropped == 1 ? "change was" : "changes were") + " left out: too many to keep)");
+            dropped = 0;
+        }
         if (lines.isEmpty()) return first ? "" : NO_CHANGES + "\n";
         StringBuilder out = new StringBuilder(CHANGES).append('\n');
         for (String line : lines) out.append("  ").append(line).append('\n');

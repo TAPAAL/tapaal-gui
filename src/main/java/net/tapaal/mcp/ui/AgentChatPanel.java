@@ -454,6 +454,7 @@ final class AgentChatPanel extends JPanel {
         startedFor = settingsKey(agent);
         startedAgent = agent;
         continuedAgent = load != null && agent != AgentSetup.chosen() ? agent : null;
+        ConversationTabs.restarted(conversationKey); // a new agent session: its getContext starts afresh
         String url = McpServerController.getInstance().url();
         if (url != null && conversationKey != null) url = url.replaceFirst("/mcp$", "") + McpServer.CONVERSATION_PATH + conversationKey;
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
@@ -645,6 +646,7 @@ final class AgentChatPanel extends JPanel {
 
     private void newConversation() {
         lastProblem = null;
+        ConversationTabs.restarted(conversationKey); // its getContext starts afresh
         if (session.isAlive() && settingsKey().equals(startedFor)) {
             session.newConversation();
         } else {

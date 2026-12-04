@@ -388,6 +388,29 @@ class UnfoldNetToolTest {
 
     @Test
     @Tag("engine")
+    void aChatConversationSeesOnlyTheRunsOfItsOwnNet() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab other = open("intro-example.tapn");
+        String answer = call("verifyQueries", "waitSeconds", 55L); // the terminal agent verifies the net shown
+        String run = runId(answer);
+        PetriNetTab own = open("producer-consumer.tapn");
+        ws.own = own;
+        String key = "RunsTestConversation0001";
+        String refused = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> refusal("getVerificationResults", "runId", run));
+        assertTrue(refused.contains("Run " + run + " verified another net (intro-example.tapn); in TAPAAL's chat you work only on "
+            + "producer-consumer.tapn and its runs."), refused);
+        String latest = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> refusal("getVerificationResults"));
+        assertTrue(latest.contains("No verification has been run on producer-consumer.tapn yet"), "not the other net's latest run: " + latest);
+        String stop = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> refusal("stopVerification", "runId", run));
+        assertTrue(stop.contains("verified another net"), stop);
+        String none = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> refusal("stopVerification"));
+        assertTrue(none.contains("No verification is running on producer-consumer.tapn."), none);
+        assertTrue(call("getVerificationResults", "runId", run, "waitSeconds", 0L).contains("Run " + run), "the terminal agent still may");
+        assertNotNull(other);
+    }
+
+    @Test
+    @Tag("engine")
     void aTimedColoredNetUnfoldsWithVerifydtapn() throws Exception {
         VerifyingToolsTest.useEngines();
         PetriNetTab original = open("cpn-packet.tapn");

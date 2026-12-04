@@ -181,7 +181,8 @@ never chat about costs nothing.
   trace), setting the view, and opening, creating, converting, merging and unfolding nets (they select a new tab). While
   you look at another net, the agent is told that these work only while its net is shown, and continues without them
   or asks you to switch back. Reading, editing, highlights and verification work in the background.
-- **Ending.** Closing a tab ends its conversation's agent (after its current answer).
+- **Ending.** Closing a tab ends its conversation's agent (after its current answer, at most a minute later).
+- **Verification runs** a conversation reads or stops are its own net's; a run of another net is refused.
 - **Stop.** The chat's Stop ends only its own conversation's turn. **Stop agent** in the status bar or the activity
   log stops every running answer.
 - One tool call runs at a time in the whole of TAPAAL: when two conversations call tools at the same moment, one waits.

@@ -262,6 +262,28 @@ class AgentChatConversationsTest {
     }
 
     @Test
+    void aConversationWhoseTurnHangsAfterItsTabClosedEndsAfterAGracePeriod() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        long grace = AgentChat.ENDING_GRACE_MILLIS;
+        try {
+            AgentChat.ENDING_GRACE_MILLIS = 300;
+            chat = chat(null);
+            select(a);
+            AgentChat.Conversation hanging = TestTabs.onEdt(chat::current);
+            select(b);
+            startFake(hanging, "slow-no-permission"); // its turn runs until cancelled
+            TestTabs.runOnEdt(() -> assertTrue(hanging.session.prompt("never ends")));
+            closeTab(a, b);
+            TestTabs.runOnEdt(() -> assertTrue(chat.conversations().contains(hanging), "it may finish its turn first"));
+            await("it ended after the grace period", () -> !chat.conversations().contains(hanging));
+            TestTabs.runOnEdt(() -> assertFalse(hanging.session.isAlive()));
+        } finally {
+            AgentChat.ENDING_GRACE_MILLIS = grace;
+        }
+    }
+
+    @Test
     void aConversationUsesItsOwnAddressAndEachNetSavesItsOwnConversation() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String chosen = prefs.getAgentClient();

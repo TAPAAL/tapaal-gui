@@ -18,11 +18,16 @@ public final class ConversationTabs {
 
     private static final class Entry {
         PetriNetTab tab;
+        /** Grows whenever the conversation starts afresh under the same key (its agent started, or Reset chat). */
+        int session;
         /** The title of its tab once that was closed, else null. */
         String closed;
     }
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
+
+    /** The answer to a call of a conversation that has ended (a late or queued call after its tab closed). */
+    public static final String ENDED = "This conversation has ended. The user can chat about a net in its own tab.";
 
     /** Starts tracking the conversation {@code key}, with no tab. */
     public static void register(String key) {
@@ -32,6 +37,18 @@ public final class ConversationTabs {
     /** Stops tracking the conversation {@code key}. */
     public static void unregister(String key) {
         ENTRIES.remove(key);
+    }
+
+    /** The conversation {@code key} started afresh: a new agent session, so what it was told before it does not know. */
+    public static void restarted(String key) {
+        Entry e = ENTRIES.get(key);
+        if (e != null) e.session++;
+    }
+
+    /** The conversation {@code key} with its session, which changes when it starts afresh; null for an unknown key. */
+    public static String sessionOf(String key) {
+        Entry e = ENTRIES.get(key);
+        return e == null ? null : key + "#" + e.session;
     }
 
     /** Whether {@code key} is a conversation of the chat panel. */
@@ -64,6 +81,19 @@ public final class ConversationTabs {
         e.tab = tab;
     }
 
+    /**
+     * The conversation {@code key} of no net takes the first of the {@code open} tabs (in tab order) that has no
+     * conversation, if any; see {@link #adopt}.
+     */
+    static void adoptFirst(String key, List<PetriNetTab> open) {
+        for (PetriNetTab tab : open) {
+            if (keyOf(tab) == null) {
+                adopt(key, tab);
+                return;
+            }
+        }
+    }
+
     /** Notes the conversations whose tab is not open any more. */
     static void retainOpen(List<PetriNetTab> open) {
         for (Entry e : ENTRIES.values()) {
@@ -82,7 +112,7 @@ public final class ConversationTabs {
 
     /**
      * The tab the tools of the conversation {@code key} act on, among the {@code open} tabs: its tab, or null while it has
-     * none yet and no net is open.
+     * none yet and no net is open. One of no net takes the first open tab without a conversation.
      *
      * @throws ToolException when its tab was closed, or it has none while nets are open
      */
@@ -92,6 +122,8 @@ public final class ConversationTabs {
         if (e.tab != null && open.contains(e.tab)) return e.tab;
         if (e.tab == null && e.closed == null) {
             if (open.isEmpty()) return null;
+            adoptFirst(key, open); // a net opened since: the first one no conversation has becomes its net
+            if (e.tab != null) return e.tab;
             throw new ToolException("This conversation has no net, and the nets open in TAPAAL each have their own conversation. "
                 + "Ask the user to continue in the chat of the net they mean.");
         }

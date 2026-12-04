@@ -65,6 +65,8 @@ public final class AgentChat {
     private final Supplier<List<PetriNetTab>> openTabs;
     private final AgentSideArea area;
     private final List<Conversation> conversations = new ArrayList<>();
+    /** How long a conversation whose tab closed may finish its turn before it is ended all the same. */
+    static long ENDING_GRACE_MILLIS = 60_000;
     /** The conversation that owns no net yet, shown while no net is open; or null. */
     private Conversation workspace;
     /** Marks a tab's title while its conversation answers and is not shown, or unmarks it. */
@@ -224,7 +226,7 @@ public final class AgentChat {
      * first net opened, else a new one begins. While no net is open, the conversation of no net.
      */
     Conversation current() {
-        if (workspace != null && ConversationTabs.tabOf(workspace.key) != null) workspace = null; // it opened its net
+        adoptFirstNet();
         PetriNetTab tab = selectedTab.get();
         if (tab == null) {
             if (workspace == null) workspace = create();
@@ -232,12 +234,20 @@ public final class AgentChat {
         }
         Conversation c = conversationOf(tab);
         if (c == null) {
-            // the chat of no net goes on with the first net opened; any other net gets a new conversation
-            c = workspace != null ? workspace : create();
-            workspace = null;
+            c = create();
             ConversationTabs.adopt(c.key, tab);
         }
         return c;
+    }
+
+    /**
+     * The chat of no net goes on with the first net opened (by the user or by its tools) that has no conversation, as its
+     * calls do ({@link ConversationTabs#workingTab}); once it has its net it is that net's conversation.
+     */
+    private void adoptFirstNet() {
+        if (workspace == null) return;
+        if (ConversationTabs.tabOf(workspace.key) == null) ConversationTabs.adoptFirst(workspace.key, openTabs.get());
+        if (ConversationTabs.tabOf(workspace.key) != null) workspace = null;
     }
 
     /** The conversation shown for the selected tab now, without making one; null when it has none yet. */
@@ -279,13 +289,7 @@ public final class AgentChat {
         for (Conversation c : List.copyOf(conversations)) {
             if (!c.ending && ConversationTabs.lostItsTab(c.key)) end(c);
         }
-        if (workspace != null && ConversationTabs.tabOf(workspace.key) != null) workspace = null; // it opened its net
-        // The first net opened, also by the user, becomes the net of the chat of no net, also while the chat is closed.
-        PetriNetTab tab = selectedTab.get();
-        if (workspace != null && tab != null && conversationOf(tab) == null) {
-            ConversationTabs.adopt(workspace.key, tab);
-            workspace = null;
-        }
+        adoptFirstNet(); // also while the chat is closed
         place();
         if (shown) {
             panel().relinkIfNetChanged();
@@ -297,7 +301,19 @@ public final class AgentChat {
     /** Ends {@code c}, whose tab was closed; one that answers ends when its turn does. */
     private void end(Conversation c) {
         if (c.session.isTurnRunning()) {
-            c.ending = true;
+            if (!c.ending) {
+                c.ending = true;
+                // its turn may hang: it ends at the latest a while after its tab closed
+                javax.swing.Timer grace = new javax.swing.Timer((int) ENDING_GRACE_MILLIS, e -> {
+                    if (c.ending && conversations.contains(c)) {
+                        c.ending = false;
+                        c.session.close();
+                        end(c);
+                    }
+                });
+                grace.setRepeats(false);
+                grace.start();
+            }
             return;
         }
         c.session.close();
