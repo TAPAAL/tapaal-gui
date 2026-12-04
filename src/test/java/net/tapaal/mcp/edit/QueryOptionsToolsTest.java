@@ -52,7 +52,7 @@ class QueryOptionsToolsTest {
         assertFalse(result.isError(), result.text());
     }
 
-    /** traceNet is kept while an engine without it is chosen, as the dialog's radio buttons keep it; the file gets the effective value. */
+    /** traceNet is kept while an engine without it is chosen, as the dialog's radio buttons keep it, and saved as chosen. */
     @org.junit.jupiter.api.Test
     void theTraceNetChoiceSurvivesAnEngineWithoutIt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         PetriNetTab tab = TestTabs.load("referendum-timed-colored.tapn");
@@ -64,8 +64,8 @@ class QueryOptionsToolsTest {
         });
         java.io.File file = dir.resolve("saved.tapn").toFile();
         assertTrue(TestTabs.onEdt(() -> tab.writeNetToFile(file)));
-        assertTrue(java.nio.file.Files.readString(file.toPath()).contains("traceInOriginalNet=\"false\""),
-            "saved as the dialog saves it with this engine");
+        assertTrue(java.nio.file.Files.readString(file.toPath()).contains("traceInOriginalNet=\"true\""),
+            "the choice is saved as it is (verifytapn ignores it), so it applies again after a reload");
         TestTabs.runOnEdt(() -> {
             set(tab, "Six voted no", "{\"engine\": \"verifydtapn\"}");
             String back = options(tab, "Six voted no");

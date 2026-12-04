@@ -994,7 +994,7 @@ public final class QueryOptionsTools {
         // The dialog also saves the colored-only options as off for other nets; they are left as they are there, unused.
         // traceNet stays as chosen when the engine changes: an engine without the feature ignores it (Verifier reads it
         // only for verifydtapn and verifypn), and the next engine that has it uses the choice again, as in the dialog,
-        // whose radio buttons keep it. The file gets the effective value (TimedArcPetriNetNetworkWriter), as the dialog saves it.
+        // whose radio buttons keep it. It is saved as chosen, so that it applies again after a reload.
     }
 
     private static void adjustTimed(SetQueriesCommand.Options previous, TAPNQuery s, Ctx c) throws ToolException {
