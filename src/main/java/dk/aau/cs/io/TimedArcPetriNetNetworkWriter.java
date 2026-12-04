@@ -454,7 +454,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 		queryElement.setAttribute("colorFixpoint", "" + query.useColorFixpoint());
         queryElement.setAttribute("symmetricVars", "" + query.useSymmetricVars());
         queryElement.setAttribute("useExplicitSearch" , "" + query.useExplicitSearch());
-        queryElement.setAttribute("traceInOriginalNet", "" + query.traceInOriginalNet());
+        queryElement.setAttribute("traceInOriginalNet", "" + effectiveTraceInOriginalNet(query));
 
         return queryElement;
 	}
@@ -497,7 +497,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
         queryElement.setAttribute("useStubbornReduction", "" + query.isStubbornReductionEnabled());
         queryElement.setAttribute("useTarOption", "" + query.isTarOptionEnabled());
         queryElement.setAttribute("useTarjan", "" + query.isTarjan());
-        queryElement.setAttribute("traceInOriginalNet", "" + query.traceInOriginalNet());
+        queryElement.setAttribute("traceInOriginalNet", "" + effectiveTraceInOriginalNet(query));
 
         return queryElement;
     }
@@ -540,7 +540,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
         queryElement.setAttribute("useStubbornReduction", "" + query.isStubbornReductionEnabled());
         queryElement.setAttribute("useTarOption", "" + query.isTarOptionEnabled());
         queryElement.setAttribute("useTarjan", "" + query.isTarjan());
-        queryElement.setAttribute("traceInOriginalNet", "" + query.traceInOriginalNet());
+        queryElement.setAttribute("traceInOriginalNet", "" + effectiveTraceInOriginalNet(query));
 
         return queryElement;
     }
@@ -587,7 +587,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
         queryElement.setAttribute("verificationType", query.getVerificationType().toString());
         queryElement.setAttribute("numberOfTraces", "" + query.getNumberOfTraces());
         queryElement.setAttribute("smcTraceType", query.getSmcTraceType().toString());
-        queryElement.setAttribute("traceInOriginalNet", "" + query.traceInOriginalNet());
+        queryElement.setAttribute("traceInOriginalNet", "" + effectiveTraceInOriginalNet(query));
 
         query.getSmcSettings().getSmcSeed().ifPresent(seed -> queryElement.setAttribute("smcSeed", Long.toUnsignedString(seed)));
 
@@ -864,5 +864,16 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 
 		return arcPoint;
 	}
+
+    /**
+     * The query's trace net as TAPAAL's query dialog saves it: the choice only with an engine that can show a trace in the
+     * original net (the dialog keeps the choice while another engine is chosen, but saves it as off).
+     */
+    static boolean effectiveTraceInOriginalNet(TAPNQuery query) {
+        net.tapaal.gui.petrinet.verification.EngineSupportOptions engine =
+            net.tapaal.gui.petrinet.verification.EngineSupportOptions.fromReductionOption(query.getReductionOption());
+        return query.traceInOriginalNet() && engine != null
+            && engine.supports(net.tapaal.gui.petrinet.verification.EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET);
+    }
 
 }

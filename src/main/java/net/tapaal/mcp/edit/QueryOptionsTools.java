@@ -337,7 +337,11 @@ public final class QueryOptionsTools {
         } else {
             timedSpecs(b, s, c);
         }
-        if (lens.isColored() && NewQuery.supports(engine, EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET)) {
+        if (lens.isColored() && !NewQuery.supports(engine, EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET)) {
+            // as the dialog, which hides the choice for this engine but keeps it for the next one
+            b.fixed("traceNet", "not available with " + engineName(engine) + ", which shows traces on the unfolded net; the choice "
+                + "applies again with an engine that supports it");
+        } else if (lens.isColored()) {
             if (!lens.isTimed() && s.useExplicitSearch()) {
                 b.fixed("traceNet", "explicit search shows traces in the original net");
             } else {
@@ -988,9 +992,9 @@ public final class QueryOptionsTools {
             adjustTimed(previous, s, c);
         }
         // The dialog also saves the colored-only options as off for other nets; they are left as they are there, unused.
-        if (c.lens.isColored()) {
-            s.setTraceInOriginalNet(NewQuery.supports(s.getReductionOption(), EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET) && s.traceInOriginalNet());
-        }
+        // traceNet stays as chosen when the engine changes: an engine without the feature ignores it (Verifier reads it
+        // only for verifydtapn and verifypn), and the next engine that has it uses the choice again, as in the dialog,
+        // whose radio buttons keep it. The file gets the effective value (TimedArcPetriNetNetworkWriter), as the dialog saves it.
     }
 
     private static void adjustTimed(SetQueriesCommand.Options previous, TAPNQuery s, Ctx c) throws ToolException {

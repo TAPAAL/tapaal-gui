@@ -52,6 +52,27 @@ class QueryOptionsToolsTest {
         assertFalse(result.isError(), result.text());
     }
 
+    /** traceNet is kept while an engine without it is chosen, as the dialog's radio buttons keep it; the file gets the effective value. */
+    @org.junit.jupiter.api.Test
+    void theTraceNetChoiceSurvivesAnEngineWithoutIt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        PetriNetTab tab = TestTabs.load("referendum-timed-colored.tapn");
+        TestTabs.runOnEdt(() -> {
+            assertTrue(options(tab, "Six voted no").contains("traceNet: original ("), options(tab, "Six voted no"));
+            set(tab, "Six voted no", "{\"engine\": \"verifytapn\"}");
+            String without = options(tab, "Six voted no");
+            assertTrue(without.contains("traceNet: original (fixed: not available with verifytapn"), without);
+        });
+        java.io.File file = dir.resolve("saved.tapn").toFile();
+        assertTrue(TestTabs.onEdt(() -> tab.writeNetToFile(file)));
+        assertTrue(java.nio.file.Files.readString(file.toPath()).contains("traceInOriginalNet=\"false\""),
+            "saved as the dialog saves it with this engine");
+        TestTabs.runOnEdt(() -> {
+            set(tab, "Six voted no", "{\"engine\": \"verifydtapn\"}");
+            String back = options(tab, "Six voted no");
+            assertTrue(back.contains("traceNet: original (original | unfolded"), "the choice again: " + back);
+        });
+    }
+
     /** The option keys getQueryOptions lists (raw-unused ones included). */
     private static List<String> keys(String answer) {
         List<String> keys = new ArrayList<>();
