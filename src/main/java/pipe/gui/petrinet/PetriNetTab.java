@@ -702,19 +702,64 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		editorSplitPane.repaint();
 	}
 
+	/** The narrowest the side panels left of the canvas may be dragged. */
+	public static final int SIDE_PANEL_MIN_WIDTH = 230;
+	/** The width the side panels left of the canvas start with. */
+	public static final int SIDE_PANEL_DEFAULT_WIDTH = 320;
+
 	private JScrollPane createLeftScrollPane(JPanel panel){
-		JScrollPane scroller = new JScrollPane(panel);
+		JScrollPane scroller = new JScrollPane(new WidthTrackingView(panel));
 		scroller.setBorder(new BevelBorder(BevelBorder.LOWERED));
 		scroller.setWheelScrollingEnabled(true);
 		scroller.getVerticalScrollBar().setUnitIncrement(10);
 		scroller.getHorizontalScrollBar().setUnitIncrement(10);
 		scroller.setBorder(null);
 		scroller.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		// the panels follow the width down to this minimum (see WidthTrackingView)
 		scroller.setMinimumSize(new Dimension(
-				panel.getPreferredSize().width,
+				SIDE_PANEL_MIN_WIDTH,
 				panel.getMinimumSize().height
 		));
 		return scroller;
+	}
+
+	/**
+	 * Holds the side panels in their scroll pane so that they take the pane's width (narrower than they would like, down to
+	 * {@link #SIDE_PANEL_MIN_WIDTH}) instead of being cut off at the right; they still scroll vertically.
+	 */
+	private static final class WidthTrackingView extends JPanel implements Scrollable {
+		WidthTrackingView(JPanel panel) {
+			super(new BorderLayout());
+			setOpaque(false);
+			add(panel, BorderLayout.CENTER);
+		}
+
+		@Override
+		public Dimension getPreferredScrollableViewportSize() {
+			// the panels start this wide, whatever width they would like
+			return new Dimension(SIDE_PANEL_DEFAULT_WIDTH, getPreferredSize().height);
+		}
+
+		@Override
+		public int getScrollableUnitIncrement(java.awt.Rectangle visible, int orientation, int direction) {
+			return 10;
+		}
+
+		@Override
+		public int getScrollableBlockIncrement(java.awt.Rectangle visible, int orientation, int direction) {
+			return orientation == SwingConstants.VERTICAL ? visible.height : visible.width;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportWidth() {
+			return true;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportHeight() {
+			// fill the height when the panels are shorter than it, scroll when they are taller
+			return getParent() instanceof JViewport viewport && viewport.getHeight() > getPreferredSize().height;
+		}
 	}
 
 	public void rememberSelectedTemplate() {

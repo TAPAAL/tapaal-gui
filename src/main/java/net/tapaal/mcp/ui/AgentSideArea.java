@@ -32,7 +32,7 @@ public final class AgentSideArea extends JPanel {
     private static final String HIGHLIGHTS_CARD = "highlights";
 
     /** The width for the session. */
-    private static int width = 420;
+    private static int width = 320;
 
     /** The two buttons that choose the card, side by side (segmented on macOS). Shown while there are both. */
     private final JPanel tabs = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 4));
