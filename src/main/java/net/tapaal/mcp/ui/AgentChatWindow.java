@@ -33,6 +33,9 @@ final class AgentChatWindow extends JDialog {
         // Escape anywhere in the window closes the chat, as Close does.
         getRootPane().getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
             .put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), "tapaal-close-chat");
+        // Open AI agent's shortcut closes the chat too, as it does while docked (this window has no menu bar of its own).
+        getRootPane().getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(AgentTerminal.shortcut(), "tapaal-close-chat");
         getRootPane().getActionMap().put("tapaal-close-chat", new javax.swing.AbstractAction() {
             @Override
             public void actionPerformed(java.awt.event.ActionEvent e) {

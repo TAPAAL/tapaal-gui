@@ -247,9 +247,9 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         }
     };
     private final GuiAction openAgentTerminalAction = new GuiAction(net.tapaal.mcp.ui.AgentLauncher.TITLE,
-        "Run the agent chosen in Connect an AI agent, in a terminal or in TAPAAL's chat panel as set there", net.tapaal.mcp.ui.AgentTerminal.shortcut()) {
+        "Run the agent chosen in Connect an AI agent, in a terminal or in TAPAAL's chat panel as set there (in the chat panel, again closes it)", net.tapaal.mcp.ui.AgentTerminal.shortcut()) {
         public void actionPerformed(ActionEvent e) {
-            net.tapaal.mcp.ui.AgentLauncher.open(null);
+            net.tapaal.mcp.ui.AgentLauncher.toggle();
         }
     };
     private final GuiAction clearPreferencesAction = new GuiAction("Clear all preferences", "Clear all custom preferences to default") {

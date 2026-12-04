@@ -108,7 +108,7 @@ Open the agent with **Tools > Open AI agent**, ⇧⌘T on macOS or Ctrl+Shift+T 
 - **In a terminal** (the default): TAPAAL opens your system's terminal in the open net's folder (or your home folder
   for a net never saved) and starts `claude`, `codex` or `gemini` there. For Cursor and VS Code it opens only the
   terminal. When the agent ends normally, the terminal closes. The agent must have been connected once as above.
-- **In TAPAAL's chat panel**: TAPAAL starts the agent itself and you chat with it inside TAPAAL.
+- **In TAPAAL's chat panel**: TAPAAL starts the agent itself and you chat with it inside TAPAAL. While the chat is open, the same shortcut closes it, as its Close does; the conversation stays.
 
 The endpoint must be on in both cases. If it is off, TAPAAL says so and shows the Connect dialog.
 

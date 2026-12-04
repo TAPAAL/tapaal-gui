@@ -29,6 +29,22 @@ public final class AgentLauncher {
      * @return whether it is being opened
      */
     public static boolean open(Window closing) {
+        return open(closing, false);
+    }
+
+    /**
+     * Open AI agent's menu item and shortcut: as {@link #open(Window)}, but when the agent runs in the chat panel and the
+     * chat is open, closes it instead, so the shortcut opens and closes the chat. Call on the EDT.
+     */
+    public static void toggle() {
+        open(null, true);
+    }
+
+    private static boolean open(Window closing, boolean toggle) {
+        if (toggle && Preferences.getInstance().getAgentRunsInChat() && AgentChat.isOpen()) {
+            AgentChat.closeIfOpen();
+            return false;
+        }
         if (!Preferences.getInstance().getAgentRunsInChat()) return AgentTerminal.open(closing);
         if (!McpServerController.getInstance().isRunning()) {
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The agent endpoint is off, so the agent could not reach "

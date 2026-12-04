@@ -302,6 +302,16 @@ public final class AgentChat {
         updateBusy();
     }
 
+    /** Whether the chat is open (shown docked or floating), for Open AI agent's shortcut, which then closes it. */
+    public static boolean isOpen() {
+        return instance != null && instance.shown;
+    }
+
+    /** Closes the chat as its Close does, when it is open (the shortcut of Open AI agent, pressed again). */
+    public static void closeIfOpen() {
+        if (isOpen()) instance.close();
+    }
+
     /** Hides the chat (Close, Escape, exit); the agents and the conversations stay, and the highlights stay shown. */
     void close() {
         shown = false;
