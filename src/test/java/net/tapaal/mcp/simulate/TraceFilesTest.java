@@ -375,6 +375,40 @@ class TraceFilesTest {
         assertTrue(refused.contains("gives the bindings of its firings but not the markings after them"), refused);
     }
 
+    /**
+     * A colored trace's steps are fired by TAPAAL's interactive engine while they load; a step the engine gives no marking
+     * for (here a binding with a color of another type) is refused, and no trace with stale markings stays loaded.
+     */
+    @Test
+    @org.junit.jupiter.api.Tag("engine")
+    void aColoredStepTheEngineCannotFireIsRefusedAndNothingStaysLoaded() throws Exception {
+        net.tapaal.mcp.verify.VerifyingToolsTest.useEngines();
+        PetriNetTab tab = TestTabs.load("referendum-colored.tapn");
+        Tools t = new Tools(tab, null);
+        t.ok("startSimulation", Map.of());
+        try {
+            TraceFiles.Prepared broken = TestTabs.onEdt(() -> {
+                TimedTransition transition = tab.network().activeTemplates().get(0).transitions().get(0);
+                var v = tab.network().variables().get(0);
+                ColorType other = tab.network().colorTypes().stream().filter(c -> !c.equals(v.getColorType())).findFirst().orElseThrow();
+                Map<dk.aau.cs.model.CPN.Variable, dk.aau.cs.model.CPN.Color> bindings = new HashMap<>();
+                bindings.put(v, other.getFirstColor()); // a color of another type: the engine answers no marking for it
+                var trace = new dk.aau.cs.model.tapn.simulation.ColoredTAPNNetworkTrace();
+                trace.add(new dk.aau.cs.model.tapn.simulation.TAPNNetworkColoredTransitionStep(transition, bindings, null));
+                return new TraceFiles.Prepared(trace, Map.of("T1", trace), List.of(), "the text");
+            });
+            ToolException refused = assertThrows(ToolException.class, () -> TestTabs.onEdt(() -> TraceFiles.load(tab, broken, null, false)));
+            // the engine answers no marking for the step, or (as verifypn does for a color of another type) stops
+            assertTrue(refused.getMessage().contains("cannot fire with its bindings, as TAPAAL's engine says")
+                || refused.getMessage().contains("engine stopped while it loaded the trace's steps"), refused.getMessage());
+            assertNull(TestTabs.onEdt(() -> tab.getAnimator().getTrace()), "no trace with stale markings stays loaded");
+        } finally {
+            TestTabs.runOnEdt(() -> {
+                if (tab.isInAnimationMode()) tab.toggleAnimationMode(); // ends the interactive engine
+            });
+        }
+    }
+
     @Test
     void noTraceIsLoadedWhileTapaalsRandomSimulationRuns() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");

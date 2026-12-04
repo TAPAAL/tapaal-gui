@@ -297,7 +297,11 @@ public final class TraceFiles {
      * marking, and TAPAAL would show stale markings), or when the engine stopped meanwhile.
      */
     private static void checkColoredStepsLoaded(PetriNetTab tab, Animator animator) throws ToolException {
-        if (!animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
+        if (!animator.isUsingInteractiveEngine()) {
+            animator.reset(true); // not left loaded with stale markings
+            throw new ToolException("TAPAAL's simulation engine stopped while it loaded the trace's steps, which may not fit the "
+                + "net (a binding it cannot fire); call stopSimulation and startSimulation again.");
+        }
         int i = 0;
         for (TAPNNetworkTraceStep step : animator.getTrace()) {
             i++;

@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assumptions.abort;
  * tapaal.test.engineDir (set by build.gradle). A missing engine aborts the test with the path it expected.
  */
 @Timeout(value = 3, unit = TimeUnit.MINUTES)
-class VerifyingToolsTest {
+public class VerifyingToolsTest {
     private static final List<Throwable> UNCAUGHT = Collections.synchronizedList(new ArrayList<>());
     private Thread.UncaughtExceptionHandler previousHandler;
 
@@ -99,7 +99,7 @@ class VerifyingToolsTest {
     }
 
     /** Points TAPAAL at the engines (test preferences and the engines' current locations); aborts when one is missing. */
-    static void useEngines() throws Exception {
+    public static void useEngines() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String tapn = engine("verifytapn"), dtapn = engine("verifydtapn"), pn = engine("verifypn");
         prefs.setVerifytapnLocation(tapn);

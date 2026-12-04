@@ -186,6 +186,33 @@ class BatchVerifyingTest {
         }
     }
 
+    /** In TAPAAL's chat, a batch run is the conversation's that started it: another one can neither read nor stop it. */
+    @Test
+    void aBatchRunIsItsConversations(@TempDir Path dir) throws Exception {
+        Path broken = Files.writeString(dir.resolve("broken.tapn"), "<pnml>not a net", StandardCharsets.UTF_8);
+        String mine = "BatchOwnerConversation01", other = "BatchOtherConversation01";
+        String text = net.tapaal.mcp.tools.OnEdt.inConversation(mine,
+            () -> call("batchVerify", "{\"paths\": [" + json(broken.toString()) + "], \"waitSeconds\": 30}").text());
+        String runId = text.substring(4, text.indexOf(':'));
+
+        for (String tool : List.of("getVerificationResults", "stopVerification")) {
+            ToolException refused = assertThrows(ToolException.class, () -> net.tapaal.mcp.tools.OnEdt.inConversation(other,
+                () -> call(tool, "{\"runId\": \"" + runId + "\"}")), tool);
+            assertTrue(refused.getMessage().contains("Run " + runId + " is a batch run of another agent"), refused.getMessage());
+        }
+        ToolException none = assertThrows(ToolException.class, () -> net.tapaal.mcp.tools.OnEdt.inConversation(other,
+            () -> call("getVerificationResults", "{}")));
+        assertTrue(none.getMessage().contains("No verification has been run on your net yet"), "not another's latest run: " + none.getMessage());
+
+        String own = net.tapaal.mcp.tools.OnEdt.inConversation(mine, () -> call("getVerificationResults", "{\"waitSeconds\": 0}").text());
+        assertTrue(own.startsWith("Run " + runId + ": batch processing"), "without an id, its own batch run: " + own);
+        ToolException finished = assertThrows(ToolException.class, () -> net.tapaal.mcp.tools.OnEdt.inConversation(mine,
+            () -> call("stopVerification", "{}")));
+        assertTrue(finished.getMessage().contains("its latest run, " + runId + ", has finished"), finished.getMessage());
+        assertTrue(call("getVerificationResults", "{\"runId\": \"" + runId + "\", \"waitSeconds\": 0}").text().contains(runId),
+            "outside the chat (terminal agents), as before");
+    }
+
     @Test
     void filesOfTheSameNameAreToldApartByTheirFolder(@TempDir Path dir) throws Exception {
         Path a = Files.createDirectories(dir.resolve("a"));
