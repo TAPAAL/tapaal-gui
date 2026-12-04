@@ -73,7 +73,8 @@ class CustomDistributionTest {
                 + "{\"type\": \"custom\", \"parameters\": {\"name\": \"Service\", \"values\": [1.5, 2, 4]}}}]}");
             assertTrue(answer.contains("custom distribution Service = 3 values: 1.5, 2, 4"), answer);
             assertTrue(answer.contains("distribution normal(1.5,0.3) -> custom(Service)"), answer);
-            assertTrue(answer.endsWith("No problems.\n"), answer);
+            // (then how many layout problems the shipped drawing has)
+            assertTrue(answer.replaceFirst("(?:\\d+ more layout problems? in [^\\n]*\\n)+$", "").endsWith("No problems.\n"), answer);
             assertTrue(summary(tab).contains("Custom distributions: Service = 3 values: 1.5, 2, 4\n"), summary(tab));
 
             // a second transition uses it by name; another call replaces the values for both
@@ -117,7 +118,8 @@ class CustomDistributionTest {
             answer = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": "
                 + "{\"type\": \"custom\", \"parameters\": {\"name\": \"Odd\", \"values\": [2]}}}]}");
             assertTrue(answer.contains("custom distribution Odd = 1 value: 2 (was 3 values: 1, Infinity, NaN)"), answer);
-            assertTrue(answer.endsWith("No problems.\n"), answer);
+            // (then how many layout problems the shipped drawing has)
+            assertTrue(answer.replaceFirst("(?:\\d+ more layout problems? in [^\\n]*\\n)+$", "").endsWith("No problems.\n"), answer);
         });
     }
 

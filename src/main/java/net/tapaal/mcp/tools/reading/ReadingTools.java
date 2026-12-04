@@ -7,6 +7,7 @@ import dk.aau.cs.model.tapn.TimedOutputArc;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedTransition;
 import dk.aau.cs.model.tapn.TransportArc;
+import net.tapaal.mcp.edit.LayoutWarnings;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
@@ -90,7 +91,10 @@ public final class ReadingTools {
                     + "color type), transitions (urgency, guard, ...), arcs (kind, source -> target, interval, weight, "
                     + "expression) and annotation notes (text boxes on the canvas, text shortened), each with its id. format=layout lists, one "
                     + "line per element, where it is drawn: positions (x, y) of places and transitions, angles, hidden names and moved "
-                    + "labels, arc bends, and notes. format=xml answers with the component's <net> element from the .tapn "
+                    + "labels, arc bends, and notes, then \"Layout problems now:\" with every problem of the drawing as it is "
+                    + "(labels over arcs, elements or other labels, labels touching or crossing their own arc or element or far from it, "
+                    + "anything off the canvas, notes over elements; up to 40 and a count), or none; editing answers report only what "
+                    + "the edit laid out. format=xml answers with the component's <net> element from the .tapn "
                     + "file; shared place and transition declarations are in getModel's xml.",
                 "{\"type\": \"object\", \"properties\": {\"component\": {\"type\": \"string\", "
                     + "\"description\": \"Component id (like c1) or name.\"}, " + COMPONENT_FORMAT_SCHEMA + "}, "
@@ -206,7 +210,7 @@ public final class ReadingTools {
                 throw new ToolException(header(doc) + "TAPAAL could not write the component as XML: " + e.getMessage());
             }
         }
-        if ("layout".equals(format)) return header(doc) + NetSummary.layout(doc, ids, c);
+        if ("layout".equals(format)) return header(doc) + NetSummary.layout(doc, ids, c) + LayoutWarnings.problemsNow(doc, c, ids);
         return header(doc) + NetSummary.component(doc, ids, c);
     }
 

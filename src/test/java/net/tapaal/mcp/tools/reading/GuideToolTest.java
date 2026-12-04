@@ -91,7 +91,9 @@ class GuideToolTest {
         assertNear(text, "beside its arc", layoutConstant("ARC_LABEL_CLEARANCE"));
         assertNear(text, "a label on the right a gap", layoutConstant("RIGHT_LABEL_GAP"));
         assertNear(text, "from its arc", constant("net.tapaal.mcp.edit.LayoutWarnings", "ARC_LABEL_FAR"));
-        assertNear(text, "never touching it", constant("net.tapaal.mcp.edit.LayoutWarnings", "ARC_LABEL_TOUCH"));
+        var touch = Class.forName("net.tapaal.mcp.edit.LayoutWarnings").getDeclaredField("ARC_LABEL_TOUCH");
+        touch.setAccessible(true);
+        assertTrue(text.contains("never touching it (its text closer than " + touch.getDouble(null) + " pixels"), "arc label touch");
     }
 
     /** {@code text} with every run of white space (line breaks and indents included) as one space. */

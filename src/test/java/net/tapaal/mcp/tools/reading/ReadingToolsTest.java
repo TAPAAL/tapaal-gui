@@ -230,7 +230,9 @@ class ReadingToolsTest {
               a27 P1 -> T3 -> P6
             Notes (1):
             """ + "  n29 \"This is an example net to introduce the modelling, verifica…\" at (568, 60), 351x" + height
-            + ", box to (937, " + (60 + height + 18) + ")\n", layout);
+            + ", box to (937, " + (60 + height + 18) + ")\n", layout.substring(0, layout.indexOf("Layout problems now")));
+        // then the drawing's problems as it is (which depend on the fonts): the shipped one has labels across arcs
+        assertTrue(layout.substring(layout.indexOf("Layout problems now")).startsWith("Layout problems now ("), layout);
         assertTrue(ToolCatalog.build(ws).get("getComponent").inputSchemaJson().contains("\"layout\""));
     }
 }

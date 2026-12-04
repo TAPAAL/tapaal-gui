@@ -39,25 +39,30 @@ public final class LayoutAndReplaceTools {
             new Tool("improveLayout", GROUP,
                 "Rearranges a component of the selected net in a layered left-to-right layout: elements are put in columns by "
                     + "their distance from the start (marked places and elements without input first), ordered within a column "
-                    + "to reduce crossing arcs, on TAPAAL's grid; arcs at moved elements become straight; each arc's label goes to the first spot "
-                    + "(TAPAAL's default at the arc's middle, then beside the arc, then moved along it) and each name label to the "
-                    + "first spot around its element (TAPAAL's default below left, then above, below, left, right, the corners) "
-                    + "where it overlaps no other arc, element, note or other label (when none is clear, the least crowded); notes "
+                    + "to reduce crossing arcs, on TAPAAL's grid; arcs at moved elements become straight; each arc's label stays at "
+                    + "TAPAAL's spot at the arc's middle where its text neither touches nor is crossed by the arc, else goes a few "
+                    + "pixels beside the arc (then moved along it), and each name label goes centred above its element, or below when "
+                    + "there is more room (beside it or at a corner when both are taken), a few pixels away, where it overlaps no "
+                    + "other arc, element, note or other label (when none is clear, the least crowded); notes "
                     + "stay where they are and elements keep clear of them (a whole component moves right or down if it must, so "
                     + "that no arc passes behind a note either). With `elements`, only those move (next to their connected elements) and everything else "
                     + "stays put (only their labels, their arcs' labels and the labels these now cover are placed again; their arcs "
-                    + "keep clear of notes too where a spot near their neighbours allows); use that to tidy up elements you just added. Answers with how many elements moved, then the "
+                    + "keep clear of notes too where a spot near their neighbours allows); use that to tidy up elements you just added. "
+                    + "With `labelsOnly: true`, no element moves: every name label and arc label of the component is placed as above; "
+                    + "use that when asked to improve the labels. Answers with how many elements (or labels) moved, then the "
                     + "net's problems. One undo step for the user. Use it after adding many elements or when the user asks to "
                     + "tidy up the drawing; it changes only positions, never the net's behaviour.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"component\": {\"type\": \"string\", \"description\": \"Component id (like c1) or name. Default: the component shown on the canvas, or the only one.\"}, "
                     + "\"elements\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"minItems\": 1, "
-                    + "\"description\": \"Places and transitions (ids or names) to move; all others keep their positions. Default: lay out the whole component.\"}}, "
+                    + "\"description\": \"Places and transitions (ids or names) to move; all others keep their positions. Default: lay out the whole component.\"}, "
+                    + "\"labelsOnly\": {\"type\": \"boolean\", \"description\": \"Move no element; place every name and arc label of the component. Not with elements.\"}}, "
                     + "\"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
                     PetriNetTab tab = ws.selectedTab();
-                    return EditTransaction.run(tab, tx -> improveLayout(tx, (String) args.get("component"), strings(args.get("elements"))));
+                    boolean labelsOnly = Boolean.TRUE.equals(args.get("labelsOnly"));
+                    return EditTransaction.run(tab, tx -> improveLayout(tx, (String) args.get("component"), strings(args.get("elements")), labelsOnly));
                 }),
             new Tool("replaceComponent", GROUP,
                 "Replaces one component of the selected net by the given <net> element, in place: the component keeps its id "
@@ -115,7 +120,10 @@ public final class LayoutAndReplaceTools {
         return result;
     }
 
-    static void improveLayout(EditTransaction tx, String componentRef, List<String> elements) throws ToolException {
+    static void improveLayout(EditTransaction tx, String componentRef, List<String> elements, boolean labelsOnly) throws ToolException {
+        if (labelsOnly && elements != null) {
+            throw new ToolException("labelsOnly moves no element; leave out `elements`, or leave out labelsOnly to move them.");
+        }
         PetriNetTab tab = tx.tab();
         NetDocument doc = tx.document();
         ElementResolver resolver = new ElementResolver(doc, tx.ids());
@@ -137,6 +145,13 @@ public final class LayoutAndReplaceTools {
         }
         if (template == null) throw new ToolException("Component `" + component.name() + "` has no drawing.");
 
+        if (labelsOnly) {
+            int placed = LayeredLayout.placeAllLabels(tx, template);
+            tx.changed(placed == 0
+                ? "No label moved: the labels of " + component.name() + " are already where improveLayout puts them."
+                : "Placed " + placed + (placed == 1 ? " label" : " labels") + " in " + component.name() + "; no element moved.");
+            return;
+        }
         Set<PlaceTransitionObject> movable = null;
         if (elements != null) {
             movable = Collections.newSetFromMap(new IdentityHashMap<>());

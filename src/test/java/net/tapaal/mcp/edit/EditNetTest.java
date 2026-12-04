@@ -124,7 +124,9 @@ class EditNetTest {
                 + "Added input arc a" + (next + 2) + " (Buffer -> Move) [1,3].\n"
                 + "Updated place " + p1 + " P1: tokens 0 -> 2.\n"
                 + "Added: Buffer → p" + next + ", m → t" + (next + 1) + "\n"
-                + "No problems.\n", text);
+                + "No problems.\n", text.replaceFirst("(?:\\d+ more layout problems? in [^\\n]*\\n)+$", ""));
+            // then how many layout problems the shipped drawing has (labels across arcs; their number depends on the fonts)
+            assertTrue(text.endsWith(" more layout problems in this component (getComponent format layout lists them)\n"), text);
         });
     }
 

@@ -165,6 +165,7 @@ public final class EditTransaction {
         if (!added.isEmpty()) out.append("Added: ").append(String.join(", ", added)).append('\n');
         out.append(ProblemCollector.render(ProblemCollector.collect(doc, ids()), doc.components().size() > 1));
         out.append(LayoutWarnings.render(LayoutWarnings.collect(tab, layoutBefore)));
+        out.append(LayoutWarnings.remaining(tab, layoutBefore));
         return out.toString();
     }
 

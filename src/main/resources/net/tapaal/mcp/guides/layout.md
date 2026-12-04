@@ -87,10 +87,10 @@ The examples are left to right and give (x, y) of the top-left corners.
   of at least 8.
 - An arc's label (its interval, weight or expression) is drawn at the middle of the arc; its offset is (0, 0) by
   default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
-  and to the left of it: its text ends about 2 pixels from an upright arc or one rising steeply to the right, but it
-  touches a level arc or one rising gently (the feet of brackets reach the line), and an arc falling to the right runs
-  through it.
-- Put an arc's label beside its arc, about 3 pixels from it: never touching it (its text closer than 2 pixels to the
+  and to the left of it: its text ends only about 2 pixels from an upright arc or one rising to the right, close enough
+  to touch it, lies on a level arc (the feet of brackets reach the line), and an arc falling to the right runs through
+  it. A label whose text ends in a space (a weight such as `2x `) ends a few pixels further from the middle.
+- Put an arc's label beside its arc, about 3 pixels from it: never touching it (its text closer than 2.5 pixels to the
   line) and never across it. For an arc falling to the right, below left of its middle or above right of it, on the side
   with nothing on it (the arc's nameOffsetX and nameOffsetY). `improveLayout`, and `editNet` for a new arc given no
   offset, keep (0, 0) only where the text neither touches the arc nor is crossed by it, and nothing else is under it.
@@ -144,13 +144,21 @@ connected by shared elements.
 
 ## 10. Working method
 
-1. Build the structure with `editNet`, many operations in one call.
-2. Get a first arrangement with `improveLayout`, if the elements were placed without coordinates.
-3. Refine it by hand: the main flow straight, alike parts alike, loops and resources placed as in section 4. Set x, y,
+1. On a net that is already drawn, start by reading `getComponent` (format `layout`): it ends with "Layout problems
+   now", every problem of the drawing as it is, including those that were there before you came. An editing answer's
+   layout warnings cover only what that edit laid out, and a line says how many other problems the component has.
+2. Build the structure with `editNet`, many operations in one call.
+3. Get a first arrangement with `improveLayout`, if the elements were placed without coordinates.
+4. Refine it by hand: the main flow straight, alike parts alike, loops and resources placed as in section 4. Set x, y,
    angles, bends and label offsets with `editNet` update operations.
-4. Read the result back with `getComponent` (format `layout`) and check the coordinates against this guide.
-5. Fix every layout warning in the editing answer.
-6. Show the result with `setView` (fit), and describe it to the user by the names on the canvas.
+5. Read the result back with `getComponent` (format `layout`) and check the coordinates against this guide.
+6. Fix every layout warning in the editing answer, and finish when getComponent's "Layout problems now" is none, or
+   holds only problems the user wants kept.
+7. Show the result with `setView` (fit), and describe it to the user by the names on the canvas.
+
+When asked to improve the labels, check the arc labels (intervals, weights, expressions) too, not only the name
+labels: an arc's label at (0, 0) often lies across a falling arc or touches a level one. `improveLayout` with
+`labelsOnly: true` places every name and arc label of a component by the rules of section 6 and moves no element.
 
 ## 11. Final checklist
 

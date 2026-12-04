@@ -14,7 +14,9 @@ import java.util.Map;
 import java.util.Set;
 
 import net.tapaal.gui.petrinet.Template;
+import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import net.tapaal.mcp.model.IdSource;
+import net.tapaal.mcp.model.NetDocument;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import pipe.gui.Constants;
 import pipe.gui.canvas.Grid;
@@ -45,9 +47,14 @@ import pipe.gui.petrinet.PetriNetTab;
  * transitions, arcs and notes, in the net's order. Call on the EDT. {@link LayeredLayout} places name labels with the
  * same geometry.
  */
-final class LayoutWarnings {
+public final class LayoutWarnings {
     /** The most warnings listed; the rest are counted. */
     static final int MAX = 10;
+    /**
+     * The most problems getComponent lists: more than an edit's warnings, since it is where an agent looks for all of them
+     * (a component's name labels alone can fill {@link #MAX}, hiding its arc labels').
+     */
+    static final int MAX_NOW = 40;
     private static final int SIZE = Constants.PLACE_TRANSITION_HEIGHT;
     /** The labels' font at zoom 100, as NameLabel draws them. */
     static final Font LABEL_FONT = new Font(Constants.LABEL_FONT, Font.BOLD, Constants.LABEL_DEFAULT_FONT_SIZE);
@@ -70,12 +77,14 @@ final class LayoutWarnings {
      */
     static final int ARC_LABEL_FAR = 15;
     /**
-     * An arc's label whose visible text (see {@link #ink}) is closer than this to the arc's line, without the arc running
-     * through the label, touches it: the line is drawn a pixel wide, so at 2 pixels from its middle the text is a pixel
-     * and a half from its edge. Measured on TAPAAL's own spot (0, 0): on a level arc a bracket's foot ends 0.4 pixels
-     * above the line, and on an arc rising at 45 degrees the text's lower right corner is 1.9 pixels from it.
+     * An arc's label whose visible text (see {@link #ink}) is closer than this to the arc's drawn line (see {@link
+     * #drawnPath}), without the arc running through the label, touches it: the line is drawn a pixel wide, so the text is
+     * then less than 2 pixels from its edge. Measured with Dialog bold 10 on TAPAAL's own spot (0, 0): on a level arc a
+     * bracket's foot ends 0.4 pixels above the line, on an arc rising at 45 degrees the text's corner is 1.9 pixels from
+     * it, beside an upright arc the text ends 2.3 pixels from it, and the shipped intro example's "[1,3]" on P4 -> T2,
+     * which the user saw touching its arc, ends 2.0 pixels from it.
      */
-    static final int ARC_LABEL_TOUCH = 2;
+    static final double ARC_LABEL_TOUCH = 2.5;
     /** Lines a curved segment of an arc is sampled into. */
     private static final int CURVE_STEPS = 16;
     /** Where an arc point's curve control points are until TAPAAL works them out. */
@@ -171,6 +180,51 @@ final class LayoutWarnings {
         return warnings;
     }
 
+    /**
+     * The line after an edit's warnings when the components it laid out have more layout problems than those (what was
+     * there before and the edit did not touch): "N more layout problems in this component (...)"; empty when none.
+     */
+    static String remaining(PetriNetTab tab, Layouts before) {
+        if (before == null) return "";
+        IdSource ids = IdSource.forNetwork(tab.network());
+        boolean several = tab.network().allTemplates().size() > 1;
+        StringBuilder out = new StringBuilder();
+        for (Template t : tab.allTemplates()) {
+            if (t.guiModel() == null || !laidOutAnything(t, before)) continue;
+            String where = several ? " in " + t.model().name() : "";
+            int more = collect(t, null, ids, where).size() - collect(t, before, ids, where).size();
+            if (more <= 0) continue;
+            out.append(more).append(more == 1 ? " more layout problem in " : " more layout problems in ")
+                .append(several ? "component " + t.model().name() : "this component").append(" (getComponent format layout lists them)\n");
+        }
+        return out.toString();
+    }
+
+    /**
+     * Every layout problem of {@code component}'s drawing as it is now (as an edit that laid out all of it would be
+     * warned about), for getComponent: "Layout problems now: none", or the count and up to {@link #MAX_NOW} of them.
+     */
+    public static String problemsNow(NetDocument doc, TimedArcPetriNet component, IdSource ids) {
+        List<String> problems = List.of();
+        for (Template t : doc.templates()) {
+            if (t.model() == component && t.guiModel() != null) problems = collect(t, null, ids, "");
+        }
+        if (problems.isEmpty()) return "Layout problems now: none\n";
+        StringBuilder out = new StringBuilder("Layout problems now (" + problems.size() + "):\n");
+        for (int i = 0; i < Math.min(MAX_NOW, problems.size()); i++) out.append("  ").append(problems.get(i)).append('\n');
+        if (problems.size() > MAX_NOW) out.append("  and ").append(problems.size() - MAX_NOW).append(" more.\n");
+        return out.toString();
+    }
+
+    /** Whether anything in {@code t} was laid out since {@code before} was taken. */
+    private static boolean laidOutAnything(Template t, Layouts before) {
+        DataLayer gui = t.guiModel();
+        for (PlaceTransitionObject o : objects(gui)) if (!layout(o).equals(before.of(o, key(t, o)))) return true;
+        for (Arc a : gui.getArcs()) if (!layout(a).equals(before.of(a, key(t, a)))) return true;
+        for (AnnotationNote n : gui.getLabels()) if (!layout(n).equals(before.of(n, key(t, n)))) return true;
+        return false;
+    }
+
     private static List<String> collect(Template t, Layouts before, IdSource ids, String where) {
         DataLayer gui = t.guiModel();
         List<PlaceTransitionObject> objects = objects(gui);
@@ -216,12 +270,17 @@ final class LayoutWarnings {
             if (label != null) labels.add(new Label(a, label));
         }
         // what was not laid out is checked against what was only: these lists keep that to the few laid out
-        List<Integer> allLabels = new ArrayList<>();
         List<Integer> laidOutLabels = new ArrayList<>();
         for (int i = 0; i < labels.size(); i++) {
-            allLabels.add(i);
             if (laidOut.contains(labels.get(i).owner())) laidOutLabels.add(i);
         }
+        // and what was is checked against what lies near it only, found through cells
+        Cells bodyCells = new Cells();
+        for (int k = 0; k < objects.size(); k++) bodyCells.add(k, body(objects.get(k)));
+        Cells labelCells = new Cells();
+        for (int k = 0; k < labels.size(); k++) labelCells.add(k, labels.get(k).box());
+        Cells arcCells = new Cells();
+        for (int k = 0; k < arcs.size(); k++) arcCells.add(k, paths.get(arcs.get(k)));
         for (int i = 0; i < labels.size(); i++) {
             Object owner = labels.get(i).owner();
             boolean moved = laidOut.contains(owner);
@@ -239,12 +298,12 @@ final class LayoutWarnings {
                 }
             }
             List<String> overlaps = new ArrayList<>();
-            for (PlaceTransitionObject other : moved ? objects : laidOutObjects) {
+            for (PlaceTransitionObject other : moved ? bodyCells.near(label, objects) : laidOutObjects) {
                 if (label.intersects(body(other))) {
                     overlaps.add(other == owner ? other.getName() + " itself" : kind(other) + " " + name(other, ids));
                 }
             }
-            for (int j : moved ? allLabels : laidOutLabels) {
+            for (int j : moved ? labelCells.near(label) : laidOutLabels) {
                 Object other = labels.get(j).owner();
                 if (j == i || !label.intersects(labels.get(j).box())) continue;
                 // each pair once: from the first of the two, or from the one laid out when only one was
@@ -252,17 +311,18 @@ final class LayoutWarnings {
                 if (moved == otherMoved ? j < i : !moved) continue;
                 overlaps.add("the label of " + describe(other, ids));
             }
-            for (Arc a : moved ? arcs : laidOutArcs) {
+            for (Arc a : moved ? arcCells.near(label, arcs) : laidOutArcs) {
                 if (a != owner && crosses(paths.get(a), label)) overlaps.add(describe(a, ids));
             }
-            if (moved && owner instanceof Arc a && crossesOwnArc(a.getNameLabel(), paths.get(a), label)) {
+            List<Point2D.Double> own = owner instanceof Arc a ? drawnPath(a) : null;
+            if (moved && owner instanceof Arc a && crossesOwnArc(a.getNameLabel(), own, label)) {
                 warnings.add(of + " crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).");
             }
-            if (moved && owner instanceof Arc a && distance(paths.get(a), label) > ARC_LABEL_FAR) {
-                warnings.add(of + " is far from its arc (" + Math.round(distance(paths.get(a), label))
+            if (moved && owner instanceof Arc a && distance(own, label) > ARC_LABEL_FAR) {
+                warnings.add(of + " is far from its arc (" + Math.round(distance(own, label))
                     + " px): put it beside the arc's middle (nameOffsetX/nameOffsetY).");
             }
-            if (moved && owner instanceof Arc a && !crossesOwnArc(a.getNameLabel(), paths.get(a), label) && touchesArc(a.getNameLabel(), paths.get(a), label)) {
+            if (moved && owner instanceof Arc a && !crossesOwnArc(a.getNameLabel(), own, label) && touchesArc(a.getNameLabel(), own, label)) {
                 warnings.add(of + " touches its arc: move it a few pixels away (nameOffsetX/nameOffsetY).");
             }
             if (moved && owner instanceof PlaceTransitionObject o && !label.intersects(body(o))) {
@@ -292,10 +352,10 @@ final class LayoutWarnings {
                     + (fully ? "visible" : "fully visible") + ": move it " + direction(left, above) + ".");
             }
             List<String> overlaps = new ArrayList<>();
-            for (PlaceTransitionObject other : moved ? objects : laidOutObjects) {
+            for (PlaceTransitionObject other : moved ? bodyCells.near(box, objects) : laidOutObjects) {
                 if (box.intersects(body(other))) overlaps.add(kind(other) + " " + name(other, ids));
             }
-            for (int j : moved ? allLabels : laidOutLabels) {
+            for (int j : moved ? labelCells.near(box) : laidOutLabels) {
                 Label label = labels.get(j);
                 if (label.owner() instanceof PlaceTransitionObject other && box.intersects(label.box())) {
                     overlaps.add("the label of " + name(other, ids));
@@ -306,6 +366,55 @@ final class LayoutWarnings {
             }
         }
         return warnings;
+    }
+
+    /**
+     * Indexes (into a list) of rectangles and lines by the cells of a coarse grid they cover, to find what lies near a
+     * label without going through all: a whole component's check (getComponent, improveLayout) stays near linear.
+     */
+    private static final class Cells {
+        private static final int CELL = 120;
+        private final Map<Long, List<Integer>> cells = new HashMap<>();
+
+        void add(int index, Rectangle2D r) {
+            if (r == null) return;
+            for (long c : keys(r)) cells.computeIfAbsent(c, k -> new ArrayList<>()).add(index);
+        }
+
+        void add(int index, List<Point2D.Double> line) {
+            Set<Long> covered = new HashSet<>();
+            for (int i = 1; i < line.size(); i++) {
+                Point2D.Double p = line.get(i - 1);
+                Point2D.Double q = line.get(i);
+                covered.addAll(keys(new Rectangle2D.Double(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(p.x - q.x), Math.abs(p.y - q.y))));
+            }
+            for (long c : covered) cells.computeIfAbsent(c, k -> new ArrayList<>()).add(index);
+        }
+
+        /** The indexes of what lies in the cells {@code r} covers, in order. */
+        java.util.SortedSet<Integer> near(Rectangle2D r) {
+            java.util.SortedSet<Integer> near = new java.util.TreeSet<>();
+            for (long c : keys(r)) near.addAll(cells.getOrDefault(c, List.of()));
+            return near;
+        }
+
+        <T> List<T> near(Rectangle2D r, List<T> items) {
+            List<T> near = new ArrayList<>();
+            for (int i : near(r)) near.add(items.get(i));
+            return near;
+        }
+
+        private static List<Long> keys(Rectangle2D r) {
+            List<Long> keys = new ArrayList<>();
+            int x0 = (int) Math.floor(r.getX() / CELL);
+            int x1 = (int) Math.floor(r.getMaxX() / CELL);
+            int y0 = (int) Math.floor(r.getY() / CELL);
+            int y1 = (int) Math.floor(r.getMaxY() / CELL);
+            for (int x = x0; x <= x1; x++) {
+                for (int y = y0; y <= y1; y++) keys.add(((long) x << 32) ^ (y & 0xffffffffL));
+            }
+            return keys;
+        }
     }
 
     /** The answer's lines for {@code warnings}: none when there are none. */
@@ -486,14 +595,7 @@ final class LayoutWarnings {
      * ArcPath.midPoint, which is only set once TAPAAL draws the arc.
      */
     static Middle middle(Arc a) {
-        List<Point2D.Double> points = new ArrayList<>();
-        List<ArcPathPoint> bends = a.getArcPath().getArcPathPoints();
-        for (int i = 1; i < bends.size() - 1; i++) points.add(new Point2D.Double(bends.get(i).getOriginalX(), bends.get(i).getOriginalY()));
-        ArcPathPoint start = bends.get(0);
-        ArcPathPoint end = bends.get(bends.size() - 1);
-        boolean drawn = near(start, a.getSource()) && near(end, a.getTarget());
-        points.add(0, drawn ? model(start.getPoint(), start) : edge(a.getSource(), points.isEmpty() ? centre(a.getTarget()) : points.get(0)));
-        points.add(drawn ? model(end.getPoint(), end) : edge(a.getTarget(), points.get(points.size() - 1)));
+        List<Point2D.Double> points = drawnPoints(a);
         Point2D.Double first = points.get(0);
         Point2D.Double last = points.get(points.size() - 1);
         if (points.size() < 3) return Middle.of(new Point2D.Double((first.x + last.x) / 2, (first.y + last.y) / 2), first, last);
@@ -512,6 +614,32 @@ final class LayoutWarnings {
             walked += step;
         }
         return Middle.of(last, points.get(points.size() - 2), last);
+    }
+
+    /** The arc's points from its drawn start, through its bend points, to its drawn end (see {@link #middle}). */
+    private static List<Point2D.Double> drawnPoints(Arc a) {
+        List<Point2D.Double> points = new ArrayList<>();
+        List<ArcPathPoint> bends = a.getArcPath().getArcPathPoints();
+        for (int i = 1; i < bends.size() - 1; i++) points.add(new Point2D.Double(bends.get(i).getOriginalX(), bends.get(i).getOriginalY()));
+        ArcPathPoint start = bends.get(0);
+        ArcPathPoint end = bends.get(bends.size() - 1);
+        boolean drawn = near(start, a.getSource()) && near(end, a.getTarget());
+        points.add(0, drawn ? model(start.getPoint(), start) : edge(a.getSource(), points.isEmpty() ? centre(a.getTarget()) : points.get(0)));
+        points.add(drawn ? model(end.getPoint(), end) : edge(a.getTarget(), points.get(points.size() - 1)));
+        return points;
+    }
+
+    /**
+     * The arc's line where it is drawn: {@link #path}, but from where TAPAAL starts it at its source to where it ends at
+     * its target (at a turned transition's side, say, not on the line between the centres). An arc's own label is
+     * measured against this, as the user sees the two.
+     */
+    static List<Point2D.Double> drawnPath(Arc a) {
+        List<Point2D.Double> path = new ArrayList<>(path(a));
+        List<Point2D.Double> ends = drawnPoints(a);
+        path.set(0, ends.get(0));
+        path.set(path.size() - 1, ends.get(ends.size() - 1));
+        return path;
     }
 
     /** Whether the arc's drawn end is at (the square of) its element. */

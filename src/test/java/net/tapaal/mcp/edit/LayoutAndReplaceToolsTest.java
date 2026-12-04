@@ -69,8 +69,9 @@ class LayoutAndReplaceToolsTest {
         ToolResult result = call(tab, tool, args);
         assertFalse(result.isError(), result.text());
         assertTrue(result.text().startsWith("Net: " + tab.getTabTitle() + "\n"), result.text());
-        // the problems, then layout warnings where the drawing is hard to read (advice; LayoutWarningsTest covers them)
-        String problems = result.text().replaceFirst("(?s)Layout warnings \\(.*$", "");
+        // the problems, then layout warnings where the drawing is hard to read (advice; LayoutWarningsTest covers them) and
+        // how many other layout problems the component has
+        String problems = result.text().replaceFirst("(?s)Layout warnings \\(.*$", "").replaceFirst("(?:\\d+ more layout problems? in [^\\n]*\\n)+$", "");
         assertTrue(problems.endsWith("No problems.\n") || problems.contains("\nProblems ("), result.text());
         return result;
     }
@@ -264,7 +265,7 @@ class LayoutAndReplaceToolsTest {
                     java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
                     if (label == null) continue;
                     String arc = a.getSource().getName() + " -> " + a.getTarget().getName();
-                    java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+                    java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.drawnPath(a);
                     boolean atMiddle = a.getNameOffsetX() == 0 && a.getNameOffsetY() == 0;
                     if (arc.equals("P6 -> T4")) {
                         assertTrue(a.getSource().getOriginalX() < a.getTarget().getOriginalX()
@@ -316,7 +317,7 @@ class LayoutAndReplaceToolsTest {
                     Template fork = template(tab, "Fork");
                     assertLaidOutWell(answer, fork, "grid " + on + ": ");
                     for (pipe.gui.petrinet.graphicElements.Arc a : fork.guiModel().getArcs()) {
-                        java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+                        java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.drawnPath(a);
                         String offset = a.getNameOffsetX() + "," + a.getNameOffsetY();
                         java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
                         if (label != null) {
@@ -373,10 +374,66 @@ class LayoutAndReplaceToolsTest {
             java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
             if (label == null || LayoutWarnings.textSize(a.getNameLabel()) == null) continue;
             String arc = a.getSource().getName() + " -> " + a.getTarget().getName();
-            java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+            java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.drawnPath(a);
             assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, label), context + "the label of " + arc + " touches or crosses it");
             assertTrue(LayoutWarnings.distance(path, label) <= LayoutWarnings.ARC_LABEL_FAR, context + "the label of " + arc + " is far from it");
         }
+    }
+
+    @Test
+    void getComponentListsTheDrawingsLayoutProblemsAndLabelsOnlyFixesTheLabels() throws Exception {
+        boolean grid = pipe.gui.canvas.Grid.isEnabled();
+        try {
+            for (boolean on : new boolean[]{false, true}) {
+                if (on) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+                PetriNetTab tab = TestTabs.load("intro-example.tapn");
+                TestTabs.runOnEdt(() -> {
+                    // the shipped drawing: "[2,5]" at (0, 0) lies across the falling arc P3 -> T2; "[1,3]" on P4 -> T2 is
+                    // listed when its text comes within 2.5 pixels of the arc's drawn line: with Dialog at 10 and the grid
+                    // off, as the user saw it, 2.0 pixels (the grid moves it further)
+                    String layout = call(tab, "getComponent", Map.of("component", "IntroExample", "format", "layout")).text();
+                    assertTrue(layout.contains("\nLayout problems now ("), layout);
+                    assertTrue(layout.contains("\n  Label of the arc P3 -> T2 crosses its own arc: "), "grid " + on + ": " + layout);
+                    pipe.gui.petrinet.graphicElements.Arc p4 = null;
+                    for (pipe.gui.petrinet.graphicElements.Arc a : template(tab, "IntroExample").guiModel().getArcs()) {
+                        if (a.getSource().getName().equals("P4")) p4 = a;
+                    }
+                    boolean touches = LayoutWarnings.touchesArc(p4.getNameLabel(), LayoutWarnings.drawnPath(p4), LayoutWarnings.arcLabel(p4));
+                    assertEquals(touches, layout.contains("\n  Label of the arc P4 -> T2 touches its arc: "), "grid " + on + ": " + layout);
+                    if (!on && LayoutWarnings.measuredFont == LayoutWarnings.LABEL_FONT) assertTrue(touches, "the user's [1,3] touches its arc");
+
+                    // an edit of one name label reports its own warnings, and how many others the component has
+                    String moved = ok(tab, "editNet", Map.of("operations", List.of(
+                        Map.of("op", "update", "target", "P1", "nameOffsetX", -5, "nameOffsetY", 36)))).text();
+                    assertTrue(java.util.regex.Pattern.compile("\n\\d+ more layout problems in this component \\(getComponent format layout lists them\\)\n")
+                        .matcher(moved).find(), moved);
+
+                    List<String> before = positions(tab);
+                    String placed = ok(tab, "improveLayout", Map.of("component", "IntroExample", "labelsOnly", true)).text();
+                    assertTrue(placed.contains("\nPlaced "), placed);
+                    assertTrue(placed.contains(" labels in IntroExample; no element moved.\n"), placed);
+                    assertFalse(placed.contains("more layout problem"), placed);
+                    assertEquals(before, positions(tab), "no element moved");
+                    String after = call(tab, "getComponent", Map.of("component", "IntroExample", "format", "layout")).text();
+                    // what is left is not about labels: an element or note
+                    for (String line : after.substring(after.indexOf("Layout problems now")).lines().skip(1).toList()) {
+                        assertFalse(line.contains("Label of") || line.contains("label of"), "grid " + on + ": " + after);
+                    }
+                });
+            }
+        } finally {
+            if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+        }
+    }
+
+    @Test
+    void improveLayoutRefusesLabelsOnlyWithElements() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            ToolResult result = call(tab, "improveLayout", Map.of("elements", List.of("P1"), "labelsOnly", true));
+            assertTrue(result.isError(), result.text());
+            assertTrue(result.text().contains("labelsOnly moves no element"), result.text());
+        });
     }
 
     private static Template template(PetriNetTab tab, String component) {

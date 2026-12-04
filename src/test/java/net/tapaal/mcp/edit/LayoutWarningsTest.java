@@ -225,7 +225,7 @@ class LayoutWarningsTest {
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"North\", \"to\": \"South\", \"interval\": \"[2,5]\", \"as\": \"down\"},"
                 + "{\"op\": \"update\", \"target\": \"down\", \"nameOffsetX\": -40}]}");
             Arc arc = arc(tab, "North", "South");
-            long away = Math.round(LayoutWarnings.distance(LayoutWarnings.path(arc), LayoutWarnings.arcLabel(arc)));
+            long away = Math.round(LayoutWarnings.distance(LayoutWarnings.drawnPath(arc), LayoutWarnings.arcLabel(arc)));
             assertTrue(away > LayoutWarnings.ARC_LABEL_FAR, "far: " + away);
             assertTrue(text.contains("  Label of the arc North -> South is far from its arc (" + away + " px): put it beside the arc's middle "
                 + "(nameOffsetX/nameOffsetY).\n"), text);
@@ -300,7 +300,7 @@ class LayoutWarningsTest {
             // (with Dialog at 10, the feet of the brackets end 0.4 pixels above the line; other fonts' text reaches higher
             // or lower, down across the line)
             Arc levelArc = arc(tab, "West", "East");
-            List<Point2D.Double> levelPath = LayoutWarnings.path(levelArc);
+            List<Point2D.Double> levelPath = LayoutWarnings.drawnPath(levelArc);
             Rectangle levelLabel = LayoutWarnings.arcLabel(levelArc);
             String expected = LayoutWarnings.crossesOwnArc(levelArc.getNameLabel(), levelPath, levelLabel)
                 ? "  Label of the arc West -> East crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).\n"

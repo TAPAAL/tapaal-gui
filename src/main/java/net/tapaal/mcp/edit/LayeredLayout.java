@@ -94,6 +94,8 @@ public final class LayeredLayout {
 
     private final EditTransaction tx;
     private final DataLayer guiModel;
+    /** Labels this layout moved. */
+    private int labelsMoved;
     private final List<PlaceTransitionObject> nodes = new ArrayList<>();
     private final Map<PlaceTransitionObject, Integer> index = new IdentityHashMap<>();
     private final List<List<Integer>> out = new ArrayList<>();
@@ -129,6 +131,16 @@ public final class LayeredLayout {
      * Lays out {@code template}'s places and transitions; with {@code movable} non-null only those move and the others
      * stay where they are. Returns the number of elements moved.
      */
+    /**
+     * Places every label of {@code template}, each arc's and each name label, as {@link #apply} does after a layout,
+     * and moves no element. Returns the number of labels moved.
+     */
+    public static int placeAllLabels(EditTransaction tx, Template template) {
+        LayeredLayout layout = new LayeredLayout(tx, template);
+        layout.placeLabels(null);
+        return layout.labelsMoved;
+    }
+
     public static int apply(EditTransaction tx, Template template, Set<PlaceTransitionObject> movable) {
         LayeredLayout layout = new LayeredLayout(tx, template);
         Point[] target = movable == null ? layout.fullLayout() : layout.partialLayout(movable);
@@ -595,7 +607,7 @@ public final class LayeredLayout {
         int[] best = {0, 0};
         Rectangle bestLabel = null;
         if (size != null) {
-            List<Point2D.Double> path = LayoutWarnings.path(arc);
+            List<Point2D.Double> path = LayoutWarnings.drawnPath(arc);
             // TAPAAL's own spot (0, 0) stays where its arc neither runs through it nor touches its text, and nothing else is under it
             bestLabel = LayoutWarnings.arcLabel(arc, 0, 0);
             int fewest = scene.overlaps(bestLabel, arc, -1)
@@ -630,6 +642,7 @@ public final class LayeredLayout {
         }
         if (arc.getNameOffsetX() != best[0] || arc.getNameOffsetY() != best[1]) {
             execute(new UpdateNameLabelOffsetCommand(best[0], best[1], arc.getNameOffsetX(), arc.getNameOffsetY(), arc));
+            labelsMoved++;
         }
         return bestLabel;
     }
@@ -696,6 +709,7 @@ public final class LayeredLayout {
         }
         if (o.getNameOffsetX() != best[0] || o.getNameOffsetY() != best[1]) {
             execute(new UpdateNameLabelOffsetCommand(best[0], best[1], o.getNameOffsetX(), o.getNameOffsetY(), o));
+            labelsMoved++;
         }
         return bestLabel;
     }
