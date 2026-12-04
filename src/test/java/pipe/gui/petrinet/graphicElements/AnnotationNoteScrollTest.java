@@ -76,4 +76,39 @@ class AnnotationNoteScrollTest {
         SwingUtilities.invokeAndWait(() -> { });
         SwingUtilities.invokeAndWait(() -> assertEquals(new Point(0, 0), viewport[0].getViewPosition()));
     }
+
+    /**
+     * The caret that never follows the text is safe for editing: a note is edited in the Edit Annotation dialog, whose
+     * own text area keeps Swing's caret, so typed text comes out in order; the note's text area on the canvas takes no
+     * typing at all.
+     */
+    @Test
+    void typingIntoANoteGoesThroughTheDialogInOrder() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            AnnotationNote note = new AnnotationNote("", 10, 10, 200, 100, true);
+            // Swing's typing actions skip a text area that is not editable or not enabled: the canvas one is neither
+            assertTrue(!note.getNote().isEditable() && !note.getNote().isEnabled());
+
+            pipe.gui.petrinet.editor.AnnotationPanel panel = new pipe.gui.petrinet.editor.AnnotationPanel(note);
+            javax.swing.JTextArea typed = textAreaIn(panel);
+            assertTrue(typed != null && typed != note.getNote(), "the dialog has its own text area");
+            for (String key : new String[] {"a", "b", "c"}) {
+                typed.replaceSelection(key); // as a key typed
+            }
+            assertEquals("abc", typed.getText());
+            note.setText(typed.getText()); // what OK does
+            assertEquals("abc", note.getText());
+        });
+    }
+
+    private static javax.swing.JTextArea textAreaIn(java.awt.Container container) {
+        for (java.awt.Component c : container.getComponents()) {
+            if (c instanceof javax.swing.JTextArea area) return area;
+            if (c instanceof java.awt.Container inner) {
+                javax.swing.JTextArea found = textAreaIn(inner);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
 }
