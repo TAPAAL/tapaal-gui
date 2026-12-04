@@ -714,6 +714,9 @@ public final class VerifyingTools {
                     ? "; " + o.traces().size() + " traces available, one per trace of the query: " + String.join(", ", o.traces().keySet())
                         + " (getTrace " + o.queryUid() + " shows them, traceName one of them; startSimulation trace " + o.queryUid()
                         + " loads them all)"
+                    : o.trace() != null && o.traceOnUnfoldedNet() ? "; trace available on the unfolded net (getTrace " + o.queryUid()
+                        + "; startSimulation trace " + o.queryUid() + " opens the unfolded net with it in a new tab; with traceNet "
+                        + "original in setQueryOptions the engine maps traces back to this net)"
                     : o.trace() != null ? "; trace available (getTrace " + o.queryUid() + ")" : "";
                 yield o.result() + " (" + details + ")" + traces;
             }

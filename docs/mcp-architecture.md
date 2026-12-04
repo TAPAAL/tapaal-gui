@@ -126,7 +126,12 @@ worker without dialogs. [`AgentUnfold`](../src/main/java/net/tapaal/mcp/verify/A
 [`AgentBatch`](../src/main/java/net/tapaal/mcp/verify/AgentBatch.java) are the unfolding, the boundedness check, the
 workflow analysis and the batch processing as agent runs.
 [`TraceMapper`](../src/main/java/net/tapaal/mcp/verify/TraceMapper.java) maps a trace of the copy back to the user's
-net by uid; [`TraceText`](../src/main/java/net/tapaal/mcp/verify/TraceText.java) pages it as text.
+net by uid; [`TraceText`](../src/main/java/net/tapaal/mcp/verify/TraceText.java) pages it as text. A colored net's
+trace made on the unfolded net (query option traceNet unfolded) refers to the unfolded net the engine made; the run
+keeps that net with the outcome (`QueryOutcome.UnfoldedNet`: the result's unfolded tab and the engine's output), and
+`startSimulation` with that trace does what TAPAAL's RunVerification does: it adds the bindings, opens the unfolded net
+in a new tab (selected; in the chat with a conversation of its own) and loads the trace there, refusing a net too large
+to draw. traceNet original, the default where the engine supports it, maps the trace back to the colored net.
 [`RawOptions`](../src/main/java/net/tapaal/mcp/verify/RawOptions.java) refuses engine options that write files. The
 tools are in [`VerifyingTools`](../src/main/java/net/tapaal/mcp/verify/VerifyingTools.java) and
 [`BatchVerifying`](../src/main/java/net/tapaal/mcp/verify/BatchVerifying.java).

@@ -28,6 +28,8 @@ import java.util.Map;
  * @param traces         for a HyperLTL query, its traces by trace name in TAPAAL's order, as TAPAAL's simulator offers
  *                       them in its "Select a trace" box; null for a single trace. When set, {@code trace} is its first
  *                       value: the trace TAPAAL shows first
+ * @param unfolded       for a trace on the unfolded net, the unfolded net the engine made, as TAPAAL opens it in a new
+ *                       tab to show the trace there; null otherwise
  */
 public record QueryOutcome(
     String runId,
@@ -42,15 +44,32 @@ public record QueryOutcome(
     NetworkMarking initialMarking,
     boolean traceOnUnfoldedNet,
     String error,
-    Map<String, TAPNNetworkTrace> traces
+    Map<String, TAPNNetworkTrace> traces,
+    UnfoldedNet unfolded
 ) {
     public enum Status { QUEUED, RUNNING, FINISHED, ERROR, STOPPED }
+
+    /**
+     * The unfolded net a trace on the unfolded net refers to, not opened yet: {@code tab} as the engine's result holds
+     * it, and the engine's output, from which TAPAAL adds the bindings to it (RunVerification does the same).
+     */
+    public record UnfoldedNet(pipe.gui.petrinet.PetriNetTab tab, String rawOutput) {
+    }
+
+    /** An outcome without an unfolded net. */
+    public QueryOutcome(String runId, String queryUid, String queryName, Status status, String result, long millis, String stats,
+                        TAPNNetworkTrace trace, TimedArcPetriNetNetwork traceNetwork, NetworkMarking initialMarking,
+                        boolean traceOnUnfoldedNet, String error, Map<String, TAPNNetworkTrace> traces) {
+        this(runId, queryUid, queryName, status, result, millis, stats, trace, traceNetwork, initialMarking, traceOnUnfoldedNet, error,
+            traces, null);
+    }
 
     /** An outcome with a single trace (or none). */
     public QueryOutcome(String runId, String queryUid, String queryName, Status status, String result, long millis, String stats,
                         TAPNNetworkTrace trace, TimedArcPetriNetNetwork traceNetwork, NetworkMarking initialMarking,
                         boolean traceOnUnfoldedNet, String error) {
-        this(runId, queryUid, queryName, status, result, millis, stats, trace, traceNetwork, initialMarking, traceOnUnfoldedNet, error, null);
+        this(runId, queryUid, queryName, status, result, millis, stats, trace, traceNetwork, initialMarking, traceOnUnfoldedNet, error,
+            null, null);
     }
 
     public QueryOutcome {
@@ -66,6 +85,6 @@ public record QueryOutcome(
     /** This outcome with {@code t} as its trace (one of {@link #traces}), for code that reads one trace. */
     public QueryOutcome withTrace(TAPNNetworkTrace t) {
         return new QueryOutcome(runId, queryUid, queryName, status, result, millis, stats, t, traceNetwork, initialMarking,
-            traceOnUnfoldedNet, error, traces);
+            traceOnUnfoldedNet, error, traces, unfolded);
     }
 }

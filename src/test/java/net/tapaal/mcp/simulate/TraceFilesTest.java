@@ -409,6 +409,31 @@ class TraceFilesTest {
         }
     }
 
+    /** A trace on an unfolded net TAPAAL cannot draw (or no longer keeps) is not opened: the answer says why and what to do. */
+    @Test
+    void aTraceOnAnUnfoldedNetTooLargeToDrawOrNotKeptIsRefused() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        PetriNetTab unfolded = TestTabs.load("intro-example.tapn");
+        String q = TestTabs.onEdt(() -> Ids.of(tab.network(), tab.queries().iterator().next()));
+        for (boolean kept : new boolean[] {true, false}) {
+            QueryOutcome outcome = TestTabs.onEdt(() -> {
+                unfolded.network().setPaintNet(false); // too large to draw, as TAPAAL decides for big nets
+                var trace = new TimedTAPNNetworkTrace(0);
+                return new QueryOutcome("r1", q, "q", QueryOutcome.Status.FINISHED, "satisfied", 10, null, trace, unfolded.network(),
+                    unfolded.network().marking(), true, null, null, kept ? new QueryOutcome.UnfoldedNet(unfolded, "") : null);
+            });
+            TraceSource source = new TraceSource() {
+                @Override public Optional<QueryOutcome> latestFor(String queryUid) { return queryUid.equals(q) ? Optional.of(outcome) : Optional.empty(); }
+                @Override public Optional<QueryOutcome> find(String runId, String queryUid) { return latestFor(queryUid); }
+            };
+            String refused = new Tools(tab, source).refused("startSimulation", args("trace", q));
+            assertTrue(refused.contains(kept ? "which is too large for TAPAAL to draw, so its simulator cannot show it"
+                : "which TAPAAL did not keep"), refused);
+            assertTrue(refused.contains("set traceNet to original with setQueryOptions"), refused);
+            assertFalse(TestTabs.onEdt(tab::isInAnimationMode), "nothing changed");
+        }
+    }
+
     @Test
     void noTraceIsLoadedWhileTapaalsRandomSimulationRuns() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");

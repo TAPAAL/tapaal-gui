@@ -292,7 +292,8 @@ public class TraceTextTest {
         String text = TraceText.render(o, null, 0, 2, false);
         assertTrue(text.startsWith("Trace for q2 \"Q\" (run r1, satisfied): 8 steps, on the unfolded net.\n"
             + "The engine unfolded the colored net, so places and transitions are those of the unfolded net, named after your "
-            + "places and transitions and their colors.\n"), text);
+            + "places and transitions and their colors. startSimulation trace q2 opens the unfolded net with this trace in a new tab; "
+            + "with traceNet original in setQueryOptions the engine maps traces back to the colored net.\n"), text);
         assertTrue(text.contains("\n2. fire T0 (consumes Start (age 2)) → Start: 0, P1: 1 (age 0), P2: 1 (age 0)\n"), text);
     }
 

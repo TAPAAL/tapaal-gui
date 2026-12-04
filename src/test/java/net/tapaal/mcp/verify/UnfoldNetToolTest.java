@@ -67,6 +67,8 @@ class UnfoldNetToolTest {
         @Override
         public PetriNetTab selectedTab() throws ToolException {
             if (tabs.isEmpty()) throw new ToolException(ReadingTools.NO_NET);
+            // a chat conversation's calls act on its own net, as GuiWorkspace binds them
+            if (net.tapaal.mcp.tools.OnEdt.conversation() != null && own != null && !ownClosed) return own;
             return tab();
         }
 
@@ -407,6 +409,49 @@ class UnfoldNetToolTest {
         assertTrue(none.contains("No verification is running on producer-consumer.tapn."), none);
         assertTrue(call("getVerificationResults", "runId", run, "waitSeconds", 0L).contains("Run " + run), "the terminal agent still may");
         assertNotNull(other);
+    }
+
+    /** As TAPAAL's RunVerification: a trace on the unfolded net opens with the unfolded net in a new tab, in its simulator. */
+    @Test
+    @Tag("engine")
+    void aTraceOnTheUnfoldedNetOpensWithTheUnfoldedNetInANewTab() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab original = open("cpn-packet.tapn");
+        String q = TestTabs.onEdt(() -> {
+            net.tapaal.gui.petrinet.verification.TAPNQuery first = original.queries().iterator().next();
+            first.setTraceOption(net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption.SOME);
+            first.setTraceInOriginalNet(false); // traceNet unfolded
+            return net.tapaal.mcp.model.Ids.of(original.network(), first);
+        });
+        ws.own = original;
+        String key = "UnfoldedTraceConversation1";
+        String verified = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> call("verifyQueries", "queries", List.of(q), "waitSeconds", 55L));
+        for (int i = 0; i < 10 && verified.contains("still running"); i++) {
+            verified = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> call("getVerificationResults", "waitSeconds", 30L));
+        }
+        assertTrue(verified.contains("trace available on the unfolded net (getTrace " + q + "; startSimulation trace " + q), verified);
+
+        String answer = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> call("startSimulation", "trace", q));
+        assertEquals(2, ws.tabs.size(), answer);
+        PetriNetTab unfolded = ws.tab();
+        assertNotSame(original, unfolded, "the new tab is selected");
+        try {
+            assertTrue(TestTabs.onEdt(unfolded::isInAnimationMode), "in simulation mode with the trace");
+            int steps = TestTabs.onEdt(() -> unfolded.getAnimator().getActionHistory().size());
+            assertTrue(steps > 0, answer);
+            assertTrue(answer.startsWith("Net: cpn-packet.tapn\nThe trace of " + q), answer);
+            assertTrue(answer.contains("so TAPAAL opened the unfolded net in a new tab, " + unfolded.getTabTitle() + ", with the trace "
+                + "loaded in its simulator (" + steps + (steps == 1 ? " step)" : " steps)")), answer);
+            assertTrue(answer.contains("that tab is now shown and has its own conversation; you keep working on cpn-packet.tapn"), answer);
+            assertTrue(answer.contains("setQueryOptions"), "the alternative: " + answer);
+            assertFalse(TestTabs.onEdt(original::isInAnimationMode), "the calling conversation's net stays in the editor");
+            String again = net.tapaal.mcp.tools.OnEdt.inConversation(key, () -> refusal("startSimulation", "trace", q));
+            assertTrue(again.contains("is open already, in tab " + unfolded.getTabTitle()), again);
+        } finally {
+            TestTabs.runOnEdt(() -> {
+                if (unfolded.isInAnimationMode()) unfolded.toggleAnimationMode();
+            });
+        }
     }
 
     @Test

@@ -38,6 +38,7 @@ import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
+import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import net.tapaal.mcp.verify.QueryOutcome;
 import net.tapaal.mcp.verify.TraceMapper;
 import net.tapaal.mcp.verify.TraceSource;
@@ -209,7 +210,74 @@ public final class SimulatingTools {
     // ---- startSimulation / stopSimulation ----
 
     private static ToolResult startSimulation(Workspace workspace, Supplier<TraceSource> traces, Map<String, Object> args) throws ToolException {
-        return startable(workspace, "startSimulation", false, (tab, header) -> start(tab, traces.get(), args, true));
+        return startable(workspace, "startSimulation", false, (tab, header) -> {
+            if (args.get("trace") != null) {
+                QueryOutcome outcome = outcome(tab, traces.get(), (String) args.get("trace"), (String) args.get("runId"));
+                if (outcome.traceOnUnfoldedNet()) return showOnUnfoldedNet(workspace, tab, outcome, (String) args.get("traceName"));
+            }
+            return start(tab, traces.get(), args, true);
+        });
+    }
+
+    /**
+     * A trace the engine made on the unfolded net, as TAPAAL's RunVerification shows it: the unfolded net the engine made
+     * opens in a new tab (the bindings added from the engine's output), which is selected, and its simulator loads the
+     * trace (all of a HyperLTL query's traces). In TAPAAL's chat the new tab has a conversation of its own, and the
+     * calling one keeps its net. Refused when the unfolded net is not kept (an older run) or too large to draw.
+     */
+    private static String showOnUnfoldedNet(Workspace workspace, PetriNetTab own, QueryOutcome outcome, String traceName) throws ToolException {
+        String of = outcome.queryUid() + " (run " + outcome.runId() + ")";
+        QueryOutcome.UnfoldedNet unfolded = outcome.unfolded();
+        if (unfolded == null) {
+            throw new ToolException("The trace of " + of + " was made on the unfolded net, which TAPAAL did not keep; verify "
+                + outcome.queryUid() + " again, or set traceNet to original with setQueryOptions first, so that the trace plays "
+                + "in this net.");
+        }
+        PetriNetTab tab = unfolded.tab();
+        if (!tab.network().paintNet()) {
+            throw new ToolException("The trace of " + of + " was made on the unfolded net, which is too large for TAPAAL to draw, "
+                + "so its simulator cannot show it (TAPAAL says so too). Read it with getTrace, or set traceNet to original with "
+                + "setQueryOptions and verify " + outcome.queryUid() + " again, so that it plays in this net.");
+        }
+        if (workspace.allTabs().contains(tab)) {
+            throw new ToolException("The unfolded net with the trace of " + of + " is open already, in tab " + tab.getTabTitle()
+                + "; the user can switch to it.");
+        }
+        if (outcome.hasTraces() && traceName != null && !outcome.traces().containsKey(traceName.strip())) {
+            throw new ToolException(outcome.queryUid() + " has no trace " + traceName.strip() + "; its traces are "
+                + String.join(", ", outcome.traces().keySet()) + ".");
+        }
+        if (!outcome.hasTraces() && traceName != null) {
+            throw new ToolException(outcome.queryUid() + " has a single trace (traceName is for the several traces of a HyperLTL "
+                + "query); leave out traceName.");
+        }
+        checkNoRandomSimulation();
+        new dk.aau.cs.verification.VerifyTAPN.ColorBindingParser().addBindings(tab.getModel(), unfolded.rawOutput());
+        // named as TAPAAL's Unfold net names its tab; the engine names it after the query only when it copied the query
+        if (tab.getTabTitle() == null || tab.getTabTitle().isBlank()) {
+            tab.setInitialName(own.getTabTitle().replaceFirst("(?i)\\.tapn$", "") + "-unfolded");
+        }
+        String conversation = WorkspaceTools.open(workspace, tab, false); // selected, as TAPAAL's own Open trace does
+        Animator animator = tab.getAnimator();
+        String error = animator.setTraceWithoutDialogs(outcome.trace(), outcome.hasTraces() ? outcome.traces() : null);
+        if (error != null || !tab.isInAnimationMode() || animator.getTrace() == null) {
+            throw new ToolException("TAPAAL opened the unfolded net in a new tab, " + tab.getTabTitle() + ", but could not load the "
+                + "trace into its simulator" + (error == null ? "." : ": " + error + "."));
+        }
+        String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : switchAfterLoading(tab, traceName.strip());
+        int n = animator.getActionHistory().size();
+        StringBuilder out = new StringBuilder("The trace of ").append(of).append(" was made on the unfolded net, so TAPAAL opened the ")
+            .append("unfolded net in a new tab, ").append(tab.getTabTitle()).append(", with the trace loaded in its simulator (")
+            .append(n).append(n == 1 ? " step" : " steps").append(")");
+        if (conversation != null) {
+            out.append("; that tab is now shown and has its own conversation; you keep working on ").append(own.getTabTitle())
+                .append(". The user can step through the trace there, or ask that tab's chat to drive it.\n");
+        } else {
+            out.append("; that tab is now selected, so the following calls act on it (goToStep follows the trace).\n");
+        }
+        out.append("Setting traceNet to original with setQueryOptions and verifying again makes the engine map such a trace back to "
+            + "the colored net, so that it plays in ").append(own.getTabTitle()).append(" itself.\n").append(switched);
+        return out.toString();
     }
 
     /**

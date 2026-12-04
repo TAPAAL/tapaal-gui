@@ -73,8 +73,10 @@ public final class TraceMapper {
             throw new ToolException(outcome.queryUid() + " has no trace in run " + outcome.runId() + ".");
         }
         if (outcome.traceOnUnfoldedNet()) {
-            throw new ToolException("The trace of " + of + " was made on the unfolded net; TAPAAL's simulator cannot replay it on "
-                + "the colored net. Set traceNet to original with setQueryOptions and verify again.");
+            throw new ToolException("The trace of " + of + " was made on the unfolded net, so it cannot be used on the colored net. "
+                + "startSimulation trace " + outcome.queryUid() + " opens the unfolded net in a new tab with the trace in its simulator, "
+                + "as TAPAAL does; or set traceNet to original with setQueryOptions and verify again, so that the engine maps the "
+                + "trace back to the colored net.");
         }
         return new Mapper(outcome, userNet).map(start);
     }

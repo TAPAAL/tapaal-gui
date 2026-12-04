@@ -300,8 +300,10 @@ public class TraceMapperTest {
         var o = new QueryOutcome("r3", "q30", "Target Reachable", QueryOutcome.Status.FINISHED, "satisfied", 12, null,
             TraceTextTest.introTrace(copy.components().get(0)), copy.network(), copy.network().marking(), true, null);
         ToolException e = assertThrows(ToolException.class, () -> TraceMapper.toUserNet(o, load("intro-example.tapn", true).network()));
-        assertEquals("The trace of q30 (run r3) was made on the unfolded net; TAPAAL's simulator cannot replay it on the colored net. "
-            + "Set traceNet to original with setQueryOptions and verify again.", e.getMessage());
+        assertEquals("The trace of q30 (run r3) was made on the unfolded net, so it cannot be used on the colored net. "
+            + "startSimulation trace q30 opens the unfolded net in a new tab with the trace in its simulator, as TAPAAL does; or set "
+            + "traceNet to original with setQueryOptions and verify again, so that the engine maps the trace back to the colored "
+            + "net.", e.getMessage());
     }
 
     @Test

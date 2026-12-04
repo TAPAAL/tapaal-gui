@@ -867,8 +867,12 @@ public final class VerificationRunner implements TraceSource {
         if (traces != null && traceNetwork == run.network) {
             for (TAPNNetworkTrace t : traces.values()) if (t != trace) addColoredMarkings(run, t, initial);
         }
+        boolean onUnfolded = trace != null && traceNetwork != run.network;
+        // the unfolded net the trace is on, as TAPAAL opens it to show the trace (kept with the outcome, as long as its run)
+        QueryOutcome.UnfoldedNet unfolded = onUnfolded && result.getUnfoldedTab() != null
+            ? new QueryOutcome.UnfoldedNet(result.getUnfoldedTab(), result.getRawOutput()) : null;
         return new QueryOutcome(run.id, uid, name, QueryOutcome.Status.FINISHED, describe(result, query), result.verificationTime(),
-            stats(result, engine), trace, traceNetwork, initial, trace != null && traceNetwork != run.network, null, traces);
+            stats(result, engine), trace, traceNetwork, initial, onUnfolded, null, traces, unfolded);
     }
 
     /**

@@ -27,7 +27,9 @@ It can:
 - **Verify** queries with TAPAAL's engines, read the results and traces, check boundedness, run the workflow analysis,
   and run batch processing on model files. Engine runs show no dialogs.
 - **Simulate**: start the simulator, fire transitions, delay, take random steps, go to a step, and load a verification
-  trace into the simulator while you watch.
+  trace into the simulator while you watch. A colored net's trace that the engine made on the unfolded net (the query's
+  "Show trace in unfolded net") opens, as in TAPAAL, with the unfolded net in a new tab, which then has its own chat
+  conversation; with "Show trace in original net" (the default) it plays in the colored net itself.
 - **Explain**: put numbered badges ("highlights") with notes on elements, components, queries and parts of query
   text, zoom, fit the net to the window, and bring an element into view.
 - **Open, convert, merge and unfold nets**: open a shipped example or a file, create a new net, switch and close tabs,
