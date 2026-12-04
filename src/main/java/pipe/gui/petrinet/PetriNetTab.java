@@ -171,6 +171,11 @@ public class PetriNetTab extends JSplitPane implements TabActions {
      * the user saves it. Set by net.tapaal.mcp when the chat is first opened.
      */
     public static java.util.function.Function<PetriNetTab, TimedArcPetriNetNetwork.AgentConversation> openAgentConversation = tab -> null;
+    /**
+     * Whether the tab's AI agent chat conversation would be stored by a save and differs from the one stored in its net, so
+     * that closing the tab (or TAPAAL) asks first. Set by net.tapaal.mcp when the chat is first opened.
+     */
+    public static java.util.function.Predicate<PetriNetTab> agentConversationNotSaved = tab -> false;
 
     @Override
     public boolean getNetChanged() {

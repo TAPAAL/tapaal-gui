@@ -200,6 +200,11 @@ the net's own conversation in the `.tapn` file, replacing an id stored there ear
 agent has answered at least once (or one that was reopened) counts. If no such conversation is open, an id already in
 the net is kept. The agent itself never saves a file; only your Save writes the id.
 
+Closing a tab, or quitting TAPAAL, asks when the net is unchanged but its conversation would be lost: "The AI agent
+conversation about *net* is not saved with the net. Save the net to keep the conversation?" Save saves the net (Save As
+for a new one), Don't Save closes it and the conversation ends, Cancel keeps it open. For a net with changes, TAPAAL's
+own question about them adds "Saving also keeps its AI agent conversation."
+
 When you open that net again, nothing starts until the chat shows it. The first time the chat panel shows that net's
 tab (you select the tab while the chat is open, you open the chat on it, or the agent opened the net), its
 conversation reopens by itself (ACP `session/load`): the agent has its full context again, and the chat shows the

@@ -287,7 +287,11 @@ the stored conversation in the tab's conversation the first time the chat shows 
 `selectedTabChanged`, and before Open AI agent starts an agent), once, and only while the conversation has never
 started; Reset chat ends that chance. A stored id that another tab's conversation has open or is reopening
 (`AcpSession.sessionIdOrPendingLoad`) is not loaded again, so two agent processes never share one session; a note
-says so. A load that fails gives a short INFO note (the agent's reason is its detail) and a new session. Older TAPAAL versions ignore the attributes.
+says so. A load that fails gives a short INFO note (the agent's reason is its detail) and a new session.
+A second hook, `PetriNetTab.agentConversationNotSaved` (set by `AgentChat`: the tab's conversation would be stored by a
+save and is not the one in its net), makes `GuiFrameController` ask before closing an unchanged tab and before
+quitting (`saveBeforeClosing`, `saveBeforeClosingAll`; Save goes through the usual save path), and adds a sentence to
+its question about changes. The MCP `closeTab` (`closeUnchangedTab`) never asks. Older TAPAAL versions ignore the attributes.
 
 ### No writes to the user's files
 

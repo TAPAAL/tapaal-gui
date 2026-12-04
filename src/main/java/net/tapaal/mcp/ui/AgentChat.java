@@ -120,6 +120,7 @@ public final class AgentChat {
                 frame.addTabSelectionListener(e -> SwingUtilities.invokeLater(instance::selectedTabChanged));
             }
             PetriNetTab.openAgentConversation = instance::conversationToSave;
+            PetriNetTab.agentConversationNotSaved = instance::conversationNotSaved;
         }
         return instance;
     }
@@ -392,6 +393,16 @@ public final class AgentChat {
         for (PetriNetTab tab : busy) {
             if (markedBusy.add(tab)) busyMarker.accept(tab, true);
         }
+    }
+
+    /**
+     * Whether {@code tab}'s conversation would be stored by a save (see {@link #conversationToSave}) and is not the one
+     * stored in its net: closing the tab, or TAPAAL, then asks whether to save the net to keep it.
+     */
+    boolean conversationNotSaved(PetriNetTab tab) {
+        Conversation c = conversationOf(tab);
+        var open = c == null ? null : c.panel.openConversation();
+        return open != null && !open.equals(tab.network().agentConversation());
     }
 
     /**

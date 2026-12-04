@@ -380,6 +380,10 @@ class AgentChatConversationsTest {
                 String id = first.session.sessionId();
                 assertEquals(new AgentConversation(AgentSetup.CLAUDE_CODE.name(), id), chat.conversationToSave(a));
                 assertNull(chat.conversationToSave(b), "b's conversation never started");
+                assertTrue(chat.conversationNotSaved(a), "answered, and not stored in the net: closing asks");
+                assertFalse(chat.conversationNotSaved(b), "never started: nothing to keep");
+                a.network().setAgentConversation(new AgentConversation(AgentSetup.CLAUDE_CODE.name(), id));
+                assertFalse(chat.conversationNotSaved(a), "stored: no question");
                 assertNull(chat.conversationToSave(unused), "a tab without a conversation");
                 assertEquals("tab intro-example.tapn", second.panel.openElsewhere.apply(id), "b's chat knows the conversation is open in a's");
                 assertNull(first.panel.openElsewhere.apply(id));
