@@ -143,16 +143,17 @@ public class WorkflowDialog extends JDialog {
 	private static final String RESULT_STRING_INCONCLUSIVE = "Inconclusive";
 	private static final String RESULT_NOT_DEFINED = "Undefined";
 	
-	private static final String ERROR_INCREASE_BOUND = "Try to increase the number of extra tokens.";
+	public static final String ERROR_INCREASE_BOUND = "Try to increase the number of extra tokens.";
 
 	/* Soundness */
-	private static final String RESULT_ERROR_NONFINAL_REACHED = "A non-final marking with a token in the output place is reachable.";
-	private static final String RESULT_ERROR_NO_TRACE_TO_FINAL = "A marking is reachable from which a final marking cannot be reached.";
+	public static final String RESULT_ERROR_NONFINAL_REACHED = "A non-final marking with a token in the output place is reachable.";
+	public static final String RESULT_ERROR_DEADLOCK = "A deadlock marking is reachable.";
+	public static final String RESULT_ERROR_NO_TRACE_TO_FINAL = "A marking is reachable from which a final marking cannot be reached.";
 	private static final String LABEL_UNUSED_TRANSITIONS = "The workflow contains the following redundant transitions that are never enabled:";
 	
 	/* Strong Soundness */
-	private static final String RESULT_ERROR_CYCLE = "The workflow has an infinite time-divergent execution.";
-	private static final String RESULT_ERROR_TIME = "A time divergent marking is reachable.";
+	public static final String RESULT_ERROR_CYCLE = "The workflow has an infinite time-divergent execution.";
+	public static final String RESULT_ERROR_TIME = "A time divergent marking is reachable.";
 
     /* Syntax */
 	private static final String ERROR_MULTIPLE_IN = "Multiple input places found";
@@ -194,7 +195,6 @@ public class WorkflowDialog extends JDialog {
 	private CustomJSpinner numberOfExtraTokensInNet = null;
 
 	private ArrayList<String> errorMsgs = new ArrayList<String>();
-	private int errors = 0;
 	private final LinkedList<Runnable> verificationQueue = new LinkedList<Runnable>();
 	private final ArrayList<SharedPlace> unusedSharedPlaces = new ArrayList<SharedPlace>();
 
@@ -257,15 +257,7 @@ public class WorkflowDialog extends JDialog {
         lens = tab.lens;
 		
 		// Fix - remove unused shared places
-		unusedSharedPlaces.clear();
-		for(SharedPlace p : model.sharedPlaces()){
-			if(p.getComponentsUsingThisPlace().isEmpty()){
-				unusedSharedPlaces.add(p);
-			}
-		}
-		for(SharedPlace p : unusedSharedPlaces){
-			model.remove(p);
-		}
+		removeUnusedSharedPlaces(model, unusedSharedPlaces);
 
 		/* Make dialog */
 		initComponents();
@@ -275,6 +267,29 @@ public class WorkflowDialog extends JDialog {
 		setLocationRelativeTo(TAPAALGUI.getApp());
 		setResizable(true);
 		setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
+	}
+
+	/**
+	 * Removes the shared places no component uses from {@code model} (a copy of the tab's net), as the dialog does; they
+	 * go to {@code removed}. A component uses a shared place when it has a place of that name, as
+	 * SharedPlace.getComponentsUsingThisPlace decides for the tab's components, which the copy has under the same names.
+	 */
+	public static void removeUnusedSharedPlaces(TimedArcPetriNetNetwork model, List<SharedPlace> removed) {
+		removed.clear();
+		for(SharedPlace p : model.sharedPlaces()){
+			boolean used = false;
+			for(TimedArcPetriNet t : model.allTemplates()){
+				if(t.getPlaceByName(p.name()) != null){
+					used = true;
+				}
+			}
+			if(!used){
+				removed.add(p);
+			}
+		}
+		for(SharedPlace p : removed){
+			model.remove(p);
+		}
 	}
 
 	private void packResults() {
@@ -683,18 +698,45 @@ public class WorkflowDialog extends JDialog {
 	}
 
 	private TAWFNTypes getWorkflowType() {
+		Workflow workflow = checkWorkflow(model);
+		in = workflow.in();
+		out = workflow.out();
+		out_template = workflow.outTemplate();
+		errorMsgs = new ArrayList<String>(workflow.problems());
+		if (!workflow.isWorkflowNet()) return TAWFNTypes.NOTTAWFN;
+		return workflow.monotonic() ? TAWFNTypes.MTAWFN : TAWFNTypes.ETAWFN;
+	}
+
+	/**
+	 * Whether {@code model} is a timed-arc workflow net, as the dialog decides it: its input and output place, whether it
+	 * is monotonic, and the reasons why it is not a workflow net (the dialog's texts). Only reads the net.
+	 *
+	 * @param problems   why the net is not a workflow net; empty when it is one
+	 * @param in         the input place, or null when there is not exactly one
+	 * @param out        the output place, or null when there is not exactly one
+	 * @param outTemplate the active component with the output place, or null when the net is not a workflow net
+	 * @param monotonic  no inhibitor arcs, age invariants or urgent transitions (else an extended workflow net)
+	 */
+	public record Workflow(List<String> problems, TimedPlace in, TimedPlace out, TimedArcPetriNet outTemplate, boolean monotonic) {
+		public boolean isWorkflowNet() {
+			return problems.isEmpty();
+		}
+	}
+
+	/** Checks whether {@code model} is a timed-arc workflow net (see {@link Workflow}). */
+	public static Workflow checkWorkflow(TimedArcPetriNetNetwork model) {
 		List<TimedArcPetriNet> tapns = model.activeTemplates();
 		ArrayList<TimedPlace> sharedInPlaces = new ArrayList<TimedPlace>();
 		ArrayList<TimedPlace> sharedOutPlaces = new ArrayList<TimedPlace>();
 		ArrayList<TimedPlace> sharedAcceptedPlaces = new ArrayList<TimedPlace>();
 		ArrayList<TimedPlace> sharedOrphanedPlaces = new ArrayList<TimedPlace>();
 		ArrayList<SharedTransition> sharedTransitions = new ArrayList<SharedTransition>();
-		in = null;
-		out = null;
+		TimedPlace in = null;
+		TimedPlace out = null;
 		ArrayList<TimedPlace> inCandidates = new ArrayList<TimedPlace>();
 		ArrayList<TimedPlace> outCandidates = new ArrayList<TimedPlace>();
-		errorMsgs = new ArrayList<String>();
-		errors = 0;
+		ArrayList<String> errorMsgs = new ArrayList<String>();
+		int errors = 0;
 		
 		if(!model.isNonStrict()){
 			errorMsgs.add("The net contains strict intervals.");
@@ -912,7 +954,7 @@ public class WorkflowDialog extends JDialog {
 
 		if (!errorMsgs.isEmpty()) {
 			if(errors > 0)	errorMsgs.add("and "+errors+" other problems.");
-			return TAWFNTypes.NOTTAWFN;
+			return new Workflow(errorMsgs, in, out, null, isMonotonic);
 		}
 
 		int i = 0;
@@ -925,9 +967,7 @@ public class WorkflowDialog extends JDialog {
 			i++;
 		}
 
-		out_template = model.activeTemplates().get(i);
-
-		return isMonotonic ? TAWFNTypes.MTAWFN : TAWFNTypes.ETAWFN;
+		return new Workflow(List.of(), in, out, model.activeTemplates().get(i), isMonotonic);
 	}
 
 	private void checkProperties() {
@@ -990,39 +1030,13 @@ public class WorkflowDialog extends JDialog {
 				}
 
 				// Compute B
-				B = 0;
-				for (TimedArcPetriNet t : model.activeTemplates()) {
-					for (TimedPlace p : t.places()) {
-						if (p.invariant().upperBound().equals(Bound.Infinity)) {
-							continue;
-						}
-						B = Math.max(B, p.invariant().upperBound().value());
-					}
-				}
+				B = largestInvariantBound(model);
                 
 				long c = m*B+1;
 
 				/* Call engine */
 
-				final TAPNQuery q = new TAPNQuery(
-						"Workflow strong soundness checking",
-						numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue(),
-						new TCTLEGNode(new TCTLTrueNode()),
-						TraceOption.SOME,
-						SearchOption.DEFAULT,
-						ReductionOption.VerifyDTAPN,
-						true,
-						true,
-						false,
-						true,
-						false,
-						null,
-						ExtrapolationOption.AUTOMATIC,
-						WorkflowMode.WORKFLOW_STRONG_SOUNDNESS,
-						c,
-                        model.isColored()
-				);
-				q.setTraceInOriginalNet(false);
+				final TAPNQuery q = strongSoundnessQuery(model, numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue(), c);
 				Verifier.runVerifyTAPNVerification(model, q, result -> {
 					if(result.isQuerySatisfied()){
 
@@ -1068,6 +1082,134 @@ public class WorkflowDialog extends JDialog {
 		};
 	}
 
+	/** B: the largest upper bound of an age invariant in the active components (0 when there is none). */
+	public static int largestInvariantBound(TimedArcPetriNetNetwork model) {
+		int B = 0;
+		for (TimedArcPetriNet t : model.activeTemplates()) {
+			for (TimedPlace p : t.places()) {
+				if (p.invariant().upperBound().equals(Bound.Infinity)) {
+					continue;
+				}
+				B = Math.max(B, p.invariant().upperBound().value());
+			}
+		}
+		return B;
+	}
+
+	/** The query of the strong soundness check, with {@code bound} = m*B+1 (m: the states the soundness check explored). */
+	public static TAPNQuery strongSoundnessQuery(TimedArcPetriNetNetwork model, int extraTokens, long bound) {
+		final TAPNQuery q = new TAPNQuery(
+				"Workflow strong soundness checking",
+				extraTokens,
+				new TCTLEGNode(new TCTLTrueNode()),
+				TraceOption.SOME,
+				SearchOption.DEFAULT,
+				ReductionOption.VerifyDTAPN,
+				true,
+				true,
+				false,
+				true,
+				false,
+				null,
+				ExtrapolationOption.AUTOMATIC,
+				WorkflowMode.WORKFLOW_STRONG_SOUNDNESS,
+				bound,
+                model.isColored()
+		);
+		q.setTraceInOriginalNet(false);
+		return q;
+	}
+
+	/** The query of the soundness check. */
+	public static TAPNQuery soundnessQuery(TimedArcPetriNetNetwork model, int extraTokens) {
+		final TAPNQuery q = new TAPNQuery(
+				"Workflow soundness checking",
+				extraTokens,
+				new TCTLEFNode(new TCTLTrueNode()),
+				TraceOption.SOME,
+				SearchOption.DEFAULT,
+				ReductionOption.VerifyDTAPN,
+				true,
+				true,
+				false,
+				true,
+				false,
+				null,
+				ExtrapolationOption.AUTOMATIC,
+				WorkflowMode.WORKFLOW_SOUNDNESS,
+				model.isColored()
+		);
+		q.setTraceInOriginalNet(false);
+		return q;
+	}
+
+	/**
+	 * The query that completes a soundness counterexample of a monotonic net: from the covered marking (set as the
+	 * model's marking while it runs), can the output place {@code out} of {@code outTemplate} be marked?
+	 */
+	public static TAPNQuery outputPlaceQuery(TimedArcPetriNetNetwork model, int extraTokens, TimedPlace out, TimedArcPetriNet outTemplate) {
+		final TAPNQuery q = new TAPNQuery(
+				"Workflow computing trace",
+				extraTokens,
+				new TCTLEFNode(new TCTLAtomicPropositionNode(new TCTLPlaceNode(out.isShared()?"":outTemplate.name(), out.name()), ">=",new TCTLConstNode(1))),
+				TraceOption.SOME,
+				SearchOption.DEFAULT,
+				ReductionOption.VerifyDTAPN,
+				true,
+				true,
+				true,
+				true,
+				null,
+				ExtrapolationOption.AUTOMATIC,
+				model.isColored()
+		);
+		q.setTraceInOriginalNet(false);
+		return q;
+	}
+
+	/** The names of the transitions the soundness check found never enabled (redundant), in the engine's order. */
+	public static List<String> unusedTransitions(VerificationResult<TAPNNetworkTrace> result) {
+		List<String> unused = new ArrayList<String>();
+		for(Tuple<String, Number> stat : result.getTransitionStatistics()){
+			if(stat.value2().doubleValue() == 0){
+				unused.add(stat.value1());
+			}
+		}
+		return unused;
+	}
+
+	/**
+	 * Why the net is not sound, from the soundness counterexample {@code trace} (in {@code model}'s elements): a
+	 * non-final marking with a token in the output place, a deadlock, or a marking from which no final marking can be
+	 * reached. Sets the model's marking while it looks and puts it back.
+	 */
+	public static String soundnessError(TimedArcPetriNetNetwork model, TimedPlace out, TAPNNetworkTrace trace) {
+		Iterator<TAPNNetworkTraceStep> iter = trace.iterator();
+		NetworkMarking final_marking = model.marking().clone();
+		while(iter.hasNext()) final_marking = iter.next().performStepFrom(final_marking);
+
+		int out_size = final_marking.getTokensFor(out).size();
+		if(out_size > 0 && final_marking.size() != 1){
+			return RESULT_ERROR_NONFINAL_REACHED;
+		}
+
+		// Detect if any transition is dEnabled from last marking (not deadlock)
+		String output = RESULT_ERROR_DEADLOCK;
+		NetworkMarking oldMarking = model.marking();
+		model.setMarking(final_marking);
+		outer: for( TimedArcPetriNet temp : model.activeTemplates()){
+			for (TimedTransition tempTransition : temp.transitions()) {
+				if (tempTransition.isDEnabled()) {
+					output = RESULT_ERROR_NO_TRACE_TO_FINAL;
+					break outer;
+				}
+			}
+		}
+		model.setMarking(oldMarking);
+
+		return output;
+	}
+
 	private void setMaxResult(int value){
 		maxResult.setText(value + " time units.");
 		maxResult.setForeground(Constants.QUERY_SATISFIED_COLOR);
@@ -1109,25 +1251,7 @@ public class WorkflowDialog extends JDialog {
 
 	private Runnable getSoundnessRunnable() {
         return () -> {
-            final TAPNQuery q = new TAPNQuery(
-                    "Workflow soundness checking",
-                    numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue(),
-                    new TCTLEFNode(new TCTLTrueNode()),
-                    TraceOption.SOME,
-                    SearchOption.DEFAULT,
-                    ReductionOption.VerifyDTAPN,
-                    true,
-                    true,
-                    false,
-                    true,
-                    false,
-                    null,
-                    ExtrapolationOption.AUTOMATIC,
-                    WorkflowMode.WORKFLOW_SOUNDNESS,
-                    model.isColored()
-            );
-  
-            q.setTraceInOriginalNet(false);
+            final TAPNQuery q = soundnessQuery(model, numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue());
             Verifier.runVerifyTAPNVerification(model, q, new VerificationCallback() {
 
                 @Override
@@ -1147,21 +1271,19 @@ public class WorkflowDialog extends JDialog {
                         StringBuilder sb = new StringBuilder();
                         int lineLength = 0;
                         sb.append("<html>");
-                        for(Tuple<String, Number> stat : result.getTransitionStatistics()){
-                            if(stat.value2().doubleValue() == 0){
-                                if(!hasUnusedTransitions){
-                                    hasUnusedTransitions = true;
-                                }else{
-                                    sb.append(", ");
-                                    lineLength += 2;
-                                    if(lineLength > maxStringLength - stat.value1().length()){
-                                        sb.append("<br />");
-                                        lineLength = 0;
-                                    }
+                        for(String name : unusedTransitions(result)){
+                            if(!hasUnusedTransitions){
+                                hasUnusedTransitions = true;
+                            }else{
+                                sb.append(", ");
+                                lineLength += 2;
+                                if(lineLength > maxStringLength - name.length()){
+                                    sb.append("<br />");
+                                    lineLength = 0;
                                 }
-                                sb.append(stat.value1());
-                                lineLength += stat.value1().length();
                             }
+                            sb.append(name);
+                            lineLength += name.length();
                         }
                         sb.append("</html>");
                         if(hasUnusedTransitions){
@@ -1224,22 +1346,7 @@ public class WorkflowDialog extends JDialog {
                     final NetworkMarking oldMarking = model.marking();
                     model.setMarking(coveredMarking);
 
-                    final TAPNQuery q = new TAPNQuery(
-                            "Workflow computing trace",
-                            numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue(),
-                            new TCTLEFNode(new TCTLAtomicPropositionNode(new TCTLPlaceNode(out.isShared()?"":out_template.name(), out.name()), ">=",new TCTLConstNode(1))),
-                            TraceOption.SOME,
-                            SearchOption.DEFAULT,
-                            ReductionOption.VerifyDTAPN,
-                            true,
-                            true,
-                            true,
-                            true,
-                            null,
-                            ExtrapolationOption.AUTOMATIC,
-                            model.isColored()
-                    );
-                    q.setTraceInOriginalNet(false);
+                    final TAPNQuery q = outputPlaceQuery(model, numberOfExtraTokensInNet == null ? 0 : (Integer) numberOfExtraTokensInNet.getValue(), out, out_template);
                     Verifier.runVerifyTAPNVerification(model, q, new VerificationCallback() {
 
                         @Override
@@ -1273,31 +1380,7 @@ public class WorkflowDialog extends JDialog {
                 }
 
                 private String determineSoundnessError(TAPNNetworkTrace trace) {
-
-                    Iterator<TAPNNetworkTraceStep> iter = trace.iterator();
-                    NetworkMarking final_marking = model.marking().clone();
-                    while(iter.hasNext()) final_marking = iter.next().performStepFrom(final_marking);
-
-                    int out_size = final_marking.getTokensFor(out).size();
-                    if(out_size > 0 && final_marking.size() != 1){
-                        return RESULT_ERROR_NONFINAL_REACHED;
-                    }
-
-                    // Detect if any transition is dEnabled from last marking (not deadlock)
-                    String output = "A deadlock marking is reachable.";
-                    NetworkMarking oldMarking = model.marking();
-                    model.setMarking(final_marking);
-                    outer: for( TimedArcPetriNet temp : model.activeTemplates()){
-                        for (TimedTransition tempTransition : temp.transitions()) {
-                            if (tempTransition.isDEnabled()) {
-                                output = RESULT_ERROR_NO_TRACE_TO_FINAL;
-                                break outer;
-                            }
-                        }
-                    }
-                    model.setMarking(oldMarking);
-
-                    return output;
+                    return soundnessError(model, out, trace);
                 }
             });
         };

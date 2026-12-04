@@ -35,7 +35,6 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryCategory;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryReductionTime;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.SearchOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
-import pipe.gui.MessengerImpl;
 import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.dataLayer.DataLayer;
 
@@ -76,12 +75,7 @@ public class KBoundAnalyzer {
 	}
 
     public void analyze(VerifyTAPNOptions options, boolean resultShown) {
-        TAPNQuery query;
-        if (modelChecker instanceof VerifyPN) {
-            query = getPNBoundednessQuery();
-        } else {
-            query = getBoundednessQuery();
-        }
+        TAPNQuery query = boundednessQuery();
 
         RunKBoundAnalysis analyzer = new RunKBoundAnalysis(modelChecker, messenger, guiModels, spinner, resultShown);
         RunningVerificationDialog dialog = new RunningVerificationDialog(TAPAALGUI.getApp(), analyzer);
@@ -90,7 +84,12 @@ public class KBoundAnalyzer {
         dialog.setVisible(true);
     }
 
-	protected VerifyTAPNOptions verificationOptions() {
+	/** The query the check verifies; for verifypn it also sets the category of the query given to CTL. */
+	public TAPNQuery boundednessQuery() {
+		return modelChecker instanceof VerifyPN ? getPNBoundednessQuery() : getBoundednessQuery();
+	}
+
+	public VerifyTAPNOptions verificationOptions() {
 		if(modelChecker instanceof VerifyPN){
 			return new VerifyPNOptions(k, TraceOption.NONE, SearchOption.BFS, false, ModelReduction.BOUNDPRESERVING, false, false, 1, QueryCategory.CTL, AlgorithmOption.CERTAIN_ZERO, false, QueryReductionTime.NoTime,false, null, false, true, lens.isColored(), false, true, true, true, useRawVerification, rawVerificationPrompt);
 		} else if(modelChecker instanceof VerifyTAPN){
@@ -155,7 +154,7 @@ public class KBoundAnalyzer {
             updatedModels.put(template != null ? template : net, guiModels.get(net));
         }
 
-        var composer = new TAPNComposer(new MessengerImpl(), updatedModels, lens, true, true);
+        var composer = new TAPNComposer(messenger, updatedModels, lens, true, true);
 
         return composer.transformModel(tapnNetwork);
     }

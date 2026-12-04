@@ -72,6 +72,7 @@ import javax.swing.*;
 import javax.swing.border.BevelBorder;
 import javax.swing.event.ChangeListener;
 
+import java.awt.BorderLayout;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
@@ -103,6 +104,12 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PetriNetTab extends JSplitPane implements TabActions {
+
+    /** The divider between the side panels and the canvas is drawn as a grip, like the AI agent area's left edge. */
+    @Override
+    public void updateUI() {
+        setUI(net.tapaal.swinghelpers.GripDivider.ui());
+    }
 
     final AbstractDrawingSurfaceManager notingManager = new AbstractDrawingSurfaceManager(){
         @Override
@@ -157,6 +164,18 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     private final Animator animator = new Animator(this);
     private boolean netChanged = false;
+    /** The file the AI agent opened this net from (its openNet tool), until the user saves the net; else null. */
+    private File openedByAgentFrom;
+    /**
+     * The AI agent chat's open conversation of a tab, if it can be reopened later, or null: stored with the tab's net when
+     * the user saves it. Set by net.tapaal.mcp when the chat is first opened.
+     */
+    public static java.util.function.Function<PetriNetTab, TimedArcPetriNetNetwork.AgentConversation> openAgentConversation = tab -> null;
+    /**
+     * Whether the tab's AI agent chat conversation would be stored by a save and differs from the one stored in its net, so
+     * that closing the tab (or TAPAAL) asks first. Set by net.tapaal.mcp when the chat is first opened.
+     */
+    public static java.util.function.Predicate<PetriNetTab> agentConversationNotSaved = tab -> false;
 
     @Override
     public boolean getNetChanged() {
@@ -165,6 +184,14 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public void setNetChanged(boolean _netChanged) {
         netChanged = _netChanged;
+        if (_netChanged) netChanges++;
+    }
+
+    /** How many times the net was marked changed (also changes that make no undo step, such as editing a query). */
+    private int netChanges = 0;
+
+    public int netChangeCount() {
+        return netChanges;
     }
     private final NameGenerator nameGenerator = new NameGenerator();
 
@@ -180,46 +207,56 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     }
 
     public static PetriNetTab createNewTabFromInputStream(InputStream file, String name, boolean parentPaintNet) throws Exception {
+        List<String> warnings = new ArrayList<>();
+        PetriNetTab tab = createNewTabQuietly(file, name, parentPaintNet, warnings);
+        if (!warnings.isEmpty()) {
+            new Thread(() -> {
+                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+                StringBuilder message = new StringBuilder("While loading the net we found one or more warnings: \n\n");
+                for (String s : warnings) {
+                    message.append(s).append("\n\n");
+                }
 
+                new MessengerImpl().displayInfoMessage(message.toString(), "Warning");
+            }).start();
+        }
+        checkQueries(tab);
+        return tab;
+    }
+
+    /**
+     * Loads a net into a new tab like {@link #createNewTabFromInputStream(InputStream, String, boolean)}, but shows no
+     * dialog: the loader's warnings are added to {@code warnings}, and the query check
+     * ({@link #checkQueriesQuietly}) is left to the caller.
+     */
+    public static PetriNetTab createNewTabQuietly(InputStream file, String name, boolean parentPaintNet, List<String> warnings) throws Exception {
         try {
             ModelLoader loader = new ModelLoader();
-			LoadedModel loadedModel = loader.load(file);
+            LoadedModel loadedModel = loader.load(file);
 
-			if (loadedModel == null) {
+            if (loadedModel == null) {
                 throw new Exception("Could not open the selected file, as it does not have the correct format.");
-			}
+            }
 
             if (!parentPaintNet || !loadedModel.network().isNetDrawable()) {
                 loadedModel.network().setPaintNet(false);
             }
 
-			if (loadedModel.getMessages().size() != 0) {
-                new Thread(() -> {
-                    TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-                    StringBuilder message = new StringBuilder("While loading the net we found one or more warnings: \n\n");
-                    for (String s : loadedModel.getMessages()) {
-                        message.append(s).append("\n\n");
-                    }
-
-                    new MessengerImpl().displayInfoMessage(message.toString(), "Warning");
-                }).start();
-            }
+            warnings.addAll(loadedModel.getMessages());
 
             PetriNetTab tab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), loadedModel.getLens());
 
-            checkQueries(tab);
-
             tab.setInitialName(name);
 
-			tab.selectFirstElements();
+            tab.selectFirstElements();
 
-			tab.setFile(null);
+            tab.setFile(null);
 
             return tab;
-		} catch (ParseException e) {
+        } catch (ParseException e) {
             throw new Exception("TAPAAL encountered an error while loading the file: " + name + "\n\nPossible explanations:\n  - " + e.getMessage(), e);
         }
-	}
+    }
 
     public static TAPNLens getFileLens(InputStream file) throws Exception {
         ModelLoader loader = new ModelLoader();
@@ -227,6 +264,22 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     }
 
     public static void checkQueries(PetriNetTab tab) {
+        String message = checkQueriesQuietly(tab);
+        if (!message.isEmpty()) {
+            //XXX: we should not do pop-up form there! I think these check should be part of loading a net.
+            new Thread(() -> {
+                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+
+                new MessengerImpl().displayInfoMessage(message, "Information");
+            }).start();
+        }
+    }
+
+    /**
+     * Makes the tab's queries fit the net as after loading it: removes queries no engine can verify and adjusts options.
+     * Returns what was changed, for the user, or "" when nothing was.
+     */
+    public static String checkQueriesQuietly(PetriNetTab tab) {
         List<TAPNQuery> queriesToRemove = new ArrayList<>();
         boolean gameChanged = false;
 
@@ -319,15 +372,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             message.append(message.length() == 0 ? "" : "\n\n");
             message.append("Some options may have been changed to make the query compatible with the net features.");
         }
-        if(message.length() > 0){
-            final String fmessage = message.toString();
-            //XXX: we should not do pop-up form there! I think these check should be part of loading a net.
-            new Thread(() -> {
-                TAPAALGUI.getAppGui().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-
-                new MessengerImpl().displayInfoMessage(fmessage, "Information");
-            }).start();
-        }
+        return message.toString();
 	}
 
 	private boolean checkCurrentEngine(ReductionOption reductionOption, Collection<EngineFeature> requiredFeatures) {
@@ -510,6 +555,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         Require.notNull(lens, "Lens can't be null");
 
         tapnNetwork = network;
+        tapnNetwork.getConstantStore().setUndoRedoListener(this::updateConstantsList);
         this.lens = lens;
 
         guiModels.clear();
@@ -555,12 +601,15 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         this.setOrientation(HORIZONTAL_SPLIT);
         this.setLeftComponent(editorSplitPaneScroller);
-        this.setRightComponent(drawingSurfaceScroller);
+        this.setRightComponent(canvasHolder);
+        setCanvas(drawingSurfaceScroller);
 
         this.setContinuousLayout(true);
         this.setOneTouchExpandable(true);
         this.setBorder(null); // avoid multiple borders
         this.setDividerSize(8);
+        // the side panels start at their default width; the canvas side would otherwise squeeze them to their minimum
+        this.setDividerLocation(SIDE_PANEL_DEFAULT_WIDTH);
     }
 
     public PetriNetTab(TimedArcPetriNetNetwork network, Collection<Template> templates, Iterable<TAPNQuery> tapnqueries, TAPNLens lens) {
@@ -570,11 +619,13 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         templateExplorer.updateTemplateList();
 
         constantsPanel.setNetwork(tapnNetwork);
+        // Loaders already do this; it covers every other way a net reaches a tab
+        network.assignMissingUids(tapnqueries);
 
         if (network.paintNet()) {
-            this.setRightComponent(drawingSurfaceScroller);
+            setCanvas(drawingSurfaceScroller);
         } else {
-            this.setRightComponent(drawingSurfaceDummy);
+            setCanvas(drawingSurfaceDummy);
         }
         this.queries.setQueries(tapnqueries);
     }
@@ -658,19 +709,64 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		editorSplitPane.repaint();
 	}
 
+	/** The narrowest the side panels left of the canvas may be dragged. */
+	public static final int SIDE_PANEL_MIN_WIDTH = 230;
+	/** The width the side panels left of the canvas start with. */
+	public static final int SIDE_PANEL_DEFAULT_WIDTH = 260;
+
 	private JScrollPane createLeftScrollPane(JPanel panel){
-		JScrollPane scroller = new JScrollPane(panel);
+		JScrollPane scroller = new JScrollPane(new WidthTrackingView(panel));
 		scroller.setBorder(new BevelBorder(BevelBorder.LOWERED));
 		scroller.setWheelScrollingEnabled(true);
 		scroller.getVerticalScrollBar().setUnitIncrement(10);
 		scroller.getHorizontalScrollBar().setUnitIncrement(10);
 		scroller.setBorder(null);
 		scroller.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		// the panels follow the width down to this minimum (see WidthTrackingView)
 		scroller.setMinimumSize(new Dimension(
-				panel.getPreferredSize().width,
+				SIDE_PANEL_MIN_WIDTH,
 				panel.getMinimumSize().height
 		));
 		return scroller;
+	}
+
+	/**
+	 * Holds the side panels in their scroll pane so that they take the pane's width (narrower than they would like, down to
+	 * {@link #SIDE_PANEL_MIN_WIDTH}) instead of being cut off at the right; they still scroll vertically.
+	 */
+	private static final class WidthTrackingView extends JPanel implements Scrollable {
+		WidthTrackingView(JPanel panel) {
+			super(new BorderLayout());
+			setOpaque(false);
+			add(panel, BorderLayout.CENTER);
+		}
+
+		@Override
+		public Dimension getPreferredScrollableViewportSize() {
+			// the panels start this wide, whatever width they would like
+			return new Dimension(SIDE_PANEL_DEFAULT_WIDTH, getPreferredSize().height);
+		}
+
+		@Override
+		public int getScrollableUnitIncrement(java.awt.Rectangle visible, int orientation, int direction) {
+			return 10;
+		}
+
+		@Override
+		public int getScrollableBlockIncrement(java.awt.Rectangle visible, int orientation, int direction) {
+			return orientation == SwingConstants.VERTICAL ? visible.height : visible.width;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportWidth() {
+			return true;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportHeight() {
+			// fill the height when the panels are shorter than it, scroll when they are taller
+			return getParent() instanceof JViewport viewport && viewport.getHeight() > getPreferredSize().height;
+		}
 	}
 
 	public void rememberSelectedTemplate() {
@@ -739,6 +835,21 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		safeApp.ifPresent(tab -> tab.updatedTabName(this));
 	}
 
+	public File openedByAgentFrom() {
+		return openedByAgentFrom;
+	}
+
+	/** Marks the net as opened by the AI agent from {@code file}: its tab says so, and the first Save asks first. */
+	public void markOpenedByAgent(File file) {
+		openedByAgentFrom = file;
+		safeApp.ifPresent(tab -> tab.updatedTabName(this));
+	}
+
+	/** The tooltip of the net's tab: where the AI agent opened it from, or null. */
+	public String tabToolTip() {
+		return openedByAgentFrom == null ? null : "Opened by the AI agent from " + openedByAgentFrom.getPath();
+	}
+
     private void createAnimatorSplitPane() {
 
         animationHistorySidePanel = new AnimationHistorySidePanel(animator);
@@ -748,7 +859,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         }
 		if (transitionFiring == null) {
-            transitionFiring = new TransitionFiringComponent(TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions(), lens, animator);
+            transitionFiring = new TransitionFiringComponent(TAPAALGUI.isShowingDelayEnabledTransitions(), lens, animator);
         }
 
 		boolean floatingDividers = false;
@@ -1003,6 +1114,48 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		templateExplorer.updateTemplateList();
 	}
 
+	/**
+	 * Replaces the net in this tab in place: the network's content, the components with their drawings, and the
+	 * queries. The tab, its title, file and undo history stay. Shows the component that was shown before if it is
+	 * still there (same uid), otherwise the first one.
+	 */
+	public void replaceNet(TimedArcPetriNetNetwork.Content content, Collection<Template> templates, Iterable<TAPNQuery> tapnQueries) {
+		cancelPendingGesture();
+		Template shown = currentTemplate();
+		String shownUid = shown == null ? null : shown.model().getUid();
+
+		guiModels.clear();
+		guiModelToModel.clear();
+		zoomLevels.clear();
+		hasPositionalInfos.clear();
+		tapnNetwork.setContent(content);
+		int showIndex = 0;
+		int index = 0;
+		for (Template template : templates) {
+			guiModels.put(template.model(), template.guiModel());
+			guiModelToModel.put(template.guiModel(), template.model());
+			zoomLevels.put(template.model(), template.zoomer());
+			hasPositionalInfos.put(template.model(), template.getHasPositionalInfo());
+			for (PetriNetObject o : template.guiModel().getPetriNetObjects()) {
+				o.setLens(lens);
+			}
+			if (shownUid != null && shownUid.equals(template.model().getUid())) {
+				showIndex = index;
+			}
+			index++;
+		}
+
+		sharedPTPanel.setNetwork(tapnNetwork);
+		constantsPanel.setNetwork(tapnNetwork);
+		updateConstantsList();
+		queries.setQueries(tapnQueries);
+		updateQueryList();
+		templateExplorer.updateTemplateList();
+		templateExplorer.restoreSelectedTemplate(showIndex);
+		templateExplorer.openSelectedTemplate();
+		repaintAll();
+	}
+
 	public Template currentTemplate() {
 		return getActiveTemplateExplorer().selectedModel();
 	}
@@ -1013,6 +1166,58 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public QueryPane getQueryPane() {
         return queries;
+    }
+
+    /**
+     * The split pane's right component for the tab's lifetime: the canvas (or the too-big dummy) in the center and an
+     * agent's side panel east, so showing or removing the side panel never reparents the canvas.
+     */
+    private final JPanel canvasHolder = new JPanel(new BorderLayout());
+    /** Shown to the right of the canvas (an agent's highlight notes), or null. Not part of the net. */
+    private JComponent agentSidePanel;
+    /** Whether the side panel is shown right of the canvas, or by the AI agent area of TAPAAL's window. */
+    private boolean agentSidePanelBesideCanvas = true;
+
+    /** Shows {@code canvas} (the drawing surface's scroller or the too-big dummy) in the right part of the tab. */
+    private void setCanvas(Component canvas) {
+        Component old = ((BorderLayout) canvasHolder.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        if (old == canvas) return;
+        if (old != null) canvasHolder.remove(old);
+        canvasHolder.add(canvas, BorderLayout.CENTER);
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
+    }
+
+    /** Shows {@code panel} to the right of the canvas, replacing the one shown there; null removes it. */
+    public void setAgentSidePanel(JComponent panel) {
+        if (panel == agentSidePanel) return;
+        JComponent old = agentSidePanel;
+        if (old != null && old.getParent() == canvasHolder) canvasHolder.remove(old);
+        if (panel != null && agentSidePanelBesideCanvas) canvasHolder.add(panel, BorderLayout.EAST);
+        agentSidePanel = panel;
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
+        firePropertyChange(AGENT_SIDE_PANEL, old, panel);
+    }
+
+    /** The property fired when the side panel changes. */
+    public static final String AGENT_SIDE_PANEL = "agentSidePanel";
+
+    /**
+     * Shows the side panel right of the canvas (true, the default), or leaves it to the AI agent area of TAPAAL's
+     * window, which shows it next to the docked chat (false).
+     */
+    public void setAgentSidePanelBesideCanvas(boolean beside) {
+        agentSidePanelBesideCanvas = beside;
+        if (agentSidePanel == null) return;
+        if (beside && agentSidePanel.getParent() != canvasHolder) canvasHolder.add(agentSidePanel, BorderLayout.EAST);
+        else if (!beside && agentSidePanel.getParent() == canvasHolder) canvasHolder.remove(agentSidePanel);
+        canvasHolder.revalidate();
+        canvasHolder.repaint();
+    }
+
+    public JComponent getAgentSidePanel() {
+        return agentSidePanel;
     }
 
     public void removeQuery(TAPNQuery queryToRemove) {
@@ -1082,6 +1287,11 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     @Override
     public void repaintAll() {
 		drawingSurface().repaintAll();
+    }
+
+    /** The constants, color types and variables panel of this tab. */
+    public ConstantsPane getConstantsPane() {
+        return constantsPanel;
     }
 
     public void showConstantsPanel(boolean enable) {
@@ -1236,34 +1446,71 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	}
 
     private void createNewAndConvertUntimed() {
-	    PetriNetTab tab = duplicateTab(new TAPNLens(false, lens.isGame(), lens.isColored(), lens.isStochastic()), "-untimed");
-        convertToUntimedTab(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(false, lens.isGame(), lens.isColored(), lens.isStochastic()), "-untimed");
     }
 
     private void createNewAndConvertNonGame() {
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), false, lens.isColored(), lens.isStochastic()), "-nongame");
-        TabTransformer.removeGameInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), false, lens.isColored(), lens.isStochastic()), "-nongame");
     }
 
     private void createNewAndConvertNonColor(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()), "-noncolored");
-        TabTransformer.removeColorInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()), "-noncolored");
     }
 
     private void createNewAndConvertColor(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), true, lens.isStochastic()), "-colored");
-        TabTransformer.addColorInformation(tab);
-        guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), true, lens.isStochastic()), "-colored");
     }
 
     private void createNewAndConvertNonStochastic(){
-        PetriNetTab tab = duplicateTab(new TAPNLens(lens.isTimed(), lens.isGame(), lens.isColored(), false), "-nonstochastic");
-        TabTransformer.removeDistributionInformation(tab);
-        TabTransformer.convertQueriesToOrFromSmc(tab.queries());
+        createNewAndConvert(new TAPNLens(lens.isTimed(), lens.isGame(), lens.isColored(), false), "-nonstochastic");
+    }
+
+    private void createNewAndConvert(TAPNLens target, String appendName) {
+        PetriNetTab tab = duplicateTab(target, appendName);
+        convertCopy(tab, target);
         guiFrameControllerActions.ifPresent(o -> o.openTab(tab));
+    }
+
+    /**
+     * Converts {@code tab}, a copy of this net written with the lens {@code target}, which differs from this net's lens
+     * in one feature: removes what the new type cannot have (or adds colors), as the status-bar switches do.
+     */
+    private void convertCopy(PetriNetTab tab, TAPNLens target) {
+        if (lens.isTimed() && !target.isTimed()) {
+            convertToUntimedTab(tab);
+        } else if (lens.isGame() && !target.isGame()) {
+            TabTransformer.removeGameInformation(tab);
+        } else if (lens.isColored() != target.isColored()) {
+            if (target.isColored()) {
+                TabTransformer.addColorInformation(tab);
+            } else {
+                TabTransformer.removeColorInformation(tab);
+            }
+        } else if (lens.isStochastic() != target.isStochastic()) {
+            if (!target.isStochastic()) {
+                TabTransformer.removeDistributionInformation(tab);
+            }
+            TabTransformer.convertQueriesToOrFromSmc(tab.queries());
+        }
+    }
+
+    /**
+     * The net converted to the lens {@code target}, which differs from this net's lens in one feature, in a new tab
+     * named like the status-bar switches name it ("-untimed", "-colored", ...) that is not opened. Shows no dialog: the
+     * loader's warnings are added to {@code warnings}, and the query check ({@link #checkQueriesQuietly}) is left to
+     * the caller. This tab is not changed.
+     */
+    public PetriNetTab convertedCopyQuietly(TAPNLens target, List<String> warnings) throws Exception {
+        String appendName;
+        if (target.isTimed() != lens.isTimed()) appendName = target.isTimed() ? "-timed" : "-untimed";
+        else if (target.isGame() != lens.isGame()) appendName = target.isGame() ? "-game" : "-nongame";
+        else if (target.isColored() != lens.isColored()) appendName = target.isColored() ? "-colored" : "-noncolored";
+        else if (target.isStochastic() != lens.isStochastic()) appendName = target.isStochastic() ? "-stochastic" : "-nonstochastic";
+        else throw new IllegalArgumentException("the lens does not change");
+        PetriNetTab tab = createNewTabQuietly(new ByteArrayInputStream(writeWithLens(target).toByteArray()), duplicateName(appendName),
+            network().paintNet(), warnings);
+        convertCopy(tab, target);
+        return tab;
     }
 
     public void createNewAndUnfoldColor(boolean partition, boolean computeColorFixpoint, boolean useSymmetricVars){
@@ -1401,6 +1648,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     public void changeToTemplate(Template tapn) {
 		Require.notNull(tapn, "Can't change to a Template that is null");
+		cancelPendingGesture();
 
         nameGenerator.add(tapn.model());
         drawingSurface.setModel(tapn.guiModel(), tapn.zoomer());
@@ -1422,6 +1670,18 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	        toggleAnimationMode(explicit);
         }
     }
+
+	/** Whether an agent's startSimulation entered the current simulation mode; false once simulation mode ends. */
+	private boolean simulationStartedByAgent = false;
+
+	public boolean simulationStartedByAgent() {
+		return animationmode && simulationStartedByAgent;
+	}
+
+	/** Records that an agent entered the current simulation mode (startSimulation). */
+	public void setSimulationStartedByAgent(boolean value) {
+		simulationStartedByAgent = value;
+	}
 
 	public void setAnimationMode(boolean on) {
 	    setAnimationMode(on, false);
@@ -1499,6 +1759,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
 			// Undo/Redo is enabled based on undo/redo manager
 			animationmode = false;
+			simulationStartedByAgent = false;
 			getUndoManager().setUndoRedoStatus();
             setMode(DrawTool.SELECT);
             app.ifPresent(o->o.setStatusBarText(textforDrawing));
@@ -1840,10 +2101,9 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     @Override
     public void mergeNetComponents() {
-        TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
-
         int openCTLDialog;
         boolean inlineConstants = false;
+        boolean keepConstants = false;
 
         if (!tapnNetwork.constants().isEmpty()) {
             Object[] options = {
@@ -1856,13 +2116,34 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             if (openCTLDialog == JOptionPane.YES_OPTION) {
                 inlineConstants = true;
             } else if (openCTLDialog == JOptionPane.NO_OPTION) {
-                network.setConstants(tapnNetwork.constants());
+                keepConstants = true;
             }
+        }
+        NetWriter tapnWriter = composedNetWriter(inlineConstants, keepConstants, new MessengerImpl());
+
+        try {
+            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
+
+            TAPAALGUI.openNewTabFromStream(new ByteArrayInputStream(outputStream.toByteArray()), composedNetName());
+        } catch (Exception e1) {
+            e1.printStackTrace();
+        }
+    }
+
+    /**
+     * The composed net of the active components as Merge net components makes it, for saving: one component, the color
+     * types and variables, and no queries. {@code inlineConstants} replaces the constants by their values; else
+     * {@code keepConstants} copies them to the composed net. What the composer would tell the user goes to {@code messenger}.
+     */
+    public NetWriter composedNetWriter(boolean inlineConstants, boolean keepConstants, dk.aau.cs.Messenger messenger) {
+        TimedArcPetriNetNetwork network = new TimedArcPetriNetNetwork();
+        if (keepConstants) {
+            network.setConstants(tapnNetwork.constants());
         }
         network.setColorTypes(tapnNetwork.colorTypes());
         network.setVariables(tapnNetwork.variables());
 
-        TAPNComposer composer = new TAPNComposer(new MessengerImpl(), guiModels, lens, true, inlineConstants);
+        TAPNComposer composer = new TAPNComposer(messenger, guiModels, lens, true, inlineConstants);
         Tuple<TimedArcPetriNet, NameMapping> transformedModel = composer.transformModel(tapnNetwork);
 
         ArrayList<Template> templates = new ArrayList<>(1);
@@ -1870,17 +2151,13 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         templates.add(new Template(transformedModel.value1(), composer.getGuiModel(), new Zoomer()));
         network.add(transformedModel.value1());
 
-        NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(network, templates, new ArrayList<>(0), network.constants(), lens);
+        return new TimedArcPetriNetNetworkWriter(network, templates, new ArrayList<>(0), network.constants(), lens);
+    }
 
-        try {
-            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
-
-            String composedName = "composed-" + getTabTitle();
-            composedName = composedName.replace(".tapn", "");
-            TAPAALGUI.openNewTabFromStream(new ByteArrayInputStream(outputStream.toByteArray()), composedName);
-        } catch (Exception e1) {
-            e1.printStackTrace();
-        }
+    /** The name Merge net components gives the composed net: composed-, then the tab's title without .tapn. */
+    public String composedNetName() {
+        String composedName = "composed-" + getTabTitle();
+        return composedName.replace(".tapn", "");
     }
 
     /* GUI Model / Actions */
@@ -2090,8 +2367,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         network().buildConstraints();
     }
 
-	//Writes a tapaal net to a file, with the posibility to overwrite the quires
-	public void writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
+	//Writes a tapaal net to a file, with the posibility to overwrite the quires; false (after an error dialog) when it failed
+	public boolean writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
 		try {
 			NetworkMarking currentMarking = null;
 			if(isInAnimationMode()){
@@ -2099,44 +2376,58 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 				network().setMarking(getAnimator().getInitialMarking());
 			}
 
-			NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
+			TimedArcPetriNetNetworkWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
 					network(),
 					allTemplates(),
 					queriesOverwrite,
 					network().constants(),
                     lens
 			);
+			tapnWriter.setWriteUids(true);
+			tapnWriter.setWriteAgentConversation(true);
 
 			tapnWriter.savePNML(outFile);
 
 			if(isInAnimationMode()){
 				network().setMarking(currentMarking);
 			}
+			return true;
 		} catch (Exception e) {
 			Logger.log(e);
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(),
 					"File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
-	public void writeNetToFile(File outFile) {
-		writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
+	public boolean writeNetToFile(File outFile) {
+		return writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
 	}
 
 	@Override
-	public void saveNet(File outFile) {
+	public boolean saveNet(File outFile) {
 		try {
-			writeNetToFile(outFile);
+			// The tab's chat conversation goes with the net (an id stored earlier stays when none is open)
+			TimedArcPetriNetNetwork.AgentConversation storedBefore = network().agentConversation();
+			TimedArcPetriNetNetwork.AgentConversation open = openAgentConversation.apply(this);
+			if (open != null) network().setAgentConversation(open);
+			// on a failed write (reported in a dialog) the net stays changed, and the agent's mark stays
+			if (!writeNetToFile(outFile)) {
+				network().setAgentConversation(storedBefore);
+				return false;
+			}
 
+			openedByAgentFrom = null; // the user saved it: it is the user's now
 			setFile(outFile);
 
 			setNetChanged(false);
 			getUndoManager().clear();
-
+			return true;
 		} catch (Exception e) {
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(), "File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
@@ -2224,6 +2515,17 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	}
 
 	public PetriNetTab duplicateTab(TAPNLens overwriteLens, String appendName) {
+        try {
+            ByteArrayOutputStream outputStream = writeWithLens(overwriteLens);
+            return createNewTabFromInputStream(new ByteArrayInputStream(outputStream.toByteArray()), duplicateName(appendName), network().paintNet());
+        } catch (Exception e1) {
+            Logger.log("Could not load model");
+            e1.printStackTrace();
+        }
+        return null;
+    }
+
+    private ByteArrayOutputStream writeWithLens(TAPNLens overwriteLens) throws Exception {
         NetWriter tapnWriter = new TimedArcPetriNetNetworkWriter(
             network(),
             allTemplates(),
@@ -2231,18 +2533,11 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             network().constants(),
             overwriteLens
         );
+        return tapnWriter.savePNML();
+    }
 
-        try {
-            ByteArrayOutputStream outputStream = tapnWriter.savePNML();
-            String composedName = getTabTitle();
-            composedName = composedName.replace(".tapn", "");
-            composedName += appendName;
-            return createNewTabFromInputStream(new ByteArrayInputStream(outputStream.toByteArray()), composedName, network().paintNet());
-        } catch (Exception e1) {
-            Logger.log("Could not load model");
-            e1.printStackTrace();
-        }
-        return null;
+    private String duplicateName(String appendName) {
+        return getTabTitle().replace(".tapn", "") + appendName;
     }
 
 	static final class CanvasPlaceDrawController extends AbstractDrawingSurfaceManager {
@@ -2597,6 +2892,16 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             arc = null;
         }
 
+    }
+
+    /**
+     * Cancels a half-done gesture on the canvas, as Esc does: an arc whose first end the user has clicked is dropped,
+     * so it cannot later connect to an element that was removed or replaced in the meantime.
+     */
+    public void cancelPendingGesture() {
+        if (managerRef.get() instanceof AbstractCanvasArcDrawController arcs) {
+            arcs.clearPendingArc();
+        }
     }
 
     private void setManager(AbstractDrawingSurfaceManager newManager) {
@@ -3005,6 +3310,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         private void timedTranstionMouseWheelWithShift(TimedTransitionComponent p, MouseWheelEvent e) {
             if (p.isSelected()) {
+                // Trackpads send many events with less than one wheel step; those must not become (empty) undo steps.
+                if (e.getWheelRotation() == 0) return;
                 int rotation;
                 if (e.getWheelRotation() < 0) {
                     rotation = -e.getWheelRotation() * 135;
@@ -3022,6 +3329,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             //If the net is colored we do nothing
             if(!lens.isColored()) {
                 if (p.isSelected()) {
+                    // Less than one wheel step (trackpads) adds or removes nothing.
+                    if (e.getWheelRotation() == 0) return;
                     if (e.getWheelRotation() < 0) {
                         guiModelManager.addToken(canvas.getGuiModel(), p, 1);
                     } else {
@@ -3406,7 +3715,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
     @Override
     public boolean isDrawingSurfaceEmpty() {
-        return drawingSurface() == null || drawingSurface().getComponentCount() == 0;
+        return drawingSurface() == null || drawingSurface().getComponentCount() == (drawingSurface().getOverlay() == null ? 0 : 1);
     }
 
     @Override

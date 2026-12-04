@@ -293,7 +293,7 @@ public class VerifyTAPNExporter {
 	private File createTempFile(String ending) {
 		File file = null;
 		try {
-			file = File.createTempFile("verifyta", ending);
+			file = dk.aau.cs.util.TempFiles.create("verifyta", ending);
 
 		} catch (IOException e2) {
 			e2.printStackTrace();

@@ -11,8 +11,9 @@ import dk.aau.cs.model.tapn.Bound.InfBound;
 import dk.aau.cs.util.IntervalOperations;
 import dk.aau.cs.util.Require;
 
-public class TimedArcPetriNet {
+public class TimedArcPetriNet implements HasUid {
 	private String name;
+	private String uid;
 	private TimedArcPetriNetNetwork parentNetwork;
     private boolean isActive;
 
@@ -33,6 +34,14 @@ public class TimedArcPetriNet {
         setName(name);
         isActive = true;
     }
+
+	public String getUid() {
+		return uid;
+	}
+
+	public void setUid(String uid) {
+		this.uid = uid;
+	}
 
 	public TimedMarking marking(){
 		return currentMarking;

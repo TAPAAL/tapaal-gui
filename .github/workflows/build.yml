@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
     - name: Set up JDK 17
       uses: actions/setup-java@v5
       with:
@@ -21,7 +21,7 @@ jobs:
         java-package: jdk
 
     - name: Cache Gradle packages
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: |
           ~/.gradle/caches
@@ -37,9 +37,33 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
+    # The tests tagged "engine" (verification, traces, unfolding, simulation...) need the verification engines.
+    # They are fetched as the release workflow does; if that fails, the build goes on and those tests are skipped,
+    # with a warning on the check and in the run's summary.
+    - name: Fetch engines for the engine tests (optional)
+      id: engines
+      continue-on-error: true
+      env:
+        # Optional secret ENGINES_TOKEN (actions:read on the engine repos) if the default token cannot read them.
+        GH_TOKEN: ${{ secrets.ENGINES_TOKEN || github.token }}
+      run: |
+        set -o pipefail
+        # The script's errors become warnings here: a failed fetch only skips the engine tests.
+        tools/release/fetch-engines.sh linux64 "$RUNNER_TEMP/engines" 2>&1 | sed -u 's/^::error::/::warning::/'
+
+    - name: Warn that the engine tests are skipped
+      if: steps.engines.outcome != 'success'
+      run: |
+        echo "::warning title=Engine tests skipped::The verification engines could not be fetched (see the step 'Fetch engines for the engine tests'), so the tests tagged engine were skipped. Set the ENGINES_TOKEN secret if the default token cannot read the engine repositories."
+        {
+          echo "### Engine tests skipped"
+          echo "The verification engines could not be fetched, so the tests tagged \`engine\` did not run in this build."
+        } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Build with Gradle
       #Run in xvfb buffer, https://jxbrowser-support.teamdev.com/docs/guides/x-server-in-headless-linux.html
-      run: xvfb-run --server-args="-screen 0 800x600x24+32" ./gradlew -Djava.awt.headless=false build 
+      # With the fetched engines the engine tests run; without them they are skipped.
+      run: xvfb-run --server-args="-screen 0 800x600x24+32" ./gradlew -Djava.awt.headless=false build "-Ptapaal.test.engineDir=${{ steps.engines.outcome == 'success' && format('{0}/engines', runner.temp) || '/nonexistent' }}"
 
     - name: Cleanup Gradle Cache
       # Remove some files from the Gradle cache, so they aren't cached by GitHub Actions.

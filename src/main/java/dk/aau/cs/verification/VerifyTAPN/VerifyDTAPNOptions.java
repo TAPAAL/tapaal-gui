@@ -169,11 +169,11 @@ public class VerifyDTAPNOptions extends VerifyTAPNOptions {
         {
             try {
                 if (Platform.isWindows()) {
-                    unfoldedModelPath = "\"" + File.createTempFile("unfolded-", ".pnml").getAbsolutePath() + "\"";
-                    unfoldedQueriesPath = "\"" + File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
+                    unfoldedModelPath = "\"" + dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath() + "\"";
+                    unfoldedQueriesPath = "\"" + dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
                 } else {
-                    unfoldedModelPath = File.createTempFile("unfolded-", ".pnml").getAbsolutePath();
-                    unfoldedQueriesPath = File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath();
+                    unfoldedModelPath = dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath();
+                    unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
                 }
             } catch (IOException e) {
                 new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");

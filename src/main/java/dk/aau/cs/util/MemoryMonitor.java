@@ -8,7 +8,10 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,7 +33,29 @@ public class MemoryMonitor {
 		return formatter;
 	}
 
+	/** The engine process each thread started last, so a caller can watch its own engine (see {@link #pidStartedBy}). */
+	private static final Map<Thread, Long> PIDS_BY_THREAD = Collections.synchronizedMap(new WeakHashMap<>());
+
+	/** Threads whose engines are watched by their caller only (agent runs), not by this shared monitor. */
+	private static final ThreadLocal<Boolean> PRIVATE = ThreadLocal.withInitial(() -> false);
+
+	/**
+	 * Runs {@code task} on this thread with the engines it starts left out of this shared monitor (they are still
+	 * recorded for {@link #pidStartedBy}), so they do not change what a verification of the user's shows.
+	 */
+	public static <T> T privately(java.util.concurrent.Callable<T> task) throws Exception {
+		boolean before = PRIVATE.get();
+		PRIVATE.set(true);
+		try {
+			return task.call();
+		} finally {
+			PRIVATE.set(before);
+		}
+	}
+
 	public static void attach(Process p){
+		PIDS_BY_THREAD.put(Thread.currentThread(), p.pid());
+		if (PRIVATE.get()) return;
 		PID = p.pid();
 		
 		if( ! cumulativePeakMemory) {
@@ -50,11 +75,34 @@ public class MemoryMonitor {
 	}
 	
 	public static void cumulateMemory() {
+		if (PRIVATE.get()) return;
 		cumulativePeakMemory = true;
+	}
+
+	/** The process {@code thread} started last (attached), or -1. */
+	public static long pidStartedBy(Thread thread) {
+		Long pid = PIDS_BY_THREAD.get(thread);
+		return pid == null ? -1 : pid;
 	}
 
 	public static String getUsage(){
 		if(busy.tryAcquire()){
+			double memory = memoryOf(PID);
+
+			busy.release();
+			if(memory < 0){
+				return null;
+			}else{
+				if(memory > peakMemory)	peakMemory = memory;
+				return getFormatter().format(memory) + " MB";
+			}
+		}else{
+			return null;
+		}
+	}
+
+	/** The memory (MB) process {@code PID} uses now, or -1 when it cannot be read. */
+	public static double memoryOf(long PID){
 			double memory = -1;
 			if(Platform.isWindows()){
 				try { 
@@ -91,17 +139,7 @@ public class MemoryMonitor {
                     Logger.log(e);
 				} 
 			}
-
-			busy.release();
-			if(memory < 0){
-				return null;
-			}else{
-				if(memory > peakMemory)	peakMemory = memory;
-				return getFormatter().format(memory) + " MB";
-			}
-		}else{
-			return null;
-		}
+			return memory;
 	}
 
 	public static String getPeakMemory(){

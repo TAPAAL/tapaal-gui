@@ -8,6 +8,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.prefs.BackingStoreException;
 
 import org.jdesktop.swingx.MultiSplitLayout.Split;
@@ -20,19 +22,38 @@ import dk.aau.cs.model.tapn.simulation.RandomDelayMode;
 import dk.aau.cs.model.tapn.simulation.ShortestDelayMode;
 
 public class Preferences {
+	/**
+	 * System property naming the preferences node to use instead of the version-specific default,
+	 * e.g. {@code -Dtapaal.prefs.node=tapaal-test}. It is resolved under {@code java.util.prefs.Preferences.userRoot()}.
+	 * It is read once, when the singleton is created, so it must be set before the first {@link #getInstance()}.
+	 * Tests use it so they never touch the user's real settings.
+	 */
+	public static final String NODE_PROPERTY = "tapaal.prefs.node";
+	public static final int DEFAULT_AGENT_PORT = 7347;
+
 	private static Preferences instance = null;
 	private static java.util.prefs.Preferences pref;
+	/** The agent endpoint settings; not version specific, so the token survives upgrading TAPAAL. */
+	private static java.util.prefs.Preferences agentPref;
 
 	protected Preferences() {
 		// Exists only to defeat instantiation.
-		pref = java.util.prefs.Preferences.userNodeForPackage(this.getClass());
-		// Set subtree to version specific node
-		pref = pref.node(pref.absolutePath() + TAPAAL.VERSION);
+		String override = System.getProperty(NODE_PROPERTY);
+		if (override != null && !override.isBlank()) {
+			pref = java.util.prefs.Preferences.userRoot().node(override);
+			agentPref = pref.node("agent");
+		} else {
+			pref = java.util.prefs.Preferences.userNodeForPackage(this.getClass());
+			agentPref = pref.node("agent");
+			// Set subtree to version specific node
+			pref = pref.node(pref.absolutePath() + TAPAAL.VERSION);
+		}
 	}
 
 	public void clear(){
 		try {
 			pref.clear();
+			agentPref.clear();
 		} catch (BackingStoreException e) {
 			e.printStackTrace();
 		}
@@ -321,6 +342,91 @@ public class Preferences {
 		return pref.getBoolean("showPNMLWarning", true);
 	}
 
+
+	//Agent endpoint (MCP)
+	public void setAgentEndpointEnabled(boolean enabled) {
+		agentPref.putBoolean("agentEndpoint.enabled", enabled);
+	}
+
+	public boolean getAgentEndpointEnabled() {
+		return agentPref.getBoolean("agentEndpoint.enabled", false);
+	}
+
+	public void setAgentPort(int port) {
+		agentPref.putInt("agentEndpoint.port", port);
+	}
+
+	public int getAgentPort() {
+		return agentPref.getInt("agentEndpoint.port", DEFAULT_AGENT_PORT);
+	}
+
+	/** The agent chosen in Tools > Connect an AI agent (an AgentSetup name), or "" if none was chosen yet. */
+	public String getAgentClient() {
+		return agentPref.get("agentEndpoint.client", "");
+	}
+
+	public void setAgentClient(String client) {
+		agentPref.put("agentEndpoint.client", client);
+	}
+
+	/** Whether Open AI agent runs the agent in TAPAAL's chat panel (true) or in a terminal (false, the default). */
+	public boolean getAgentRunsInChat() {
+		return "chat".equals(agentPref.get("agentChat.runIn", "terminal"));
+	}
+
+	public void setAgentRunsInChat(boolean chat) {
+		agentPref.put("agentChat.runIn", chat ? "chat" : "terminal");
+	}
+
+	/** Whether the chat panel is docked right of the selected net (true, the default) or floats in its own window. */
+	public boolean getAgentChatDocked() {
+		return !"floating".equals(agentPref.get("agentChat.place", "docked"));
+	}
+
+	public void setAgentChatDocked(boolean docked) {
+		agentPref.put("agentChat.place", docked ? "docked" : "floating");
+	}
+
+	/** The ACP command the user set for the agent {@code client} (an AgentSetup name), or "" for its default. */
+	public String getAgentAcpCommand(String client) {
+		return agentPref.get("agentChat.command." + client, "");
+	}
+
+	/** Saves the ACP command for {@code client}; "" (or null) goes back to its default. */
+	public void setAgentAcpCommand(String client, String command) {
+		if (command == null || command.isBlank()) {
+			agentPref.remove("agentChat.command." + client);
+		} else {
+			agentPref.put("agentChat.command." + client, command.strip());
+		}
+	}
+
+	/** Whether the chat panel refuses the agent's requests to change files or run commands (default on). */
+	public boolean getAgentRefusesChanges() {
+		return agentPref.getBoolean("agentChat.refuseChanges", true);
+	}
+
+	public void setAgentRefusesChanges(boolean refuse) {
+		agentPref.putBoolean("agentChat.refuseChanges", refuse);
+	}
+
+	/** The bearer token agents must send. Created and saved on first use. */
+	public synchronized String getAgentToken() {
+		String token = agentPref.get("agentEndpoint.token", "");
+		if (token.isEmpty()) {
+			token = regenerateAgentToken();
+		}
+		return token;
+	}
+
+	/** Replaces the bearer token with a new random one, saves it and returns it. Agents using the old token are locked out. */
+	public synchronized String regenerateAgentToken() {
+		byte[] bytes = new byte[32];
+		new SecureRandom().nextBytes(bytes);
+		String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+		agentPref.put("agentEndpoint.token", token);
+		return token;
+	}
 
 	//Helper functions
 	private void saveSerilizableObject(String key, Serializable o) throws IOException{

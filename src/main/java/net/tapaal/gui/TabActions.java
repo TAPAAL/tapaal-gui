@@ -77,7 +77,8 @@ public interface TabActions {
 
     String getTabTitle();
 
-    void saveNet(File outFile);
+    /** Saves the net into {@code outFile}; false (after an error dialog) when it could not be written. */
+    boolean saveNet(File outFile);
 
     void increaseSpacing();
 

@@ -121,7 +121,7 @@ public abstract class Transition extends PlaceTransitionObject {
 
 		if (highlightedEnabled) {
 			g2.setPaint(Constants.ENABLED_TRANSITION_COLOUR);
-		} else if (highlightedDelayEnabled && TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() && !Animator.isUrgentTransitionEnabled()) {
+		} else if (highlightedDelayEnabled && TAPAALGUI.isShowingDelayEnabledTransitions() && !Animator.isUrgentTransitionEnabled()) {
 			g2.setPaint(Constants.YELLOW_TRANSITION_COLOR);
 		} else if (selected) {
 			g2.setPaint(Constants.SELECTION_LINE_COLOUR);
@@ -133,10 +133,11 @@ public abstract class Transition extends PlaceTransitionObject {
 	}
 
 	/**
-	 * Rotates the Transition through the specified angle around the midpoint
+	 * Rotates the Transition through the specified angle around the midpoint.
+	 * The returned command undoes this rotation by turning back by angleInc (not the total angle).
 	 */
 	public Command rotate(int angleInc) {
-		angle = (angle + angleInc) % 360;
+		angle = Math.floorMod(angle + angleInc, 360);
 		transition.transform(AffineTransform.getRotateInstance(Math
 				.toRadians(angleInc), componentWidth / 2, componentHeight / 2));
 		outlineTransition();
@@ -149,7 +150,7 @@ public abstract class Transition extends PlaceTransitionObject {
 		updateEndPoints();
 		repaint();
 
-		return new TransitionRotationEditCommand(this, angle);
+		return new TransitionRotationEditCommand(this, angleInc);
 	}
 
 	private void outlineTransition() {
