@@ -84,6 +84,11 @@ public final class LayeredLayout {
     private static final int LABEL_REACH = 30;
     /** How far elements and arcs keep from a note, so that labels fit between. */
     static final int NOTE_CLEARANCE = 30;
+    /**
+     * What a label touching, crossing or far from its own arc or element counts as: more than overlapping other things,
+     * so that where no spot is clear (a crowded net, a large font) a label rather overlaps something else; less than a note.
+     */
+    private static final int OWN_MISS = 100;
     /** What a label over a note counts as, so that one goes there only when every other spot is over a note too. */
     private static final int NOTE_OVERLAP = 1000;
 
@@ -594,7 +599,7 @@ public final class LayeredLayout {
             // TAPAAL's own spot (0, 0) stays where its arc neither runs through it nor touches its text, and nothing else is under it
             bestLabel = LayoutWarnings.arcLabel(arc, 0, 0);
             int fewest = scene.overlaps(bestLabel, arc, -1)
-                + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, bestLabel) ? 1 : 0);
+                + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, bestLabel) ? OWN_MISS : 0);
             for (List<int[]> group : fewest == 0 ? List.<List<int[]>>of() : arcLabelSpots(LayoutWarnings.middle(arc), size, gridSpacing())) {
                 // in a group, of the clear spots the one with the least around it, then the nearest its arc
                 double[] bestInGroup = null;
@@ -602,8 +607,8 @@ public final class LayeredLayout {
                     Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
                     // a spot the grid moved far from the arc counts as one more overlap: the label would not read as its
                     double distance = LayoutWarnings.distance(path, label);
-                    int overlaps = scene.overlaps(label, arc) + (distance > LayoutWarnings.ARC_LABEL_FAR ? 1 : 0)
-                        + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, label) ? 1 : 0);
+                    int overlaps = scene.overlaps(label, arc) + (distance > LayoutWarnings.ARC_LABEL_FAR ? OWN_MISS : 0)
+                        + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, label) ? OWN_MISS : 0);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
@@ -677,7 +682,8 @@ public final class LayeredLayout {
                     for (int[] spot : direction) {
                         Rectangle label = LayoutWarnings.nameLabel(o, spot[0], spot[1]);
                         // an overlap weighs more than a gap out of bounds: a label touches or is far only where all else overlaps
-                        int cost = 3 * scene.overlaps(label, null) + gapCost(LayoutWarnings.gap(label, o));
+                        int gapCost = gapCost(LayoutWarnings.gap(label, o));
+                        int cost = 3 * scene.overlaps(label, null) + (gapCost == 2 ? OWN_MISS : gapCost);
                         if (cost < lowest) {
                             lowest = cost;
                             best = spot;

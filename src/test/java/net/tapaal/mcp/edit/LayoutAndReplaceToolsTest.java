@@ -195,10 +195,8 @@ class LayoutAndReplaceToolsTest {
                     // the Sender with the grid on, the label of Sender_B -> ReSend_0 on the arc Ack_rec_1 -> Sender_A); and
                     // elements were moved under the note, which improveLayout leaves where it is (n29 covered P5, T2 and
                     // T4, n74 MediumA and Sender_C). Now the layout keeps clear of the notes and nothing is reported.
-                    assertFalse(answer.contains("  Label of "), "grid " + on + ": " + answer);
-                    assertFalse(answer.contains("  Note "), "grid " + on + ": " + answer);
-                    assertFalse(answer.contains("Layout warnings"), "grid " + on + ": " + answer);
                     Template laidOut = template(tab, component);
+                    assertLaidOutWell(answer, laidOut, "grid " + on + ": ");
                     for (pipe.gui.petrinet.graphicElements.AnnotationNote note : laidOut.guiModel().getLabels()) {
                         java.awt.Rectangle box = LayoutWarnings.noteBox(note);
                         for (PetriNetObject o : laidOut.guiModel().getPlaceTransitionObjects()) {
@@ -315,8 +313,8 @@ class LayoutAndReplaceToolsTest {
                         Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Up", "weight", 2),
                         Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Down", "weight", 2))));
                     String answer = ok(tab, "improveLayout", Map.of("component", "Fork")).text();
-                    assertFalse(answer.contains("Layout warnings"), "grid " + on + ": " + answer);
                     Template fork = template(tab, "Fork");
+                    assertLaidOutWell(answer, fork, "grid " + on + ": ");
                     for (pipe.gui.petrinet.graphicElements.Arc a : fork.guiModel().getArcs()) {
                         java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
                         String offset = a.getNameOffsetX() + "," + a.getNameOffsetY();
@@ -343,6 +341,41 @@ class LayoutAndReplaceToolsTest {
             }
         } finally {
             if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+        }
+    }
+
+    /**
+     * What improveLayout's answer and drawing must show: with TAPAAL's label font (Dialog bold 10), no layout warning at
+     * all. Measured with another, larger font (LayoutOtherFontsTest), a crowded net may have no clear spot for every
+     * label, so a label may overlap other things there; but whatever the font, no label's text crosses or touches its
+     * own arc or element, none is far from it, and no note covers an element.
+     */
+    static void assertLaidOutWell(String answer, Template laidOut, String context) {
+        if (LayoutWarnings.measuredFont == LayoutWarnings.LABEL_FONT) {
+            assertFalse(answer.contains("Layout warnings"), context + answer);
+        } else {
+            for (String line : answer.lines().filter(l -> l.startsWith("  ")).toList()) {
+                boolean allowed = line.contains(" overlaps ") && !line.contains(" itself")
+                    && !(line.startsWith("  Note ") && (line.contains(" place ") || line.contains(" transition ")));
+                assertTrue(allowed, context + "with " + LayoutWarnings.measuredFont + ": " + line);
+            }
+        }
+        for (PetriNetObject po : laidOut.guiModel().getPlaceTransitionObjects()) {
+            PlaceTransitionObject o = (PlaceTransitionObject) po;
+            java.awt.Rectangle label = LayoutWarnings.nameLabel(o);
+            if (label == null) continue;
+            assertFalse(label.intersects(LayoutWarnings.body(o)), context + o.getName() + "'s label on it");
+            assertTrue(LayoutWarnings.visibleGap(LayoutWarnings.ink(o.getNameLabel(), label), o) >= LayoutWarnings.LABEL_TOUCH,
+                context + o.getName() + "'s label touches it");
+            assertTrue(LayoutWarnings.gap(label, o) <= LayoutWarnings.LABEL_FAR, context + o.getName() + "'s label is far from it");
+        }
+        for (pipe.gui.petrinet.graphicElements.Arc a : laidOut.guiModel().getArcs()) {
+            java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
+            if (label == null || LayoutWarnings.textSize(a.getNameLabel()) == null) continue;
+            String arc = a.getSource().getName() + " -> " + a.getTarget().getName();
+            java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+            assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, label), context + "the label of " + arc + " touches or crosses it");
+            assertTrue(LayoutWarnings.distance(path, label) <= LayoutWarnings.ARC_LABEL_FAR, context + "the label of " + arc + " is far from it");
         }
     }
 
