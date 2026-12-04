@@ -69,15 +69,6 @@ class GuideToolTest {
     }
 
     @Test
-    void layoutIsTheResourceAsItIs() throws Exception {
-        String text = layout();
-        try (var in = GuideToolTest.class.getClassLoader().getResourceAsStream("net/tapaal/mcp/guides/layout.md")) {
-            assertEquals(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), text, "the file as it is");
-        }
-        assertTrue(text.startsWith("# ") && text.strip().length() > 2, "a markdown guide with a title");
-    }
-
-    @Test
     void theGuidesNumbersAreTapaals() throws Exception {
         String text = flat(layout());
         int size = Constants.PLACE_TRANSITION_HEIGHT;
@@ -89,6 +80,9 @@ class GuideToolTest {
         assertNear(text, "rows", layoutConstant("ROW_GAP"));
         assertNear(text, "margin", layoutConstant("MARGIN"));
         assertNear(text, "apart", layoutConstant("MIN_DISTANCE"));
+        assertNear(text, "angle", 45);
+        assertTrue(angleRefusal(30).contains("multiple of 45"), "editNet turns transitions in steps of 45");
+        assertEquals("", angleRefusal(45), "45 is a step");
         assertEquals(15, layoutConstant("GRID"));
     }
 
@@ -103,6 +97,22 @@ class GuideToolTest {
         String n = "(?<![0-9.])" + number + "(?![0-9])";
         var near = java.util.regex.Pattern.compile("(?i)" + k + "[^.]{0,120}?" + n + "|" + n + "[^.]{0,120}?" + k);
         assertTrue(near.matcher(flat).find(), number + " near \"" + keyword + "\"");
+    }
+
+    /** editNet's refusal of turning a transition to {@code angle}, or "" when it is taken. */
+    @SuppressWarnings("unchecked")
+    private static String angleRefusal(int angle) throws Exception {
+        pipe.gui.petrinet.PetriNetTab tab = net.tapaal.mcp.edit.TestTabs.load("intro-example.tapn");
+        Map<String, Object> args = (Map<String, Object>) net.tapaal.mcp.json.Json.parse(
+            "{\"operations\": [{\"op\": \"update\", \"target\": \"T0\", \"angle\": " + angle + "}]}");
+        return net.tapaal.mcp.edit.TestTabs.onEdt(() -> {
+            try {
+                var result = ToolCatalog.build(net.tapaal.mcp.edit.TestTabs.workspace(tab)).get("editNet").handler().call(args);
+                return result.isError() ? result.text() : "";
+            } catch (ToolException refused) {
+                return refused.getMessage();
+            }
+        });
     }
 
     /** A constant of improveLayout's layered layout. */

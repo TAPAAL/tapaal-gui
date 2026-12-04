@@ -209,7 +209,7 @@ public final class SimulatingTools {
     // ---- startSimulation / stopSimulation ----
 
     private static ToolResult startSimulation(Workspace workspace, Supplier<TraceSource> traces, Map<String, Object> args) throws ToolException {
-        return startable(workspace, "startSimulation", (tab, header) -> start(tab, traces.get(), args));
+        return startable(workspace, "startSimulation", false, (tab, header) -> start(tab, traces.get(), args, true));
     }
 
     /**
@@ -217,11 +217,13 @@ public final class SimulatingTools {
      * makes them (the refusals of {@link #checkStartable}, and for a colored net in the editor whether TAPAAL's engine can
      * simulate it, which is checked off the EDT); {@code body} may then enter simulation mode with {@link #start}.
      */
-    private static ToolResult startable(Workspace workspace, String tool, TabCall body) throws ToolException {
+    private static ToolResult startable(Workspace workspace, String tool, boolean sameMode, TabCall body) throws ToolException {
         AtomicReference<PetriNetTab> selected = new AtomicReference<>();
+        boolean[] wasSimulating = new boolean[1];
         boolean needsEngine = onEdt(() -> {
             PetriNetTab tab = workspace.selectedTab();
             selected.set(tab);
+            wasSimulating[0] = tab.isInAnimationMode();
             try {
                 checkStartable(tab);
             } catch (ToolException e) {
@@ -244,6 +246,9 @@ public final class SimulatingTools {
             String header = header(tab);
             if (tab != selected.get()) throw new ToolException(header + "The user selected another tab meanwhile; call " + tool + " again.");
             workspace.requireShown(tool); // the user may have switched to another net meanwhile
+            if (sameMode && tab.isInAnimationMode() != wasSimulating[0]) {
+                throw new ToolException(header + "The user entered or left simulation mode meanwhile; call " + tool + " again.");
+            }
             try {
                 checkStartable(tab);
                 return ToolResult.ok(header + body.call(tab, header));
@@ -253,21 +258,41 @@ public final class SimulatingTools {
         });
     }
 
+    /** What importTrace checks before it may enter simulation mode (in the editor or in it). */
+    @FunctionalInterface
+    interface Preparing<T> {
+        T prepare(PetriNetTab tab) throws ToolException;
+    }
+
+    /** What importTrace does in simulation mode with what was prepared. */
+    @FunctionalInterface
+    interface Loading<T> {
+        String load(PetriNetTab tab, T prepared) throws ToolException;
+    }
+
     /**
-     * For importTrace: {@code load} runs in simulation mode. In the editor, TAPAAL first enters it as startSimulation
-     * does (with its checks), and leaves it again when {@code load} is refused, so that nothing changed.
+     * For importTrace: {@code prepare} makes every check that needs no simulation mode first, so that a refusal changes
+     * nothing; then {@code load} runs in simulation mode. In the editor, TAPAAL enters simulation mode in between as
+     * startSimulation does (with its checks), and leaves it again when {@code load} is refused (only checks that need
+     * the simulator, such as a colored trace's steps, refuse then).
      */
-    static ToolResult inSimulationMode(Workspace workspace, String tool, TabCall load) throws ToolException {
-        return startable(workspace, tool, (tab, header) -> {
-            if (tab.isInAnimationMode()) return load.call(tab, header);
-            start(tab, null, Map.of());
+    static <T> ToolResult inSimulationMode(Workspace workspace, String tool, Preparing<T> prepare, Loading<T> load) throws ToolException {
+        return startable(workspace, tool, true, (tab, header) -> {
+            T prepared = prepare.prepare(tab);
+            if (tab.isInAnimationMode()) return load.load(tab, prepared);
+            start(tab, null, Map.of(), false);
+            String loaded;
             try {
-                String loaded = load.call(tab, header);
-                return "Switched to simulation mode and " + Character.toLowerCase(loaded.charAt(0)) + loaded.substring(1);
+                loaded = load.load(tab, prepared);
             } catch (ToolException | RuntimeException e) {
-                if (tab.isInAnimationMode()) tab.toggleAnimationMode(); // back to the editor, as it was
+                try {
+                    leaveSimulation(tab); // back to the editor, as it was
+                } catch (ToolException | RuntimeException notLeft) {
+                    e.addSuppressed(notLeft);
+                }
                 throw e;
             }
+            return "Switched to simulation mode and " + Character.toLowerCase(loaded.charAt(0)) + loaded.substring(1);
         });
     }
 
@@ -291,7 +316,8 @@ public final class SimulatingTools {
         }
     }
 
-    private static String start(PetriNetTab tab, TraceSource traces, Map<String, Object> args) throws ToolException {
+    /** @param state whether the answer ends with the state (not for importTrace, which answers with its own) */
+    private static String start(PetriNetTab tab, TraceSource traces, Map<String, Object> args, boolean state) throws ToolException {
         Animator animator = tab.getAnimator();
         boolean entering = !tab.isInAnimationMode();
         String choice = (String) args.get("tokenChoice");
@@ -368,17 +394,24 @@ public final class SimulatingTools {
             out.append("Already in simulation mode").append(trace == null ? "; nothing else changed" : "").append(".\n");
         }
         if (traceMap != null) {
-            animator.setTrace(trace, traceMap);
+            traceError(animator.setTraceWithoutDialogs(trace, traceMap), tab, entering);
             checkTraceLoaded(tab, animator, entering);
             String switched = traceName == null || traceName.strip().equals(shownTraceName(tab)) ? "" : switchAfterLoading(tab, traceName.strip());
             out.append(traceLine).append(tracesText(traceMap, shownTraceName(tab))).append(". goToStep follows the shown one, and "
                 + "goToStep traceName shows another, as the simulator's \"Select a trace\" box does.\n").append(switched);
         } else if (trace != null) {
-            animator.setTrace(trace);
+            traceError(animator.setTraceWithoutDialogs(trace, null), tab, entering);
             checkTraceLoaded(tab, animator, entering);
             out.append(traceLine);
         }
-        return out.append(new SimulationText(tab).state()).toString();
+        return state ? out.append(new SimulationText(tab).state()).toString() : out.toString();
+    }
+
+    /** Refuses with the error TAPAAL would have shown in a dialog while loading the trace, if any. */
+    private static void traceError(String error, PetriNetTab tab, boolean entered) throws ToolException {
+        if (error == null) return;
+        throw new ToolException("TAPAAL could not load the trace into the simulator: " + error + (entered && tab.isInAnimationMode()
+            ? "; the net is in simulation mode now, without it (stopSimulation leaves it)." : "."));
     }
 
     /** Refuses, as importTrace does, when the simulator did not take the trace (setTrace may give up on it quietly). */
@@ -405,12 +438,17 @@ public final class SimulatingTools {
 
     private static String stopSimulation(PetriNetTab tab, String header) throws ToolException {
         if (!tab.isInAnimationMode()) return "The net is not in simulation mode; nothing changed.\n";
+        leaveSimulation(tab);
+        return "Left simulation mode: the net shows its initial marking again and can be edited.\n";
+    }
+
+    /** Leaves simulation mode as the Simulator button does; refused where TAPAAL would reopen its workflow dialog. */
+    private static void leaveSimulation(PetriNetTab tab) throws ToolException {
         if (tab.restoreWorkflowDialog()) {
             throw new ToolException("Leaving simulation mode would reopen TAPAAL's workflow analysis dialog; ask the user to leave "
                 + "simulation mode.");
         }
         tab.toggleAnimationMode();
-        return "Left simulation mode: the net shows its initial marking again and can be edited.\n";
     }
 
     /** The finished outcome of {@code ref} with a trace, as getTrace finds it. */

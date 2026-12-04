@@ -168,7 +168,49 @@ class TraceFilesTest {
         assertTrue(imported.contains("Switched to simulation mode and imported a trace of 8 steps from the text"), imported);
         assertTrue(TestTabs.onEdt(tab::isInAnimationMode), "it ends in simulation mode, with the trace");
         assertTrue(TestTabs.onEdt(() -> tab.getAnimator().getTrace() != null));
+        assertTrue(TestTabs.onEdt(tab::simulationStartedByAgent), "the agent's simulation, which it stops when done");
         t.ok("stopSimulation", Map.of());
+    }
+
+    @Test
+    void aRefusedImportInTheEditorLeavesTheEditorAsItWas() throws Exception {
+        PetriNetTab intro = TestTabs.load("intro-example.tapn");
+        Tools source = new Tools(intro, null);
+        simulateIntroExample(source);
+        String introTrace = traceText(source.ok("exportTrace", Map.of()));
+        source.ok("stopSimulation", Map.of());
+
+        PetriNetTab other = TestTabs.load("producer-consumer.tapn");
+        Tools t = new Tools(other, null);
+        int undo = TestTabs.onEdt(() -> other.getUndoManager().undoableCount());
+        int modifications = TestTabs.onEdt(() -> other.getUndoManager().editorModificationCount());
+        String refused = t.refused("importTrace", args("text", introTrace));
+        assertTrue(refused.contains("The trace does not belong to this net"), refused);
+        assertFalse(refused.contains("Switched"), "refused before entering simulation mode: " + refused);
+        assertFalse(TestTabs.onEdt(other::isInAnimationMode));
+        assertFalse(TestTabs.onEdt(other::simulationStartedByAgent));
+        assertEquals(undo, (int) TestTabs.onEdt(() -> other.getUndoManager().undoableCount()), "the editor's undo history is untouched");
+        assertEquals(modifications, (int) TestTabs.onEdt(() -> other.getUndoManager().editorModificationCount()));
+    }
+
+    @Test
+    void theUsersOwnSimulationIsReplacedOnlyWithReplace() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        Tools t = new Tools(tab, null);
+        simulateIntroExample(t);
+        String text = traceText(t.ok("exportTrace", Map.of()));
+        t.ok("stopSimulation", Map.of());
+        TestTabs.runOnEdt(() -> {
+            tab.toggleAnimationMode(); // the user starts the simulation
+            tab.getAnimator().setFiringmode("Oldest");
+        });
+        t.ok("fire", args("transition", "T0", "delay", 2L)); // a step in the user's simulation
+        String refused = t.refused("importTrace", args("text", text));
+        assertTrue(refused.contains("The user's own simulation has 2 steps, which the trace would replace"), refused);
+        assertEquals(2, t.history().size(), "nothing replaced");
+        String replaced = t.ok("importTrace", args("text", text, "replace", true));
+        assertTrue(replaced.contains("it replaced the history of 2 steps"), replaced);
+        TestTabs.runOnEdt(tab::toggleAnimationMode);
     }
 
     @Test

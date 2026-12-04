@@ -195,6 +195,26 @@ public class Animator {
         setTrace(trace, 0);
     }
 
+    /** While set, an error in a trace being loaded is kept here instead of being shown in a dialog. */
+    private String quietTraceError;
+    private boolean quietTrace;
+
+    /**
+     * Loads {@code trace} (with the traces of {@code traceMap}, unless it is null) as {@link #setTrace} does, but an error
+     * in it opens no dialog: for the AI agent's tools, which must not block TAPAAL's window. Returns the error, or null.
+     */
+    public String setTraceWithoutDialogs(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        quietTrace = true;
+        quietTraceError = null;
+        try {
+            if (traceMap == null) setTrace(trace); else setTrace(trace, traceMap);
+            return quietTraceError;
+        } finally {
+            quietTrace = false;
+            quietTraceError = null;
+        }
+    }
+
     /** Forgets the traces loaded together (and empties their box), so that a later trace or history is not exported under their names. */
     private void forgetTraceMap() {
         if (traceMap != null) {
@@ -247,6 +267,10 @@ public class Animator {
             e.printStackTrace();
             disableTransitions();
             tab.setAnimationMode(false);
+            if (quietTrace) {
+                quietTraceError = String.valueOf(e.getMessage());
+                return;
+            }
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "There was an error in the trace. Reason: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }

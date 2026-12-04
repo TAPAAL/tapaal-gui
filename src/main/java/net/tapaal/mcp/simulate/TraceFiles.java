@@ -76,13 +76,14 @@ public final class TraceFiles {
             new Tool("importTrace", SimulatingTools.GROUP,
                 "Loads a trace in TAPAAL's trace file format into the simulator, as the simulator's Import trace does: give the "
                     + "file's text as text (e.g. from exportTrace), or path (an absolute path of a .trc file; it is only read, at "
-                    + "most " + ReadFile.MAX_BYTES + " bytes). In the editor it first enters simulation mode, as startSimulation does, "
-                    + "and leaves it again when the trace is refused. A trace that does not "
-                    + "parse or does not fit the net (a transition or place it does not have, a step that cannot happen) is "
-                    + "refused with the reason, and nothing changes (the steps of a colored trace are checked by TAPAAL's engine "
-                    + "only while they are loaded; one that does not fit then ends the simulation). Refused while TAPAAL's own "
-                    + "random simulation runs. The trace replaces the simulation's history, which TAPAAL's "
-                    + "Import trace asks the user about: ask the user before replacing a run they made. Then goToStep follows "
+                    + "most " + ReadFile.MAX_BYTES + " bytes). In the editor it enters simulation mode itself, as startSimulation does. A "
+                    + "trace that does not parse or does not fit the net (a transition or place it does not have, a step that "
+                    + "cannot happen) is refused with the reason before anything changes. Only the steps of a colored trace are "
+                    + "checked by TAPAAL's engine while they are loaded: one whose bindings cannot fire is refused then, and "
+                    + "importTrace returns to the editor if it came from there (the selection and the drawing tool may be "
+                    + "reset). Refused while TAPAAL's own random simulation runs. The trace replaces the simulation's history: "
+                    + "in a simulation the user started and has taken steps in, it is refused unless replace is true, which you "
+                    + "give only after asking the user. Then goToStep follows "
                     + "the trace. A file with several traces (a <trace-list>, e.g. of a HyperLTL query) loads them all, as "
                     + "TAPAAL does: the first (or traceName) is shown and the simulator's \"Select a trace\" box offers the others; "
                     + "goToStep traceName switches. Answers with the trace's length and the state.",
@@ -91,7 +92,9 @@ public final class TraceFiles {
                     + "<transition> and <delay> steps.\"}, "
                     + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a trace file to read instead.\"}, "
                     + "\"traceName\": {\"type\": \"string\", \"description\": \"Of a file with several traces, the one to show first "
-                    + "(its name attribute, like T2); default the first.\"}}, "
+                    + "(its name attribute, like T2); default the first.\"}, "
+                    + "\"replace\": {\"type\": \"boolean\", \"description\": \"Replace the history of a simulation the user started "
+                    + "and took steps in (ask the user first); default false.\"}}, "
                     + "\"additionalProperties\": false}",
                 ThreadMark.ENGINE, args -> {
                     String text = (String) args.get("text");
@@ -113,7 +116,9 @@ public final class TraceFiles {
                         throw OnEdt.call(() -> new ToolException(header(workspace.selectedTab()) + refusal.getMessage()));
                     }
                     // in the editor, it enters simulation mode first, and leaves it again when the trace is refused
-                    return SimulatingTools.inSimulationMode(workspace, "importTrace", (tab, header) -> importTrace(tab, content, path, traceName));
+                    boolean replace = Boolean.TRUE.equals(args.get("replace"));
+                    return SimulatingTools.inSimulationMode(workspace, "importTrace", tab -> prepare(tab, content, path, traceName),
+                        (tab, prepared) -> load(tab, prepared, traceName, replace));
                 })
         );
     }
@@ -196,27 +201,27 @@ public final class TraceFiles {
 
     // ---- importTrace ----
 
-    /**
-     * @param text the trace file's text (read from {@code path} already when a path is given)
-     * @param path the file it was read from, or null
-     */
-    static String importTrace(PetriNetTab tab, String text, String path) throws ToolException {
-        return importTrace(tab, text, path, null);
+    /** A trace file's traces, read and checked against the net, ready to load into the simulator. */
+    record Prepared(TAPNNetworkTrace first, Map<String, TAPNNetworkTrace> all, List<String> notes, String source) {
     }
 
-    /** @param traceName of a file with several traces, the one to show first; null for the first, as TAPAAL */
-    static String importTrace(PetriNetTab tab, String text, String path, String traceName) throws ToolException {
-        if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.notSimulating("importTrace"));
-        String dialog = McpServer.visibleModalDialogTitle();
-        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
-        SimulatingTools.checkNoRandomSimulation();
-        Animator animator = tab.getAnimator();
-        if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
+    /** importTrace in simulation mode: {@link #prepare} and {@link #load}; for tests. */
+    static String importTrace(PetriNetTab tab, String text, String path) throws ToolException {
+        return load(tab, prepare(tab, text, path, null), null, false);
+    }
+
+    /**
+     * Reads the trace file's {@code text} (read from {@code path} already when a path is given, else null) and refuses,
+     * with the reason, what does not parse or does not fit the net, also in the editor: nothing changes before it is
+     * loaded. Only the steps of a colored trace are checked by TAPAAL's engine, when they are loaded.
+     *
+     * @param traceName of a file with several traces, the one to show first; null for the first, as TAPAAL
+     */
+    static Prepared prepare(PetriNetTab tab, String text, String path, String traceName) throws ToolException {
         if (path == null && text.length() > ReadFile.MAX_BYTES) {
             throw new ToolException("text is " + text.length() + " characters, more than the " + ReadFile.MAX_BYTES + " this tool reads.");
         }
         String source = path != null ? path.strip() : "the text";
-
         List<String> notes = new ArrayList<>();
         Messenger messenger = ExportTool.collecting(notes);
         checkParsable(tab, messenger, text);
@@ -227,7 +232,8 @@ public final class TraceFiles {
             throw new ToolException("TAPAAL could not import the trace (" + e.getClass().getSimpleName()
                 + (e.getMessage() == null ? "" : ": " + e.getMessage()) + "). Does the trace belong to this net?");
         }
-        NetworkMarking initial = animator.getInitialMarking();
+        // the simulation starts from the net's own marking: in the editor its marking, in simulation mode the initial one
+        NetworkMarking initial = tab.isInAnimationMode() ? tab.getAnimator().getInitialMarking() : tab.network().marking();
         Map<String, TAPNNetworkTrace> all = parsed.value2();
         if (traceName != null && (all.size() < 2 || !all.containsKey(traceName))) {
             throw new ToolException(all.size() < 2 ? "The text has a single trace; leave out traceName."
@@ -241,34 +247,66 @@ public final class TraceFiles {
                     + ". Does the trace belong to this net?");
             }
         }
+        return new Prepared(parsed.value1(), all, notes, source);
+    }
 
-        // The engine may have stopped while the trace was read; TAPAAL would then show an error dialog.
+    /**
+     * Loads {@code prepared} into the simulator, in simulation mode, as the simulator's Import trace does, without its
+     * dialogs. Refuses to replace the history of a simulation the user started and took steps in unless {@code replace}.
+     */
+    static String load(PetriNetTab tab, Prepared prepared, String traceName, boolean replace) throws ToolException {
+        if (!tab.isInAnimationMode()) throw new ToolException(SimulatingTools.notSimulating("importTrace"));
+        String dialog = McpServer.visibleModalDialogTitle();
+        if (dialog != null) throw new ToolException("TAPAAL is showing a dialog (\"" + dialog + "\"). Close it and try again.");
+        SimulatingTools.checkNoRandomSimulation();
+        Animator animator = tab.getAnimator();
+        // The engine may have stopped meanwhile; TAPAAL would then show an error dialog.
         if (tab.getLens().isColored() && !animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
         int replaced = animator.getActionHistory().size();
-        animator.reset(true);
-        if (all.size() > 1) {
-            animator.setTrace(parsed.value1(), all);
-        } else {
-            animator.setTrace(parsed.value1());
+        if (replaced > 0 && !tab.simulationStartedByAgent() && !replace) {
+            throw new ToolException("The user's own simulation has " + replaced + (replaced == 1 ? " step" : " steps") + ", which the "
+                + "trace would replace (TAPAAL's Import trace asks about that). Ask the user, then call importTrace with replace: true.");
         }
+        Map<String, TAPNNetworkTrace> all = prepared.all();
+        animator.reset(true);
+        String error = animator.setTraceWithoutDialogs(prepared.first(), all.size() > 1 ? all : null);
+        if (error != null) throw new ToolException("TAPAAL could not load the trace into the simulator: " + error + ".");
         if (!tab.isInAnimationMode() || animator.getTrace() == null) {
             throw new ToolException("TAPAAL could not load the trace into the simulator.");
         }
+        if (tab.getLens().isColored()) checkColoredStepsLoaded(tab, animator);
         String switched = traceName == null || traceName.equals(SimulatingTools.shownTraceName(tab)) ? ""
             : SimulatingTools.switchAfterLoading(tab, traceName);
         int n = animator.getActionHistory().size();
         StringBuilder out = new StringBuilder();
         if (all.size() > 1) {
-            out.append("Imported ").append(all.size()).append(" traces from ").append(source).append(", as TAPAAL's Import trace does: ")
+            out.append("Imported ").append(all.size()).append(" traces from ").append(prepared.source()).append(", as TAPAAL's Import trace does: ")
                 .append(SimulatingTools.tracesText(all, SimulatingTools.shownTraceName(tab)));
         } else {
-            out.append("Imported a trace of ").append(n).append(n == 1 ? " step" : " steps").append(" from ").append(source);
+            out.append("Imported a trace of ").append(n).append(n == 1 ? " step" : " steps").append(" from ").append(prepared.source());
         }
         out.append(replaced > 0 ? "; it replaced the history of " + replaced + (replaced == 1 ? " step" : " steps") + "." : ".")
             .append(all.size() > 1 ? " goToStep follows the shown one, and goToStep traceName shows another, as the simulator's "
                 + "\"Select a trace\" box does.\n" : " goToStep follows it.\n").append(switched);
-        for (String note : notes) out.append("Note: ").append(note.strip().replaceAll("\\s+", " ")).append('\n');
+        for (String note : prepared.notes()) out.append("Note: ").append(note.strip().replaceAll("\\s+", " ")).append('\n');
         return out.append(new SimulationText(tab).state()).toString();
+    }
+
+    /**
+     * Refuses a colored trace whose steps TAPAAL's engine could not fire while it was loaded (it gives such a step no
+     * marking, and TAPAAL would show stale markings), or when the engine stopped meanwhile.
+     */
+    private static void checkColoredStepsLoaded(PetriNetTab tab, Animator animator) throws ToolException {
+        if (!animator.isUsingInteractiveEngine()) throw new ToolException(SimulatingTools.ENGINE_STOPPED);
+        int i = 0;
+        for (TAPNNetworkTraceStep step : animator.getTrace()) {
+            i++;
+            if (step instanceof TAPNNetworkColoredTransitionStep colored && colored.getMarking() == null) {
+                animator.reset(true); // not left loaded with stale markings
+                throw new ToolException("The trace does not fit the net: step " + i + " (" + colored.getTransition().name()
+                    + ") cannot fire with its bindings, as TAPAAL's engine says. Does the trace belong to this net?");
+            }
+        }
     }
 
     private static final Pattern TRANSITION_ID = Pattern.compile("<transition\\s[^>]*?\\bid=\"([^\"]*)\"");

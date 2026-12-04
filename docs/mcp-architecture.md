@@ -136,9 +136,14 @@ tools are in [`VerifyingTools`](../src/main/java/net/tapaal/mcp/verify/Verifying
 [`SimulatingTools`](../src/main/java/net/tapaal/mcp/simulate/SimulatingTools.java) drives the tab's `Animator` as the
 simulator's controls do, and refuses whatever would open a dialog.
 [`SimulationText`](../src/main/java/net/tapaal/mcp/simulate/SimulationText.java) is the live state as text.
-[`TraceFiles`](../src/main/java/net/tapaal/mcp/simulate/TraceFiles.java) is `exportTrace` (as text) and `importTrace`, which in
-the editor enters simulation mode first through startSimulation's own checks and code (`SimulatingTools.inSimulationMode`)
-and leaves it again when the trace is refused. The other simulation tools refuse in the editor with a message that
+[`TraceFiles`](../src/main/java/net/tapaal/mcp/simulate/TraceFiles.java) is `exportTrace` (as text) and `importTrace`. It reads and
+checks a trace before anything changes (`TraceFiles.prepare`: parsing, the net's names, every step against the net's
+marking); in the editor it then enters simulation mode through startSimulation's own checks and code
+(`SimulatingTools.inSimulationMode`), refusing when the user entered or left simulation mode meanwhile, and loads the
+trace (`TraceFiles.load`). Only a colored trace's steps are checked by the engine while they load; one that cannot
+fire is refused and, from the editor, simulation mode is left again (`leaveSimulation`, shared with stopSimulation).
+Traces are loaded with `Animator.setTraceWithoutDialogs`, which reports an error in the trace instead of showing a
+dialog. Replacing the history of a simulation the user started and took steps in needs `replace: true`. The other simulation tools refuse in the editor with a message that
 names them and points to startSimulation (and to importTrace for a stored trace).
 
 ### explain
