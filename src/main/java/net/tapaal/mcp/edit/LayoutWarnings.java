@@ -3,6 +3,7 @@ package net.tapaal.mcp.edit;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Rectangle;
+import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,8 +31,8 @@ import pipe.gui.petrinet.PetriNetTab;
  * or an element outside the canvas (left of or above its edge, so not shown); a name label that overlaps an arc, a place
  * or transition (its own included) or another label, or that touches its element or is far from it (see {@link
  * #LABEL_TOUCH}, {@link #LABEL_FAR}); an arc's label (weight, interval, expression) that overlaps another arc, a place or
- * transition or another label, or that crosses its own arc (a label touching it, as TAPAAL's default puts one on a
- * level arc, is where it belongs); and an annotation note partly
+ * transition or another label, that is far from its arc (see {@link #ARC_LABEL_FAR}), or that crosses its own arc (a
+ * label touching it, as TAPAAL's default puts one on a level arc, is where it belongs); and an annotation note partly
  * outside the canvas or over a place, a transition or a name label (a note behind arcs is fine). Only what the edit laid
  * out is checked: a label or note whose owner was added or moved (or whose label was), against everything; any other
  * against the elements, labels, notes and arcs the edit added or moved. Hidden and empty labels are not checked. Worked
@@ -55,6 +56,12 @@ final class LayoutWarnings {
     static final int LABEL_TOUCH = 3;
     /** A name label further than this from its element's square (see {@link #gap}) no longer reads as its. */
     static final int LABEL_FAR = 20;
+    /**
+     * An arc's label further than this from its arc (from the label's box to the nearest point of the arc's line, see
+     * {@link #distance}) no longer reads as its: LayeredLayout puts one 3 pixels beside it, and the grid (at 15) may move
+     * it up to about 11 pixels further.
+     */
+    static final int ARC_LABEL_FAR = 15;
     /** Lines a curved segment of an arc is sampled into. */
     private static final int CURVE_STEPS = 16;
     /** Where an arc point's curve control points are until TAPAAL works them out. */
@@ -236,6 +243,10 @@ final class LayoutWarnings {
             }
             if (moved && owner instanceof Arc a && crossesOwnArc(paths.get(a), label)) {
                 warnings.add(of + " crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).");
+            }
+            if (moved && owner instanceof Arc a && distance(paths.get(a), label) > ARC_LABEL_FAR) {
+                warnings.add(of + " is far from its arc (" + Math.round(distance(paths.get(a), label))
+                    + " px): put it beside the arc's middle (nameOffsetX/nameOffsetY).");
             }
             if (moved && owner instanceof PlaceTransitionObject o && !label.intersects(body(o))) {
                 double gap = gap(label, o);
@@ -538,6 +549,24 @@ final class LayoutWarnings {
 
     private static Point2D.Double centre(PlaceTransitionObject o) {
         return new Point2D.Double(o.getOriginalX() + SIZE / 2, o.getOriginalY() + SIZE / 2);
+    }
+
+    /** Pixels between the label and the nearest point of the line through {@code points}; 0 when it crosses the label. */
+    static double distance(List<Point2D.Double> points, Rectangle r) {
+        if (crosses(points, r)) return 0;
+        double nearest = Double.MAX_VALUE;
+        double[][] corners = {{r.x, r.y}, {r.getMaxX(), r.y}, {r.x, r.getMaxY()}, {r.getMaxX(), r.getMaxY()}};
+        for (int i = 1; i < points.size(); i++) {
+            Point2D.Double p = points.get(i - 1);
+            Point2D.Double q = points.get(i);
+            for (double[] c : corners) nearest = Math.min(nearest, Line2D.ptSegDist(p.x, p.y, q.x, q.y, c[0], c[1]));
+            for (Point2D.Double end : List.of(p, q)) {
+                double dx = Math.max(0, Math.max(r.x - end.x, end.x - r.getMaxX()));
+                double dy = Math.max(0, Math.max(r.y - end.y, end.y - r.getMaxY()));
+                nearest = Math.min(nearest, Math.hypot(dx, dy));
+            }
+        }
+        return nearest;
     }
 
     /** Whether the line through {@code points} crosses the rectangle. */

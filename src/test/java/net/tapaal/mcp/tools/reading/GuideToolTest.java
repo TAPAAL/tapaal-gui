@@ -89,6 +89,8 @@ class GuideToolTest {
         assertNear(text, "at most about", layoutConstant("MAX_LABEL_GAP"));
         assertNear(text, "never over", constant("net.tapaal.mcp.edit.LayoutWarnings", "LABEL_FAR"));
         assertNear(text, "beside its arc", layoutConstant("ARC_LABEL_CLEARANCE"));
+        assertNear(text, "a label on the right a gap", layoutConstant("RIGHT_LABEL_GAP"));
+        assertNear(text, "from its arc", constant("net.tapaal.mcp.edit.LayoutWarnings", "ARC_LABEL_FAR"));
     }
 
     /** {@code text} with every run of white space (line breaks and indents included) as one space. */

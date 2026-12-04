@@ -211,6 +211,62 @@ class LayoutWarningsTest {
     }
 
     @Test
+    void anArcLabelFarFromItsArcIsReported() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        withoutGrid(() -> {
+            // A vertical arc along x = 2015; its label ends 40 pixels left of the arc's middle, so its box ends 41 left of the arc.
+            String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"North\", \"x\": 2000, \"y\": 1200},"
+                + "{\"op\": \"addTransition\", \"name\": \"South\", \"x\": 2000, \"y\": 1500},"
+                + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"North\", \"to\": \"South\", \"interval\": \"[2,5]\", \"as\": \"down\"},"
+                + "{\"op\": \"update\", \"target\": \"down\", \"nameOffsetX\": -40}]}");
+            assertTrue(text.contains("  Label of the arc North -> South is far from its arc (41 px): put it beside the arc's middle "
+                + "(nameOffsetX/nameOffsetY).\n"), text);
+            assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of") || l.startsWith("  Name label of")).count(), text);
+
+            // 6 pixels left of it
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "North", "South"))
+                + "\", \"nameOffsetX\": -5}]}");
+            assertFalse(fixed.contains("Layout warnings"), fixed);
+        });
+    }
+
+    @Test
+    void zoomedOutANameLabelRightOfAPlaceStaysClearOfIt() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        boolean grid = Grid.isEnabled();
+        Grid.enableGrid();
+        try {
+            TestTabs.runOnEdt(() -> {
+                edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Zoomed\", \"x\": 2010, \"y\": 1800}]}");
+                PlaceTransitionObject place = template(tab).guiModel().getPlaceByName("Zoomed");
+                // its label right of it, RIGHT_LABEL_GAP from it and centred, as improveLayout's spot on the right
+                java.awt.Dimension size = LayoutWarnings.textSize(place.getNameLabel());
+                int offsetX = 30 + LayeredLayout.RIGHT_LABEL_GAP + size.width - 1;
+                edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Zoomed\", \"nameOffsetX\": " + offsetX
+                    + ", \"nameOffsetY\": " + (27 - size.height / 2) + "}]}");
+                pipe.gui.petrinet.graphicElements.NameLabel label = place.getNameLabel();
+                int rightAt100 = (int) label.getXPosition();
+                try {
+                    for (int zoom : new int[]{50, 60}) {
+                        place.zoomUpdate(zoom);
+                        label.zoomUpdate(zoom);
+                        // the label's right end where it is at 100%, scaled (the zoomed grid's points are the 100% ones, scaled)
+                        assertEquals(rightAt100 * zoom / 100.0, label.getXPosition(), 1, "zoom " + zoom);
+                        int placeRight = (int) Math.round((place.getOriginalX() + 30) * zoom / 100.0);
+                        assertTrue(label.getX() >= placeRight, "zoom " + zoom + ": the label (from x " + label.getX()
+                            + ") stays right of the place (to x " + placeRight + ")");
+                    }
+                } finally {
+                    place.zoomUpdate(100);
+                    label.zoomUpdate(100);
+                }
+            });
+        } finally {
+            if (!grid) Grid.disableGrid();
+        }
+    }
+
+    @Test
     void anArcLabelAcrossItsOwnArcIsReported() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
@@ -224,7 +280,7 @@ class LayoutWarningsTest {
 
             // beside it, below and left of the midpoint
             String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "High", "Low"))
-                + "\", \"nameOffsetY\": 30}]}");
+                + "\", \"nameOffsetY\": 20}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
 
             // a level arc's label at the default spot lies along the arc, its text just above: that is fine
@@ -314,7 +370,7 @@ class LayoutWarningsTest {
                 + "(the arc's nameOffsetX/nameOffsetY) or the elements.\n"), text);
             assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of")).count(), "only the arc's label: " + text);
 
-            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc) + "\", \"nameOffsetX\": 45}]}");
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc) + "\", \"nameOffsetX\": 30}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
     }
@@ -333,7 +389,7 @@ class LayoutWarningsTest {
                 + "  Label of the arc L -> M is left of the canvas edge and not visible: move the arc's elements right or its "
                 + "label right (nameOffsetX).\n"), text);
 
-            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "L", "M")) + "\", \"nameOffsetX\": 45}]}");
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "L", "M")) + "\", \"nameOffsetX\": 30}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
     }

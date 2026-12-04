@@ -18,7 +18,6 @@ import pipe.gui.petrinet.undo.DeleteArcPathPointEditCommand;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -59,6 +58,11 @@ public final class LayeredLayout {
      */
     static final int LABEL_GAP = 6;
     private static final int CORNER_GAP = 5;
+    /**
+     * The least gap, across, of a name label right of its element: TAPAAL anchors a label at its right end, so zoomed out,
+     * where text is relatively wider, a label on the right grows towards its element.
+     */
+    static final int RIGHT_LABEL_GAP = 8;
     /**
      * The gaps a name label is placed at when it can be: TAPAAL's grid, when on, moves a label to its nearest grid point,
      * so that with the grid at 15 a label below an element is 4 pixels from it, and one above it either touches it or is 15
@@ -592,7 +596,9 @@ public final class LayeredLayout {
                 double[] bestInGroup = null;
                 for (int[] spot : group) {
                     Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
-                    int overlaps = scene.overlaps(label, arc);
+                    // a spot the grid moved far from the arc counts as one more overlap: the label would not read as its
+                    double distance = LayoutWarnings.distance(path, label);
+                    int overlaps = scene.overlaps(label, arc) + (distance > LayoutWarnings.ARC_LABEL_FAR ? 1 : 0);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
@@ -601,7 +607,7 @@ public final class LayeredLayout {
                     if (overlaps > 0) continue;
                     Rectangle room = new Rectangle(label);
                     room.grow(LABEL_ROOM, LABEL_ROOM);
-                    double[] rank = {scene.covers(room, arc, -1, null), distance(path, label)};
+                    double[] rank = {scene.covers(room, arc, -1, null), distance};
                     if (bestInGroup == null || less(rank, bestInGroup)) {
                         bestInGroup = rank;
                         best = spot;
@@ -698,24 +704,6 @@ public final class LayeredLayout {
     /** The grid's spacing when it is on (TAPAAL moves labels to its points), else 0. */
     private static int gridSpacing() {
         return Grid.isEnabled() ? Grid.getGridSpacing() : 0;
-    }
-
-    /** Pixels between the label and the nearest point of the line through {@code points}; 0 when it crosses the label. */
-    private static double distance(List<Point2D.Double> points, Rectangle r) {
-        if (LayoutWarnings.crosses(points, r)) return 0;
-        double nearest = Double.MAX_VALUE;
-        double[][] corners = {{r.x, r.y}, {r.getMaxX(), r.y}, {r.x, r.getMaxY()}, {r.getMaxX(), r.getMaxY()}};
-        for (int i = 1; i < points.size(); i++) {
-            Point2D.Double p = points.get(i - 1);
-            Point2D.Double q = points.get(i);
-            for (double[] c : corners) nearest = Math.min(nearest, Line2D.ptSegDist(p.x, p.y, q.x, q.y, c[0], c[1]));
-            for (Point2D.Double end : List.of(p, q)) {
-                double dx = Math.max(0, Math.max(r.x - end.x, end.x - r.getMaxX()));
-                double dy = Math.max(0, Math.max(r.y - end.y, end.y - r.getMaxY()));
-                nearest = Math.min(nearest, Math.hypot(dx, dy));
-            }
-        }
-        return nearest;
     }
 
     /**
@@ -820,7 +808,7 @@ public final class LayeredLayout {
             for (Rectangle note : notes) nearest = Math.min(nearest, gap(label, note));
             for (long c : cells(around)) {
                 for (Rectangle r : boxes.getOrDefault(c, List.of())) if (r != ignore) nearest = Math.min(nearest, gap(label, r));
-                for (Arc a : arcCells.getOrDefault(c, List.of())) nearest = Math.min(nearest, distance(paths.get(a), label));
+                for (Arc a : arcCells.getOrDefault(c, List.of())) nearest = Math.min(nearest, LayoutWarnings.distance(paths.get(a), label));
             }
             return nearest;
         }
@@ -888,7 +876,8 @@ public final class LayeredLayout {
     /**
      * Name offsets (where the label's right end and its top plus 12 are, relative to the element's corner, as NameLabel
      * places it) for a label of {@code size}, {@link #LABEL_GAP} from the element's square: above, below, left, right,
-     * then beside the corners, above left, above right, below left, below right, {@link #CORNER_GAP} away on both axes.
+     * then beside the corners, above left, above right, below left, below right, {@link #CORNER_GAP} away on both axes;
+     * on the right at least {@link #RIGHT_LABEL_GAP} across.
      * TAPAAL's default (-5, 35) is not among them: its label hangs beside the element's lower left corner, 6 pixels left
      * of the square with the grid off and 1 with it on (at 15), so it touches. Each spot is also tried further out on each
      * axis it lies away on: by a grid when the grid is on ({@code grid} its spacing), as the grid moves the label to its
@@ -908,9 +897,10 @@ public final class LayeredLayout {
             List<int[]> direction = new ArrayList<>();
             spots.add(direction);
             int gap = d[0] != 0 && d[1] != 0 ? CORNER_GAP : LABEL_GAP;
+            int gapX = d[0] > 0 ? Math.max(gap, RIGHT_LABEL_GAP) : gap;
             for (int pushX : d[0] == 0 ? new int[]{0} : pushes) {
                 for (int pushY : d[1] == 0 ? new int[]{0} : pushes) {
-                    int x = d[0] == 0 ? centredX : d[0] < 0 ? 1 - gap - pushX : side + gap + pushX + size.width - 1;
+                    int x = d[0] == 0 ? centredX : d[0] < 0 ? 1 - gap - pushX : side + gapX + pushX + size.width - 1;
                     int y = d[1] == 0 ? centredY : d[1] < 0 ? anchor + 1 - size.height - gap - pushY : side + gap + pushY + anchor - 1;
                     direction.add(new int[]{x, y});
                 }

@@ -82,6 +82,9 @@ The examples are left to right and give (x, y) of the top-left corners.
   Beside a corner, keep it as close on both axes, not far off diagonally. With the grid on, TAPAAL moves a label to the
   nearest grid point: at 15, a label below an element ends up 4 pixels under it, and one above it either touches it or
   is 15 away, which is close enough (`improveLayout` puts it there).
+- Prefer a name label above or below its element to one beside it. TAPAAL anchors a label at its right end, so zoomed
+  out, where text is relatively wider, a label right of its element grows towards it: give a label on the right a gap
+  of at least 8.
 - An arc's label (its interval, weight or expression) is drawn at the middle of the arc; its offset is (0, 0) by
   default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
   and to the left of it: clear of an arc rising to the right, just above a level arc, but across an arc falling to the
@@ -89,12 +92,15 @@ The examples are left to right and give (x, y) of the top-left corners.
 - Keep (0, 0) where the arc does not run through the label and nothing else is under it, as `improveLayout` does.
   Otherwise put an arc's label beside its arc, about 3 pixels from it, never across it: for an arc falling to the right,
   below left of its middle or above right of it, on the side with nothing on it (the arc's nameOffsetX and nameOffsetY).
+- Keep an arc's label at its arc: a label more than 15 pixels from its arc no longer reads as its, and a long or
+  curved arc's label belongs beside the arc's middle, not off to one side of the drawing.
 - A place's invariant (such as `Inv: <= 5`) is shown in its name label, under the name, so that label is taller: leave
   room for it below the place.
 - Give elements short names that say what they mean (`idle`, `waiting`, `critical`, `send`, `ack`). Hide names that add
   nothing (`showName: false`), for example of transitions whose role is clear from their places.
 - Every editing answer ends with layout warnings: labels overlapping arcs, elements or other labels, a name label
-  touching its element or far from it, an arc's label across its own arc, and anything outside the canvas. Fix them all.
+  touching its element or far from it, an arc's label across its own arc or far from it, and anything outside the
+  canvas. Fix them all.
 
 ## 7. Transitions
 
