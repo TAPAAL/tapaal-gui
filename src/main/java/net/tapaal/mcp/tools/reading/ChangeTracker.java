@@ -125,7 +125,7 @@ public final class ChangeTracker {
         try {
             own = ws.ownTab();
         } catch (ToolException closed) {
-            own = null;
+            return NO_CHANGES + "\n"; // the conversation's net was closed: nothing of it to report, and the rest is not its
         }
         // A chat conversation hears only of its own net, from its first report on: the tabs' and the other nets' changes
         // stay for the others.

@@ -44,6 +44,16 @@ class UnfoldNetToolTest {
     private static final class Tabs implements Workspace {
         final List<PetriNetTab> tabs = new ArrayList<>();
         int selected = -1;
+        /** In a chat conversation's call: its net, or a closed net when {@link #ownClosed}. */
+        PetriNetTab own;
+        boolean ownClosed;
+
+        @Override
+        public PetriNetTab ownTab() throws ToolException {
+            if (net.tapaal.mcp.tools.OnEdt.conversation() == null) return null;
+            if (ownClosed) throw new ToolException("The net of this conversation was closed.");
+            return own;
+        }
 
         PetriNetTab tab() {
             return tabs.get(selected);
@@ -343,6 +353,37 @@ class UnfoldNetToolTest {
         assertEquals(List.of(original), ws.tabs);
         String gone = call("getVerificationResults", "runId", runId(answer), "waitSeconds", 0L);
         assertTrue(gone.contains("finished; its tab referendum-colored-unfolded.tapn has been closed since."), gone);
+    }
+
+    @Test
+    @Tag("engine")
+    void inAChatConversationTheAnswerSaysTheUnfoldedTabHasItsOwnConversation() throws Exception {
+        VerifyingToolsTest.useEngines();
+        PetriNetTab original = open("referendum-colored.tapn");
+        ws.own = original;
+        String answer = net.tapaal.mcp.tools.OnEdt.inConversation("UnfoldTestConversation0001",
+            () -> call("unfoldNet", "waitSeconds", 55L));
+        assertEquals(2, ws.tabs.size(), answer);
+        assertSame(ws.tabs.get(1), ws.tab(), "selected, as TAPAAL does");
+        assertTrue(answer.contains("finished in "), answer);
+        assertTrue(answer.contains(". referendum-colored-unfolded.tapn was opened in a new tab, which is now shown with its own "
+            + "conversation; you keep working on referendum-colored.tapn; your answer stays in referendum-colored.tapn's chat. The tab "
+            + "referendum-colored.tapn is unchanged. The new tab is not saved; only the user can save it."), answer);
+        assertFalse(answer.contains("closeTab"), "not available in the chat: " + answer);
+        assertFalse(answer.contains("the unfolded net is in"), answer);
+    }
+
+    @Test
+    @Tag("engine")
+    void anUnfoldingWhoseConversationEndedOpensItsTabAsForTheTerminalAgent() throws Exception {
+        VerifyingToolsTest.useEngines();
+        open("referendum-colored.tapn");
+        ws.ownClosed = true; // the conversation's net closed while the engine ran
+        ToolException ended = assertThrows(ToolException.class, () -> net.tapaal.mcp.tools.OnEdt.inConversation(
+            "UnfoldTestConversation0002", () -> call("unfoldNet", "waitSeconds", 55L)));
+        assertTrue(ended.getMessage().contains("The net of this conversation was closed."), "its answer has no net to go to");
+        assertEquals(2, ws.tabs.size(), "the unfolded tab opened all the same");
+        assertSame(ws.tabs.get(1), ws.tab(), "selected, as for the terminal agent");
     }
 
     @Test

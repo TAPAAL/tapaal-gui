@@ -23,7 +23,6 @@ import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.workspace.AgentTabs;
 import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import net.tapaal.mcp.ui.AgentRunIndicator;
-import net.tapaal.mcp.ui.ConversationTabs;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.dataLayer.DataLayer;
@@ -296,9 +295,14 @@ final class AgentUnfold {
         }
         // before is the tab shown. The new tab is selected, as TAPAAL's Unfold net does ...
         // the chat conversation's net, while open: the new tab gets a conversation of its own
-        PetriNetTab own = ConversationTabs.tabOf(conversation);
-        if (own != null && !workspace.allTabs().contains(own)) own = null;
-        String key = own == null ? null : conversation;
+        PetriNetTab own;
+        String key = conversation; // the conversation of no net makes the new tab its net
+        try {
+            own = OnEdt.inConversation(conversation, workspace::ownTab);
+        } catch (ToolException conversationsNetClosed) {
+            own = null; // it ends: the new tab is TAPAAL's, as for the terminal agent
+            key = null;
+        }
         OnEdt.inConversation(key, () -> {
             workspace.open(tab, false);
             return null;

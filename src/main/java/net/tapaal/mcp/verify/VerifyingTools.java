@@ -464,10 +464,11 @@ public final class VerifyingTools {
         if (unfolded != null && !u.workspace().allTabs().contains(unfolded)) unfolded = null; // closed since
         if (u.status() == AgentUnfold.Status.FINISHED && unfolded != null) {
             String took = String.format(java.util.Locale.ROOT, "%.2f s", u.millis() / 1000.0);
-            String done = (firstLine == null ? "" : firstLine + "\n") + what + ": finished in " + took + "; the unfolded net "
-                + (u.ownConversation() != null ? "is in a new tab. " + u.ownConversation().replaceFirst("\\.$", "")
-                : u.selected() ? "is in this new tab, which is selected" : "is in this new tab, which is not selected as another "
-                + "tab was selected when it opened (selectTab " + unfolded.getTabTitle() + " to work on it)") + ". The tab "
+            String done = (firstLine == null ? "" : firstLine + "\n") + what + ": finished in " + took
+                + (u.ownConversation() != null ? ". " + u.ownConversation().replaceFirst("\\.$", "")
+                : "; the unfolded net " + (u.selected() ? "is in this new tab, which is selected" : "is in this new tab, which is not "
+                + "selected as another tab was selected when it opened (selectTab " + unfolded.getTabTitle() + " to work on it)"))
+                + ". The tab "
                 + run.netName() + " is unchanged. The new tab is not saved; only the user can save it."
                 + (u.ownConversation() != null ? "" : " You may close it with closeTab while nothing in it has changed.");
             List<String> notes = new ArrayList<>(u.notes());
