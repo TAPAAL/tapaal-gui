@@ -331,7 +331,6 @@ public final class WorkspaceTools {
     public static String open(Workspace ws, PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
         PetriNetTab own = ws.ownTab();
         ws.open(tab, sidePanelsAsPreferred);
-        showFromTheTopLeft(tab);
         if (own == null && net.tapaal.mcp.ui.ConversationTabs.isRegistered(OnEdt.conversation())
             && net.tapaal.mcp.ui.ConversationTabs.holdsSavedConversation(tab)) {
             // the chat's conversation of no net: the net reopens the conversation saved with it, in its own tab
@@ -339,25 +338,6 @@ public final class WorkspaceTools {
                 + "the user continues there.";
         }
         return own == null ? null : ownConversation(tab, own, true);
-    }
-
-    /**
-     * Makes a net the agent opened show its top left, as one the user opens with File > Open. The agent's tools load a
-     * net on the EDT, so the text of each annotation note was set there, and Swing moved the note's caret to the end of
-     * its text and queued a caret update that scrolls the canvas to that caret once the tab is shown: to the bottom
-     * right of the net, where the long note of intro-example ends. File > Open loads off the EDT, where Swing leaves the
-     * caret at the start. So the carets go back to the start, and after the queued updates the canvas to its top left.
-     */
-    static void showFromTheTopLeft(PetriNetTab tab) {
-        for (Template template : tab.allTemplates()) {
-            if (template.guiModel() == null) continue;
-            for (pipe.gui.petrinet.graphicElements.PetriNetObject o : template.guiModel().getPetriNetObjects()) {
-                if (o instanceof pipe.gui.petrinet.graphicElements.AnnotationNote note) note.getNote().setCaretPosition(0);
-            }
-        }
-        if (tab.drawingSurface() != null && tab.drawingSurface().getParent() instanceof javax.swing.JViewport viewport) {
-            javax.swing.SwingUtilities.invokeLater(() -> viewport.setViewPosition(new java.awt.Point(0, 0)));
-        }
     }
 
     /** That {@code tab} opened with a conversation of its own, shown or not, while the calling one keeps {@code own}. */

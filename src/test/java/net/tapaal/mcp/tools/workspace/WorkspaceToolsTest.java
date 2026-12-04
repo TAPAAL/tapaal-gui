@@ -147,43 +147,20 @@ class WorkspaceToolsTest {
 
     // --- openNet: examples ------------------------------------------------------------------------------------------
 
-    /**
-     * A net the agent opens shows its top left, as File > Open shows it. Loaded on the EDT, as the agent's tools load,
-     * a note's caret is at the end of its text, and Swing's queued caret update would scroll the canvas there (the
-     * bottom right of intro-example); File > Open loads off the EDT, where the caret stays at the start.
-     */
+    /** A net the agent opens shows its top left, not the end of a long note (see AnnotationNoteScrollTest). */
     @Test
     void aNetTheAgentOpensShowsItsTopLeft() throws Exception {
-        String note = "Example";
-        java.util.function.Function<PetriNetTab, java.util.List<Integer>> carets = tab -> {
-            java.util.List<Integer> at = new java.util.ArrayList<>();
-            for (net.tapaal.gui.petrinet.Template t : tab.allTemplates()) {
-                for (var o : t.guiModel().getPetriNetObjects()) {
-                    if (o instanceof pipe.gui.petrinet.graphicElements.AnnotationNote n) at.add(n.getNote().getCaretPosition());
-                }
-            }
-            return at;
-        };
-        // the cause, as Swing does it: loaded on the EDT the caret is at the end, off the EDT (File > Open) at the start
-        PetriNetTab onEdt = TestTabs.onEdt(() -> PetriNetTab.createNewTabQuietly(
-            WorkspaceToolsTest.class.getClassLoader().getResourceAsStream("Example nets/intro-example.tapn"), "a.tapn", true, new ArrayList<>()));
-        assertTrue(TestTabs.onEdt(() -> carets.apply(onEdt)).stream().allMatch(c -> c > 0), "on the EDT: at the end of the text");
-        PetriNetTab offEdt = PetriNetTab.createNewTabQuietly(
-            WorkspaceToolsTest.class.getClassLoader().getResourceAsStream("Example nets/intro-example.tapn"), "b.tapn", true, new ArrayList<>());
-        assertTrue(TestTabs.onEdt(() -> carets.apply(offEdt)).stream().allMatch(c -> c == 0), "off the EDT: at the start");
-
-        java.awt.Point[] after = new java.awt.Point[1];
+        javax.swing.JViewport[] viewport = new javax.swing.JViewport[1];
         TestTabs.runOnEdt(() -> {
             call("openNet", Map.of("example", "intro-example"));
-            PetriNetTab tab = ws.tab();
-            assertFalse(carets.apply(tab).isEmpty(), "intro-example has a " + note);
-            assertTrue(carets.apply(tab).stream().allMatch(c -> c == 0), "the carets are back at the start");
-            javax.swing.JViewport viewport = (javax.swing.JViewport) tab.drawingSurface().getParent();
-            viewport.setViewSize(new java.awt.Dimension(3000, 3000));
-            viewport.setViewPosition(new java.awt.Point(900, 700)); // as Swing's queued caret update scrolls it
+            viewport[0] = (javax.swing.JViewport) ws.tab().drawingSurface().getParent();
+            javax.swing.JScrollPane scroller = (javax.swing.JScrollPane) viewport[0].getParent();
+            scroller.setSize(800, 600); // laid out before the queued updates run
+            scroller.doLayout();
+            viewport[0].doLayout();
         });
-        TestTabs.runOnEdt(() -> after[0] = ((javax.swing.JViewport) ws.tab().drawingSurface().getParent()).getViewPosition());
-        assertEquals(new java.awt.Point(0, 0), after[0], "after the queued updates the canvas shows its top left");
+        TestTabs.runOnEdt(() -> { });
+        assertEquals(new java.awt.Point(0, 0), TestTabs.onEdt(() -> viewport[0].getViewPosition()));
     }
 
     @Test
