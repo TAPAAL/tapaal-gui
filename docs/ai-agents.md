@@ -257,6 +257,17 @@ While the endpoint is on, the status bar shows the agent's state as a coloured p
   verification and random simulation. In the chat panel it also stops the turn of every conversation. A call already running finishes
   first, so an edit is never left half done. **Let the agent continue** lifts the stop.
 
+## Guides for the agent
+
+The tool `getGuide` gives the agent TAPAAL's guides, written for agents, as markdown. Topic `layout` says how TAPAAL
+users draw nets: the grid, spacing, common shapes, arcs, labels, and when to split a net into components connected by
+shared places and transitions. The connection instructions tell every agent to read it before it builds a net or
+changes its layout.
+
+The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8, LF line
+endings), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
+A new topic needs a file and one line in `GuideTool.TOPICS`.
+
 ## Highlights and layout warnings
 
 When the agent explains the net, it puts **numbered orange badges** on elements and queries, with notes in a panel

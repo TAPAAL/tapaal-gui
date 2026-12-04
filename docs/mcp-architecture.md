@@ -54,7 +54,7 @@ JSON Schema the tools use, and checks each tool's schema at registration.
   handler. It is the single source for `tools/list` and `tools/call`.
 - [`ToolRegistry`](../src/main/java/net/tapaal/mcp/tools/ToolRegistry.java) checks each tool at registration (name,
   group, description, schema), so a broken tool fails at startup. It also holds the before/after-call hooks.
-- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 42 tools and writes the
+- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 43 tools and writes the
   server instructions sent at `initialize`.
 - [`OnEdt`](../src/main/java/net/tapaal/mcp/tools/OnEdt.java) runs the EDT part of an `ENGINE` tool, with the modal
   dialog check and the change-tracking hooks in the same EDT task.
@@ -62,7 +62,9 @@ JSON Schema the tools use, and checks each tool's schema at registration.
   absolute paths, regular files, at most 5 MiB.
 - `tools/reading`: [`ReadingTools`](../src/main/java/net/tapaal/mcp/tools/reading/ReadingTools.java) (`getContext`,
   `getModel`, `getComponent`, `checkSyntax`), [`ExportTool`](../src/main/java/net/tapaal/mcp/tools/reading/ExportTool.java)
-  (`exportNet`), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
+  (`exportNet`), [`GuideTool`](../src/main/java/net/tapaal/mcp/tools/reading/GuideTool.java) (`getGuide`: the guides
+  for agents, markdown resources in `src/main/resources/net/tapaal/mcp/guides/`, one per topic, listed in
+  `GuideTool.TOPICS`; it reads no net and runs off the EDT), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
   changed since the agent last looked), and [`Workspace`](../src/main/java/net/tapaal/mcp/tools/reading/Workspace.java) /
   [`GuiWorkspace`](../src/main/java/net/tapaal/mcp/tools/reading/GuiWorkspace.java), the seam tests replace.
 - `tools/workspace`: [`WorkspaceTools`](../src/main/java/net/tapaal/mcp/tools/workspace/WorkspaceTools.java)

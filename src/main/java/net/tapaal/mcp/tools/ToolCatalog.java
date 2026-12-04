@@ -15,6 +15,7 @@ import net.tapaal.mcp.tools.editing.LayoutAndReplaceTools;
 import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.ExportTool;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
+import net.tapaal.mcp.tools.reading.GuideTool;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.verifying.GetTraceTool;
@@ -56,6 +57,7 @@ public final class ToolCatalog {
         java.util.function.Consumer<Tool> add = tool -> registry.register(onScreen(workspace, tool));
         for (Tool tool : ReadingTools.all(workspace, changes)) add.accept(tool);
         add.accept(ExportTool.tool(workspace));
+        add.accept(GuideTool.tool());
         for (Tool tool : WorkspaceTools.all(workspace)) add.accept(tool);
         add.accept(EditNet.tool(workspace));
         for (Tool tool : LayoutAndReplaceTools.all(workspace)) add.accept(tool);
@@ -138,16 +140,16 @@ public final class ToolCatalog {
             + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one (entering simulation mode itself when needed). Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
             + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
-            + "the window or bring an element into view. When you build or lay out a net, make the drawing easy to read: "
-            + "arrange it in a logical way (the flow running left to right or top to bottom, related elements grouped, "
-            + "cycles drawn as loops, alike parts drawn alike, arcs crossing as little as possible, on the grid), and put "
-            + "every name label where it overlaps no arc and no other element (move it with nameOffsetX/nameOffsetY); "
-            + "check this from the coordinates in getComponent. Editing answers end with layout warnings where a label "
+            + "the window or bring an element into view. When you build or lay out a net, draw it as TAPAAL users do: "
+            + "the flow in one direction (left to right or top to bottom), places and transitions alternating, everything on "
+            + "the 15-pixel grid, alike parts drawn alike, arcs crossing as little as possible, and every name label where it "
+            + "overlaps no arc and no other element (nameOffsetX/nameOffsetY). Split a net that is too large for one screen, or "
+            + "made of logically different parts (processes, resources, roles, a sender and a receiver), into several "
+            + "components connected by shared places and/or shared transitions (share). Before you build a net or change its "
+            + "layout, read getGuide topic=layout. Editing answers end with layout warnings where a label "
             + "(a name, or an arc's weight, interval or expression) or an element is outside the canvas (left of or above its "
             + "edge, so not shown), a label overlaps an arc, an element or another label, or an annotation note is partly "
-            + "outside the canvas or covers an element or a name label; fix them. Split a larger net into several components, one per "
-            + "process, resource or role, connected by shared places and transitions (share), as TAPAAL models are "
-            + "usually built. improveLayout gives a first arrangement to refine. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
+            + "outside the canvas or covers an element or a name label; fix them. improveLayout gives a first arrangement to refine. Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not "
             + "see it and a save from TAPAAL would overwrite it. Use the tools, or ask the user.";
     }
 }

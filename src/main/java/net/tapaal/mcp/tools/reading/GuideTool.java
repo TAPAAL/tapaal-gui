@@ -1,0 +1,60 @@
+package net.tapaal.mcp.tools.reading;
+
+import net.tapaal.mcp.tools.ThreadMark;
+import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolException;
+import net.tapaal.mcp.tools.ToolResult;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * getGuide: TAPAAL's guides for agents, as markdown, from the resources in {@code net/tapaal/mcp/guides/} (one file per
+ * topic, edited without touching Java). Reads no net, so it works also while none is open.
+ */
+public final class GuideTool {
+    private GuideTool() {}
+
+    /** Where the guides are, on the class path. */
+    static final String FOLDER = "net/tapaal/mcp/guides/";
+
+    /** The topics, in order, with what each is about. */
+    static final Map<String, String> TOPICS = new LinkedHashMap<>();
+
+    static {
+        TOPICS.put("layout", "how to draw a net in TAPAAL: the grid, spacing, common shapes, arcs, labels, and when to split it into components");
+    }
+
+    public static Tool tool() {
+        String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
+        return new Tool("getGuide", ReadingTools.GROUP,
+            "Gives one of TAPAAL's guides for agents, as markdown: how TAPAAL users build and draw nets. Without topic, lists the "
+                + "topics. Read topic layout before you build a net or change its layout. Needs no open net.",
+            "{\"type\": \"object\", \"properties\": {\"topic\": {\"type\": \"string\", \"enum\": [" + topics + "], "
+                + "\"description\": \"The guide to read; leave out to list the topics.\"}}, \"additionalProperties\": false}",
+            ThreadMark.ENGINE,
+            args -> ToolResult.ok(guide((String) args.get("topic"))));
+    }
+
+    /** The guide of {@code topic}, or the list of topics for null. */
+    static String guide(String topic) throws ToolException {
+        if (topic == null) {
+            StringBuilder out = new StringBuilder("TAPAAL's guides (getGuide topic=<topic>):\n");
+            TOPICS.forEach((name, about) -> out.append("- ").append(name).append(": ").append(about).append('\n'));
+            return out.toString();
+        }
+        if (!TOPICS.containsKey(topic)) {
+            throw new ToolException("There is no guide \"" + topic + "\". The topics are: " + String.join(", ", TOPICS.keySet()) + ".");
+        }
+        try (InputStream in = GuideTool.class.getClassLoader().getResourceAsStream(FOLDER + topic + ".md")) {
+            if (in == null) throw new ToolException("TAPAAL could not find its guide \"" + topic + "\". This is a bug in TAPAAL.");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ToolException("TAPAAL could not read its guide \"" + topic + "\": " + e.getMessage());
+        }
+    }
+}

@@ -66,7 +66,7 @@ class ReadingToolsTest {
         ToolRegistry registry = ToolCatalog.build(new FakeWorkspace(null));
         List<String> names = new ArrayList<>();
         for (Tool tool : registry.all()) {
-            if (!tool.group().equals(ReadingTools.GROUP)) continue;
+            if (!tool.group().equals(ReadingTools.GROUP) || tool.name().equals("getGuide")) continue; // see GuideToolTest
             names.add(tool.name());
             assertEquals(ThreadMark.EDT, tool.mark());
             assertTrue(tool.description().length() > 80, tool.name());
@@ -89,6 +89,7 @@ class ReadingToolsTest {
             if (tool.group().equals("workspace")) continue; // openNet and newNet work without a net
             if (tool.name().equals("batchVerify")) continue; // verifies model files, like TAPAAL's batch processing, without a net
             if (tool.name().equals("getContext")) continue; // answers normally: see the test below
+            if (tool.name().equals("getGuide")) continue; // reads no net: see GuideToolTest
             Map<String, Object> args = tool.name().equals("getComponent") ? Map.of("component", "c1") : Map.of();
             ToolException e = assertThrows(ToolException.class, () -> tool.handler().call(args), tool.name());
             assertEquals("No net is open in TAPAAL. Open one with openNet or create one with newNet.", e.getMessage());
