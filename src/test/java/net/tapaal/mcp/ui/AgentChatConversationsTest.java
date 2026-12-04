@@ -1,0 +1,270 @@
+package net.tapaal.mcp.ui;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+import javax.swing.SwingUtilities;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork.AgentConversation;
+import net.tapaal.Preferences;
+import net.tapaal.mcp.acp.AcpConnection;
+import net.tapaal.mcp.acp.AcpSession;
+import net.tapaal.mcp.acp.ChatModel;
+import net.tapaal.mcp.acp.FakeAcpAgent;
+import net.tapaal.mcp.edit.TestTabs;
+import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.tools.ToolRegistry;
+import pipe.gui.petrinet.PetriNetTab;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** One conversation per net: switching, turns in the background with the busy marker, ending, saving. Headless. */
+class AgentChatConversationsTest {
+    private PetriNetTab selected;
+    private final List<PetriNetTab> open = new ArrayList<>();
+    /** "title=true" when a tab is marked busy, "title=false" when unmarked, in order. */
+    private final List<String> marks = Collections.synchronizedList(new ArrayList<>());
+    private final List<Path> logs = new ArrayList<>();
+    private AgentChat chat;
+
+    @AfterEach
+    void endTheAgents() throws Exception {
+        if (chat != null) {
+            TestTabs.runOnEdt(() -> {
+                for (AgentChat.Conversation c : chat.conversations()) {
+                    c.session.close();
+                    ConversationTabs.unregister(c.key);
+                }
+            });
+        }
+        for (Path log : logs) Files.deleteIfExists(log);
+    }
+
+    /** A chat over agents that {@code starter} starts, docked in an area of its own. */
+    private AgentChat chat(AcpSession.Starter starter) {
+        AgentChat c = new AgentChat(model -> starter == null ? new AcpSession(model, SwingUtilities::invokeLater)
+            : new AcpSession(model, SwingUtilities::invokeLater, starter), () -> selected, () -> List.copyOf(open), new AgentSideArea());
+        c.busyMarker = (tab, busy) -> marks.add(tab.getTabTitle() + "=" + busy);
+        return c;
+    }
+
+    private void select(PetriNetTab tab) throws Exception {
+        TestTabs.runOnEdt(() -> {
+            if (tab != null && !open.contains(tab)) open.add(tab);
+            selected = tab;
+            chat.selectedTabChanged();
+        });
+    }
+
+    private void closeTab(PetriNetTab tab, PetriNetTab selectedAfter) throws Exception {
+        TestTabs.runOnEdt(() -> {
+            open.remove(tab);
+            selected = selectedAfter;
+            chat.selectedTabChanged();
+        });
+    }
+
+    private List<String> fake(String behaviour) throws Exception {
+        Path log = Files.createTempFile("tapaal-fake-agent", ".jsonl");
+        logs.add(log);
+        return FakeAcpAgent.command(behaviour, log);
+    }
+
+    /** Starts the fake agent in {@code c} and waits until it can take a message. */
+    private void startFake(AgentChat.Conversation c, String behaviour) throws Exception {
+        List<String> command = fake(behaviour);
+        TestTabs.runOnEdt(() -> c.session.start(new AcpSession.Launch(command, logs.get(logs.size() - 1).getParent().toFile(),
+            "Fake", null, "", true)));
+        await("the agent is ready", () -> c.model.state() == ChatModel.State.READY);
+    }
+
+    private static void await(String what, BooleanSupplier condition) throws Exception {
+        long end = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < end) {
+            if (TestTabs.onEdt(condition::getAsBoolean)) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("Timed out waiting until " + what);
+    }
+
+    @Test
+    void eachNetHasItsOwnConversationAndTheChatOfNoNetGoesOnWithTheFirstNet() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        chat = chat(null);
+        TestTabs.runOnEdt(() -> {
+            chat.show();
+            chat.model().addUserMessage("open a net for me");
+        });
+        AgentChat.Conversation none = TestTabs.onEdt(chat::current);
+
+        select(a);
+        TestTabs.runOnEdt(() -> {
+            assertSame(none, chat.current(), "the net opened next joins the chat begun with no net open");
+            assertEquals(none.key, ConversationTabs.keyOf(a));
+            assertEquals(1, chat.model().items().size());
+        });
+
+        select(b);
+        TestTabs.runOnEdt(() -> {
+            AgentChat.Conversation second = chat.current();
+            assertNotSame(none, second, "another net, another conversation");
+            assertNotEquals(none.key, second.key);
+            assertTrue(chat.model().items().isEmpty());
+            assertSame(second.panel, chat.panel());
+            assertSame(a, none.panel.selectedNet.get(), "a conversation not shown still links to its own net");
+            assertSame(b, second.panel.selectedNet.get());
+        });
+
+        select(a);
+        TestTabs.runOnEdt(() -> assertSame(none, chat.current(), "back to the first net's conversation"));
+    }
+
+    @Test
+    void aTurnGoesOnInTheBackgroundWithItsTabsMarkedBusy() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        chat = chat(null);
+        select(a);
+        TestTabs.runOnEdt(chat::show);
+        AgentChat.Conversation first = TestTabs.onEdt(chat::current);
+        startFake(first, "slow-no-permission");
+
+        TestTabs.runOnEdt(() -> assertTrue(first.session.prompt("verify all queries")));
+        assertTrue(marks.isEmpty(), "the shown conversation is not marked: " + marks);
+        select(b);
+        assertEquals(List.of("intro-example.tapn=true"), marks, "a's agent answers while b is shown");
+        TestTabs.runOnEdt(() -> {
+            assertTrue(first.session.isTurnRunning(), "the turn goes on");
+            assertNotSame(first.panel, chat.panel());
+        });
+
+        select(a);
+        assertEquals(List.of("intro-example.tapn=true", "intro-example.tapn=false"), marks, "shown again: unmarked");
+        select(b);
+        TestTabs.runOnEdt(first.session::cancel); // Stop agent in the status bar
+        await("the turn ended", () -> !first.session.isTurnRunning());
+        await("the marker is removed", () -> marks.get(marks.size() - 1).equals("intro-example.tapn=false"));
+        assertEquals(4, marks.size(), marks.toString());
+        TestTabs.runOnEdt(() -> assertTrue(first.session.isAlive(), "the agent stays for the next message"));
+    }
+
+    @Test
+    void closingTheLastTabOfAConversationEndsItsAgentOnceItsTurnEnds() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        PetriNetTab c = TestTabs.load("intro-example.tapn");
+        chat = chat(null);
+        TestTabs.runOnEdt(chat::show);
+        select(a);
+        AgentChat.Conversation idle = TestTabs.onEdt(chat::current);
+        select(b);
+        AgentChat.Conversation busy = TestTabs.onEdt(chat::current);
+        select(c);
+        startFake(idle, "normal");
+        startFake(busy, "slow-no-permission");
+        TestTabs.runOnEdt(() -> assertTrue(busy.session.prompt("a long job")));
+
+        closeTab(a, c);
+        TestTabs.runOnEdt(() -> {
+            assertFalse(chat.conversations().contains(idle), "its only net closed: it ended");
+            assertFalse(idle.session.isAlive());
+            assertFalse(ConversationTabs.isRegistered(idle.key));
+        });
+
+        closeTab(b, c);
+        TestTabs.runOnEdt(() -> {
+            assertTrue(chat.conversations().contains(busy), "it answers still");
+            assertTrue(busy.session.isAlive());
+            busy.session.cancel();
+        });
+        await("it ended with its turn", () -> !chat.conversations().contains(busy));
+        TestTabs.runOnEdt(() -> {
+            assertFalse(busy.session.isAlive());
+            assertEquals(1, chat.conversations().size(), "only the shown net's conversation is left");
+        });
+    }
+
+    @Test
+    void closingTheLastNetWhileItsConversationAnswersKeepsItAsTheChatOfNoNet() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        chat = chat(null);
+        select(a);
+        TestTabs.runOnEdt(chat::show);
+        AgentChat.Conversation shown = TestTabs.onEdt(chat::current);
+        startFake(shown, "slow-no-permission");
+        TestTabs.runOnEdt(() -> assertTrue(shown.session.prompt("a long job")));
+        closeTab(a, null);
+        TestTabs.runOnEdt(() -> {
+            assertSame(shown, chat.current(), "the same conversation, still answering");
+            assertSame(shown.panel, chat.panel());
+            assertTrue(shown.session.isTurnRunning());
+            shown.session.cancel();
+        });
+        await("the turn ended", () -> !shown.session.isTurnRunning());
+        TestTabs.runOnEdt(() -> {
+            assertTrue(chat.conversations().contains(shown), "it does not end with its turn");
+            assertTrue(shown.session.isAlive());
+        });
+    }
+
+    @Test
+    void aConversationUsesItsOwnAddressAndEachNetSavesItsOwnConversation() throws Exception {
+        Preferences prefs = Preferences.getInstance();
+        String chosen = prefs.getAgentClient();
+        String command = prefs.getAgentAcpCommand(AgentSetup.CLAUDE_CODE.name());
+        McpServerController endpoint = McpServerController.getInstance();
+        boolean endpointWasOn = endpoint.isRunning();
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        PetriNetTab unused = TestTabs.load("intro-example.tapn");
+        try {
+            if (!endpointWasOn) endpoint.start(0, "conversations-test-token", new ToolRegistry(), "");
+            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), "claude-test-acp");
+            List<String> agent = fake("load");
+            chat = chat((cmd, folder, handler, secrets) -> AcpConnection.start(agent, folder, handler, secrets));
+            TestTabs.runOnEdt(chat::show);
+            select(b);
+            AgentChat.Conversation second = TestTabs.onEdt(chat::current);
+            select(a);
+            AgentChat.Conversation first = TestTabs.onEdt(chat::current);
+            TestTabs.runOnEdt(() -> first.panel.startIfNeeded(true));
+            await("the agent is ready", () -> first.model.state() == ChatModel.State.READY);
+            TestTabs.runOnEdt(() -> {
+                String url = first.session.launch().mcpUrl();
+                assertEquals(endpoint.url() + "/c/" + first.key, url, "the conversation's own address");
+                assertTrue(first.key.matches("[A-Za-z0-9]{32}"));
+                assertEquals(prefs.getAgentToken(), first.session.launch().token(), "with the same token");
+                assertNull(chat.conversationToSave(a), "nothing answered yet: nothing to keep");
+                assertTrue(first.session.prompt("hello"));
+            });
+            await("the agent answered", () -> first.session.canLoadSession() && !first.session.isTurnRunning());
+            TestTabs.runOnEdt(() -> {
+                String id = first.session.sessionId();
+                assertEquals(new AgentConversation(AgentSetup.CLAUDE_CODE.name(), id), chat.conversationToSave(a));
+                assertNull(chat.conversationToSave(b), "b's conversation never started");
+                assertNull(chat.conversationToSave(unused), "a tab without a conversation");
+                assertTrue(second.panel.openElsewhere.test(id), "b's chat knows the conversation is open in a's");
+                assertFalse(first.panel.openElsewhere.test(id));
+            });
+        } finally {
+            prefs.setAgentClient(chosen);
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), command);
+            if (!endpointWasOn) endpoint.stop();
+        }
+    }
+}

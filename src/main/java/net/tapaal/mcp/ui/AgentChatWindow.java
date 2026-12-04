@@ -10,7 +10,7 @@ import javax.swing.JPanel;
 /**
  * The AI agent chat's own window, "AI agent", for when the chat floats: above
  * TAPAAL's window (owned by it), non-modal, keeping its size and place while TAPAAL runs. It only hosts
- * {@link AgentChat}'s panel; closing it hides the chat. Call on the EDT.
+ * the panel of {@link AgentChat}'s shown conversation; closing it hides the chat. Call on the EDT.
  */
 final class AgentChatWindow extends JDialog {
     private final JPanel content = new JPanel(new BorderLayout());
@@ -47,9 +47,13 @@ final class AgentChatWindow extends JDialog {
         }
     }
 
-    /** Puts the chat panel in the window, taking it from where it was; showing the window is up to the caller. */
+    /**
+     * Puts the chat panel (of the selected net's conversation) in the window instead of the one it held, taking it from
+     * where it was; showing the window is up to the caller.
+     */
     void hold(AgentChatPanel panel) {
         if (panel.getParent() != content) {
+            content.removeAll();
             content.add(panel, BorderLayout.CENTER);
             content.revalidate();
             content.repaint();

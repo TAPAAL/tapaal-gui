@@ -20,7 +20,8 @@ TAPAAL gets two connections to AI agents:
   Protocol (JSON-RPC over the child's stdin and stdout) to it. It hands the agent the endpoint's URL and token inside
   `session/new`, offers it no file system or terminal capabilities, and answers its permission requests.
 
-Every tool acts on the net in the selected tab and starts its answer with `Net: <tab title>`. The tools reuse TAPAAL's
+Every tool acts on the net in the selected tab, or, for a conversation of the chat panel, on that conversation's net
+(see [One conversation per net](#one-conversation-per-net)), and starts its answer with `Net: <tab title>`. The tools reuse TAPAAL's
 own code paths (`GuiModelManager`, the editors' undo commands, the loaders and writers, the verification workers, the
 `Animator`) and turn TAPAAL's dialogs into refusals or text in the answer.
 
@@ -32,7 +33,9 @@ own code paths (`GuiModelManager`, the editors' undo commands, the loaders and w
 (against DNS rebinding), the bearer token compared with `MessageDigest.isEqual`, a 4 MiB body limit, JSON-RPC dispatch
 (`initialize`, `ping`, `tools/list`, `tools/call`), argument validation against each tool's schema, and one tool call
 at a time (a fair lock; a call that waits more than 5 s gets "TAPAAL is busy"). It runs EDT tools on the EDT, refuses
-them while a modal dialog is open, and records every call in the activity log.
+them while a modal dialog is open, and records every call in the activity log. Besides `POST /mcp` it accepts
+`POST /mcp/c/<key>` (key: 16 to 64 letters and digits, the same bearer token), the address of one chat conversation, and
+runs that request's tool call with the key set (`OnEdt.inConversation`).
 [`McpServerController`](../src/main/java/net/tapaal/mcp/server/McpServerController.java) owns the one endpoint of the
 running TAPAAL: start from the preferences, stop, regenerate the token, the port-in-use warning.
 [`AgentActivity`](../src/main/java/net/tapaal/mcp/server/AgentActivity.java) keeps the last 100 calls, the running call
@@ -169,7 +172,9 @@ escaped HTML with element links.
 - [`AgentChat`](../src/main/java/net/tapaal/mcp/ui/AgentChat.java),
   [`AgentChatPanel`](../src/main/java/net/tapaal/mcp/ui/AgentChatPanel.java),
   [`AgentChatWindow`](../src/main/java/net/tapaal/mcp/ui/AgentChatWindow.java) and
-  [`AgentSideArea`](../src/main/java/net/tapaal/mcp/ui/AgentSideArea.java): the chat, docked or floating.
+  [`AgentSideArea`](../src/main/java/net/tapaal/mcp/ui/AgentSideArea.java): the chat, docked or floating, one
+  conversation per net; [`ConversationTabs`](../src/main/java/net/tapaal/mcp/ui/ConversationTabs.java): which tabs
+  belong to which conversation.
 - [`AgentActivityIndicator`](../src/main/java/net/tapaal/mcp/ui/AgentActivityIndicator.java),
   [`AgentRunIndicator`](../src/main/java/net/tapaal/mcp/ui/AgentRunIndicator.java),
   [`AgentActivityWindow`](../src/main/java/net/tapaal/mcp/ui/AgentActivityWindow.java) and
@@ -184,7 +189,34 @@ TAPAAL's model and Swing are touched only on the EDT. Each tool declares a `Thre
 between them. An `ENGINE` tool runs on the server thread (it may wait for an engine) and enters the EDT only through
 [`OnEdt.call`](../src/main/java/net/tapaal/mcp/tools/OnEdt.java), which makes the modal-dialog check and runs the
 hooks in the same task. A caller interrupted while its EDT task is still queued abandons it; once the EDT has claimed
-it, the caller waits for the result, so a call that ran is never reported as interrupted.
+it, the caller waits for the result, so a call that ran is never reported as interrupted. The chat conversation of a
+call (`OnEdt.conversation()`, a ThreadLocal like the hooks) goes along to every EDT part, in `OnEdt` and in
+`McpServer.runOnEdt`.
+
+### One conversation per net
+
+`AgentChat` keeps one `Conversation` per net: a random 32-character key, a `ChatModel`, an `AcpSession` (its own agent
+process, started on the first message, Continue, or Open AI agent while shown) and an `AgentChatPanel`; it shows the
+selected tab's. The agent gets the endpoint as `http://127.0.0.1:<port>/mcp/c/<key>`. `ConversationTabs` (EDT only)
+holds each key's tabs and working tab. `GuiWorkspace.selectedTab()` returns, for a call with a registered key, that
+conversation's working tab (or its newest open tab when the working one closed; "The net of this conversation (…) was
+closed" when all closed while other nets are open), and otherwise the selected tab; as every tool goes through it, the
+tools follow the binding unchanged. `GuiWorkspace.open` and `select` make the tab the conversation's working tab (it
+joins when it belongs to none); the user's selecting a tab makes it its own conversation's working tab. A conversation
+of no net (the chat while no net is open) follows the selection; the next net selected joins it. Terminal agents and
+external clients use `/mcp` and keep following the selection.
+
+The tools in `ToolCatalog.NEED_THE_NET_SHOWN` (the simulator, `setView`, `openNet`, `newNet`, `convertNet`,
+`mergeComponents`, `unfoldNet`, `selectTab`, `closeTab`) change the window, not only the net: simulation mode is the
+window's. `ToolCatalog` wraps them with `Workspace.requireShown`, which refuses them while the conversation's net is
+not the tab shown; `startSimulation` and `randomSteps` check again between their parts and steps. Reading, editing,
+highlights and verification (whose runs keep their own tab) work in the background. `AgentUnfold` keeps the key of the
+call that started it, so the unfolded tab joins that conversation when the run ends. The change report of `getContext`
+gives the full changes of the net the call acts on. While a conversation that is not shown has a turn running, its
+tabs get a ● before their titles (`GuiFrame.setAgentBusy`, drawn by `TabComponent`; the title itself is unchanged).
+A conversation's tool cannot select or close a tab that belongs to another conversation. A conversation whose every tab closed ends when its turn does,
+unless no net is open: it then stays as the chat of no net. Stop agent cancels every running turn; `settingsChanged`
+applies to every conversation.
 
 ### One undo step, all or none
 
@@ -214,9 +246,11 @@ The `.tapn` root may carry `agentConversation="<session id>"` and `agentClient="
 user's Save (`TimedArcPetriNetNetworkWriter.setWriteAgentConversation`, set in `PetriNetTab.writeNetToFile`), never in
 `getModel`'s XML or engine input, and read by `TapnXmlLoader` only when the id is at most 200 of `[A-Za-z0-9._:-]` and
 the client a constant name; `AgentChatPanel` then offers Continue only for a known agent that runs in the chat.
-`PetriNetTab.saveNet` asks the static hook `PetriNetTab.openAgentConversation`, set by `AgentChat` when the chat is first
-opened, for the open conversation; it answers only when `AcpSession.canLoadSession()` holds, and otherwise an id
-stored earlier stays. Older TAPAAL versions ignore the attributes.
+`PetriNetTab.saveNet` asks the static hook `PetriNetTab.openAgentConversation` (a function of the tab), set by
+`AgentChat` when the chat is first opened, for that tab's conversation; it answers only when
+`AcpSession.canLoadSession()` holds, and otherwise an id stored earlier stays. The Continue row of a tab whose stored
+conversation is open in another tab's conversation says so and has no button, so two agent processes never share one
+session. Older TAPAAL versions ignore the attributes.
 
 ### No writes to the user's files
 
@@ -300,15 +334,16 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
   `tapaal.prefs.node` override for tests.
 - [`TAPAALGUI`](../src/main/java/pipe/gui/TAPAALGUI.java): no main window in a headless JVM.
 - [`GuiFrame`](../src/main/java/pipe/gui/GuiFrame.java): the two Tools menu items, the status bar slot, the agent side
-  area, a tab selection listener.
+  area, a tab selection listener (also told when a tab is removed), `setAgentBusy` for the busy marker.
 - [`GuiFrameController`](../src/main/java/net/tapaal/gui/GuiFrameController.java): `closeUnchangedTab`; the save question
   for nets the agent opened; a failed save keeps the net changed; the endpoint stops on exit and on Clear all preferences.
 - [`TabActions`](../src/main/java/net/tapaal/gui/TabActions.java): `saveNet` returns whether it wrote the file.
-- [`TabComponent`](../src/main/java/pipe/gui/TabComponent.java): shows a tab's own tooltip ("Opened by the AI agent from …").
+- [`TabComponent`](../src/main/java/pipe/gui/TabComponent.java): shows a tab's own tooltip ("Opened by the AI agent from …"),
+  and ● before the title (not part of it) while the tab's chat conversation answers in the background.
 - [`DrawingSurfaceImpl`](../src/main/java/pipe/gui/canvas/DrawingSurfaceImpl.java): an overlay layer for the badges.
 - [`PetriNetTab`](../src/main/java/pipe/gui/petrinet/PetriNetTab.java): quiet tab creation and conversion, in-place net
   replacement, the agent side panel, the opened-by-agent file, the simulation owner, `saveNet` result, change count,
-  `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the chat's open conversation.
+  `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the tab's chat conversation.
 - [`QueryPane`](../src/main/java/net/tapaal/gui/petrinet/widgets/QueryPane.java): the agent's last result in a query's
   tooltip, and highlight badges and passages.
 
@@ -386,7 +421,7 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 ### Behaviour changes for users who never use an agent
 
 - Saved `.tapn` files always contain `uid` attributes and `nextUid`. Older TAPAAL versions ignore them.
-- A net saved while a chat conversation is open gets `agentConversation` and `agentClient` on its root. Older TAPAAL
+- A net saved while it has a chat conversation gets `agentConversation` and `agentClient` on its root. Older TAPAAL
   versions ignore them; without the chat nothing changes.
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.

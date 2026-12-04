@@ -49,13 +49,18 @@ import net.tapaal.mcp.tools.ToolRegistry;
 import net.tapaal.mcp.tools.ToolResult;
 
 /**
- * The MCP endpoint: JSON-RPC over streamable HTTP, stateless, answering every POST /mcp with application/json.
+ * The MCP endpoint: JSON-RPC over streamable HTTP, stateless, answering every POST /mcp with application/json. A
+ * conversation of TAPAAL's chat panel uses its own address, POST /mcp/c/&lt;key&gt; with the same token: its tool calls
+ * then act on that conversation's net ({@link OnEdt#conversation}) instead of the selected tab.
  * <p>
  * It listens on 127.0.0.1 only, requires the bearer token, rejects foreign Origin and Host headers
  * (DNS rebinding), never sends CORS headers, and runs one tool call at a time.
  */
 public final class McpServer {
     public static final String PATH = "/mcp";
+    /** The start of a chat conversation's address: {@code /mcp/c/<key>}. */
+    public static final String CONVERSATION_PATH = PATH + "/c/";
+    private static final java.util.regex.Pattern CONVERSATION_KEY = java.util.regex.Pattern.compile("[A-Za-z0-9]{16,64}");
     public static final List<String> PROTOCOL_VERSIONS = List.of("2025-06-18", "2025-03-26", "2024-11-05");
     public static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
     public static final long DEFAULT_BUSY_WAIT_MILLIS = 5000;
@@ -176,7 +181,9 @@ public final class McpServer {
                 sendText(exchange, 403, "Forbidden: requests from origin " + origin + " are not allowed.");
                 return;
             }
-            if (!PATH.equals(exchange.getRequestURI().getPath())) {
+            String path = exchange.getRequestURI().getRawPath();
+            String conversation = conversationKey(path);
+            if (!PATH.equals(path) && conversation == null) {
                 sendText(exchange, 404, "Not found. The TAPAAL agent endpoint is POST " + PATH + ".");
                 return;
             }
@@ -195,7 +202,7 @@ public final class McpServer {
                 sendText(exchange, 413, "Request body is larger than " + MAX_BODY_BYTES + " bytes.");
                 return;
             }
-            Reply reply = process(body);
+            Reply reply = OnEdt.inConversation(conversation, () -> process(body));
             if (reply.json == null) {
                 exchange.sendResponseHeaders(reply.status, -1);
             } else {
@@ -211,6 +218,18 @@ public final class McpServer {
         } finally {
             exchange.close();
         }
+    }
+
+    /** The conversation key of {@code /mcp/c/<key>}, or null for any other path. */
+    static String conversationKey(String path) {
+        if (path == null || !path.startsWith(CONVERSATION_PATH)) return null;
+        String key = path.substring(CONVERSATION_PATH.length());
+        return CONVERSATION_KEY.matcher(key).matches() ? key : null;
+    }
+
+    /** Whether {@code key} can be a conversation's key in the endpoint's address. */
+    public static boolean isConversationKey(String key) {
+        return key != null && CONVERSATION_KEY.matcher(key).matches();
     }
 
     private boolean hostAllowed(String host) {
@@ -535,13 +554,17 @@ public final class McpServer {
         }
     }
 
-    /** Runs {@code hook} on the EDT and waits for it, unless this thread is interrupted. */
+    /** Runs {@code hook} on the EDT, in this call's conversation, and waits for it, unless this thread is interrupted. */
     private static void onEdt(Runnable hook) {
         if (SwingUtilities.isEventDispatchThread()) {
             hook.run();
         } else if (!Thread.currentThread().isInterrupted()) {
+            String key = OnEdt.conversation();
             try {
-                SwingUtilities.invokeAndWait(hook);
+                SwingUtilities.invokeAndWait(() -> OnEdt.inConversation(key, () -> {
+                    hook.run();
+                    return null;
+                }));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (InvocationTargetException e) {
@@ -598,12 +621,16 @@ public final class McpServer {
         AtomicInteger state = new AtomicInteger(PENDING);
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<ToolResult> out = new AtomicReference<>();
+        String key = OnEdt.conversation();
         SwingUtilities.invokeLater(() -> {
             if (!state.compareAndSet(PENDING, RUNNING)) return;
             try {
-                beforeCall();
-                out.set(invokeUnlessDialog(tool, args));
-                afterCall(tool);
+                OnEdt.inConversation(key, () -> {
+                    beforeCall();
+                    out.set(invokeUnlessDialog(tool, args));
+                    afterCall(tool);
+                    return null;
+                });
             } catch (Throwable t) {
                 out.set(unexpected(tool, t));
             } finally {

@@ -17,6 +17,7 @@ import net.tapaal.gui.petrinet.TabTransformer;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import net.tapaal.gui.petrinet.verification.UnfoldNet;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.workspace.AgentTabs;
@@ -45,6 +46,8 @@ final class AgentUnfold {
     enum Status { RUNNING, FINISHED, STOPPED, ERROR }
 
     private final Workspace workspace;
+    /** The chat conversation that started the run (its new tab joins it), or null. */
+    private final String conversation = OnEdt.conversation();
     final boolean partitioning;
     final boolean colorFixpoint;
     final boolean symmetricVars;
@@ -286,7 +289,11 @@ final class AgentUnfold {
         } catch (ToolException noTab) {
             // no tab is open: the new one is selected
         }
-        workspace.open(tab, false); // as TAPAAL's Unfold net, which selects the new tab ...
+        // before is the tab shown; the new tab joins the conversation that started the run
+        OnEdt.inConversation(conversation, () -> {
+            workspace.open(tab, false); // as TAPAAL's Unfold net, which selects the new tab ...
+            return null;
+        });
         // The tab is open: from here on the run has finished with it, and what fails only adds a note.
         unfolded = new WeakReference<>(tab);
         unfoldedName = tab.getTabTitle();

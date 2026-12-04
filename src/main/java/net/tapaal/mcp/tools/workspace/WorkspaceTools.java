@@ -297,11 +297,19 @@ public final class WorkspaceTools {
                 + "getVerificationResults, or stop it with stopVerification, before closing the tab.");
         }
         if (untouchedCopy) tab.setNetChanged(false); // nothing in it to lose: it is exactly what convertNet, mergeComponents or unfoldNet made
-        ws.close(tab);
+        try {
+            ws.close(tab);
+        } catch (ToolException refused) {
+            if (untouchedCopy) tab.setNetChanged(true);
+            throw refused;
+        }
         StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
         if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();
-        Workspace.EditorContext ctx = ws.context();
-        out.append("Open tabs: ").append(openTabs(ctx)).append('\n');
+        try {
+            out.append("Open tabs: ").append(openTabs(ws.context())).append('\n');
+        } catch (ToolException conversationsNetsClosed) {
+            out.append(conversationsNetsClosed.getMessage()).append('\n'); // the chat conversation's last net was this tab
+        }
         return out.toString();
     }
 

@@ -227,6 +227,7 @@ public final class SimulatingTools {
             PetriNetTab tab = workspace.selectedTab();
             String header = header(tab);
             if (tab != selected.get()) throw new ToolException(header + "The user selected another tab meanwhile; call startSimulation again.");
+            workspace.requireShown("startSimulation"); // the user may have switched to another net meanwhile
             try {
                 checkStartable(tab);
                 return ToolResult.ok(header + start(tab, traces.get(), args));
@@ -1239,6 +1240,7 @@ public final class SimulatingTools {
         Animator animator = tab.getAnimator();
         try {
             if (workspace.selectedTab() != tab) return "the user selected another tab.";
+            workspace.requireShown("randomSteps");
         } catch (ToolException e) {
             return "the user selected another tab.";
         }

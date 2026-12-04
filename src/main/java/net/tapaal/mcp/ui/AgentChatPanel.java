@@ -44,7 +44,9 @@ import net.tapaal.mcp.acp.ChatFormat;
 import net.tapaal.mcp.acp.ChatModel;
 import net.tapaal.mcp.acp.ChatModel.Item;
 import net.tapaal.mcp.explain.ViewTool;
+import net.tapaal.mcp.server.McpServer;
 import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import pipe.gui.petrinet.PetriNetTab;
@@ -107,8 +109,9 @@ final class AgentChatPanel extends JPanel {
 
     /** The agent's name and state's tooltip: what the links do, how the conversation is kept, how to close. */
     static final String ABOUT = "<html>Element names in blue are links: click one to select and show that element in the net.<br>"
-        + "TAPAAL shows this conversation until you start a new one (Reset chat) or quit TAPAAL. Saving a net stores only<br>"
-        + "the conversation's id in it, so that you can continue the conversation when you open the net again.<br>"
+        + "Each net has its own conversation, which TAPAAL shows until you start a new one (Reset chat), close the net or<br>"
+        + "quit TAPAAL. Saving a net stores only the conversation's id in it, so that you can continue the conversation<br>"
+        + "when you open the net again.<br>"
         + "Close, Escape or typing exit close this panel; the agent and the conversation stay until you open it again.</html>";
 
     /** Shown in the empty input. */
@@ -122,6 +125,8 @@ final class AgentChatPanel extends JPanel {
 
     private final ChatModel model;
     private final AcpSession session;
+    /** The conversation's key in the endpoint's address, so that its tools act on its net; null: the plain address. */
+    private final String conversationKey;
     /** What the running agent was started for (agent, command, endpoint); a change restarts it. */
     private String startedFor;
     /** The agent last started, or null. */
@@ -141,6 +146,8 @@ final class AgentChatPanel extends JPanel {
 
     /** The conversation stored with the selected net, if any; replaced in tests. */
     Function<Object, Saved> savedConversationOf = AgentChatPanel::savedConversation;
+    /** Whether the conversation with this id is open in another net's chat (then it cannot be continued here too). */
+    Predicate<String> openElsewhere = id -> false;
     /** "Conversation saved with <net>" and Continue: shown while the selected net has a conversation that is not the open one. */
     final JPanel continueRow = new JPanel(new BorderLayout(6, 0));
     final JLabel continueLabel = new JLabel();
@@ -200,13 +207,19 @@ final class AgentChatPanel extends JPanel {
     Supplier<Object> selectedNet = AgentChatPanel::guiSelectedNet;
     Function<Object, Predicate<String>> idsOf = net -> {
         GuiWorkspace ws = new GuiWorkspace();
-        return id -> ViewTool.hasId(ws, id);
+        return id -> OnEdt.inConversation(conversationKey(), () -> ViewTool.hasId(ws, id)); // in the conversation's net
     };
 
     AgentChatPanel(ChatModel model, AcpSession session) {
+        this(model, session, null);
+    }
+
+    /** @param conversationKey the conversation's key in the endpoint's address, or null for the plain address */
+    AgentChatPanel(ChatModel model, AcpSession session, String conversationKey) {
         super(new BorderLayout());
         this.model = model;
         this.session = session;
+        this.conversationKey = conversationKey;
 
         // Header: the agent and its state at the left (Stop is after the working line); Float (or Dock) and Close at the right, as one group that
         // goes to a line of its own (at the right) when the header is too narrow.
@@ -348,6 +361,10 @@ final class AgentChatPanel extends JPanel {
         refresh();
     }
 
+    private String conversationKey() {
+        return conversationKey;
+    }
+
     /** Focuses the input. */
     void focusInput() {
         input.requestFocusInWindow();
@@ -404,7 +421,7 @@ final class AgentChatPanel extends JPanel {
      */
     void continueSaved() {
         Saved saved = savedConversationOf.apply(selectedNet.get());
-        if (saved == null || session.isTurnRunning()) return;
+        if (saved == null || session.isTurnRunning() || openElsewhere.test(saved.sessionId())) return;
         lastProblem = null;
         session.close();
         model.clear();
@@ -437,8 +454,10 @@ final class AgentChatPanel extends JPanel {
         startedFor = settingsKey(agent);
         startedAgent = agent;
         continuedAgent = load != null && agent != AgentSetup.chosen() ? agent : null;
+        String url = McpServerController.getInstance().url();
+        if (url != null && conversationKey != null) url = url.replaceFirst("/mcp$", "") + McpServer.CONVERSATION_PATH + conversationKey;
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
-            agent.toString(), McpServerController.getInstance().url(), prefs.getAgentToken(), prefs.getAgentRefusesChanges(),
+            agent.toString(), url, prefs.getAgentToken(), prefs.getAgentRefusesChanges(),
             McpServerController.getInstance().toolNames()), load);
     }
 
@@ -471,10 +490,13 @@ final class AgentChatPanel extends JPanel {
         boolean show = saved != null && !session.isTurnRunning() && !saved.sessionId().equals(session.sessionId());
         if (show) {
             AgentSetup chosen = AgentSetup.chosen();
-            String text = "Conversation saved with " + saved.netName();
-            if (saved.client() != chosen) text += " (with " + saved.client() + ")";
+            // Two agents must never share one conversation: one open in another net's chat (the same file opened twice) stays there.
+            boolean elsewhere = openElsewhere.test(saved.sessionId());
+            String text = "Conversation saved with " + saved.netName() + (elsewhere ? " is open in another tab's chat" : "");
+            if (saved.client() != chosen && !elsewhere) text += " (with " + saved.client() + ")";
             continueLabel.setText(text);
             continueLabel.setToolTipText(plainTip(text));
+            continueButton.setVisible(!elsewhere);
             continueButton.setToolTipText(saved.client() != chosen
                 ? "End this conversation and continue the saved one, with " + saved.client() + " instead of " + chosen
                 : "End this conversation and continue the one saved with the net");

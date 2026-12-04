@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,7 +35,7 @@ class AgentConversationSaveTest {
     @TempDir
     Path dir;
 
-    private final Supplier<AgentConversation> hook = PetriNetTab.openAgentConversation;
+    private final Function<PetriNetTab, AgentConversation> hook = PetriNetTab.openAgentConversation;
 
     @AfterEach
     void putTheHookBack() {
@@ -103,24 +103,38 @@ class AgentConversationSaveTest {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TimedArcPetriNetNetwork network = tab.network();
 
-        PetriNetTab.openAgentConversation = () -> null;
+        PetriNetTab.openAgentConversation = t -> null;
         assertTrue(TestTabs.onEdt(() -> tab.saveNet(file)));
         assertFalse(Files.readString(file.toPath()).contains("agentConversation"), "no conversation, nothing stored");
 
-        PetriNetTab.openAgentConversation = () -> new AgentConversation("CLAUDE_CODE", "session-1");
+        PetriNetTab.openAgentConversation = t -> new AgentConversation("CLAUDE_CODE", "session-1");
         assertTrue(TestTabs.onEdt(() -> tab.saveNet(file)));
         assertEquals(new AgentConversation("CLAUDE_CODE", "session-1"), network.agentConversation());
         assertTrue(Files.readString(file.toPath()).contains("agentConversation=\"session-1\""));
         assertFalse(tab.getNetChanged(), "storing it is no change of the net");
 
-        PetriNetTab.openAgentConversation = () -> null;
+        PetriNetTab.openAgentConversation = t -> null;
         assertTrue(TestTabs.onEdt(() -> tab.saveNet(file)));
         assertTrue(Files.readString(file.toPath()).contains("agentConversation=\"session-1\""), "kept when none is open");
 
-        PetriNetTab.openAgentConversation = () -> new AgentConversation("CODEX", "session-2");
+        PetriNetTab.openAgentConversation = t -> new AgentConversation("CODEX", "session-2");
         assertTrue(TestTabs.onEdt(() -> tab.saveNet(file)));
         String saved = Files.readString(file.toPath());
         assertTrue(saved.contains("agentConversation=\"session-2\"") && saved.contains("agentClient=\"CODEX\""), "replaced by the open one");
         assertEquals(new AgentConversation("CODEX", "session-2"), new TapnXmlLoader().load(file).network().agentConversation());
+    }
+
+    @Test
+    void eachTabStoresItsOwnConversation() throws Exception {
+        File first = dir.resolve("first.tapn").toFile();
+        File second = dir.resolve("second.tapn").toFile();
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("intro-example.tapn");
+        PetriNetTab.openAgentConversation = t -> t == a ? new AgentConversation("CLAUDE_CODE", "session-a")
+            : t == b ? new AgentConversation("CODEX", "session-b") : null;
+        assertTrue(TestTabs.onEdt(() -> a.saveNet(first)));
+        assertTrue(TestTabs.onEdt(() -> b.saveNet(second)));
+        assertEquals(new AgentConversation("CLAUDE_CODE", "session-a"), new TapnXmlLoader().load(first).network().agentConversation());
+        assertEquals(new AgentConversation("CODEX", "session-b"), new TapnXmlLoader().load(second).network().agentConversation());
     }
 }

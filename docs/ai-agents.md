@@ -15,7 +15,9 @@ Two terms appear below:
 
 ## What an agent can do
 
-The agent always works on the net in the **selected tab**. It can:
+An agent in a terminal or another MCP client always works on the net in the **selected tab**. In TAPAAL's chat
+panel each net has its own conversation, which works on that net (see [One conversation per net](#one-conversation-per-net)).
+It can:
 
 - **Read** the net: components, places, transitions, arcs, queries, constants, color types, the drawing, and the net
   statistics. It can also check the net for the problems TAPAAL itself reports.
@@ -154,20 +156,45 @@ between the chat and the highlight notes. **Float** moves the chat into its own 
 back. TAPAAL remembers your choice.
 
 **Closing.** **Close**, **Escape** (while the chat has the focus), Ctrl+D in an empty input, or typing `exit` or
-`quit` hides the chat. The agent
-and the conversation stay until you open it again. The agent ends when TAPAAL exits, and starts again when you change
+`quit` hides the chat. The agents
+and the conversations stay until you open it again. The agents end when TAPAAL exits, and start again when you change
 the agent, its command, the port or the token.
+
+### One conversation per net
+
+Each tab has its own conversation, with its own agent. The chat shows the conversation of the selected tab; selecting
+another tab shows that tab's conversation. A conversation's agent starts with its first message (or Continue, or Open
+AI agent while the conversation is shown), so a net you never chat about costs nothing.
+
+- **The agent works on its own net.** A conversation's tools act on its net even while you look at another tab. If you
+  switch tabs while the agent is answering, it finishes on its own net in the background, and that net's tab title gets
+  a **●** marker until the answer ends.
+- **Nets the agent opens join its conversation.** A net the agent opens, creates, converts, merges or unfolds shares
+  the conversation that made it. With no net open, the chat has one conversation; the first net opened joins it.
+- **Some tools need the net on screen**: the simulator (start, stop, fire, delay, random steps, go to step, import a
+  trace), setting the view, and opening, creating, converting, merging, unfolding, selecting and closing tabs. While you
+  look at another net, the agent is told that these work only while its net is shown, and continues without them or
+  asks you to switch back. Reading, editing, highlights and verification work in the background.
+- **Ending.** Closing the last tab of a conversation ends its agent (after its current answer). When you close the
+  last open net, its conversation stays as the chat with no net open.
+- **Stop.** The chat's Stop ends only its own conversation's turn. **Stop agent** in the status bar or the activity
+  log stops every running answer.
+- One tool call runs at a time in the whole of TAPAAL: when two conversations call tools at the same moment, one waits.
+  A call that waits more than 5 seconds is answered "TAPAAL is busy", and the agent tries again. A verification that
+  waits for its results (up to 30 seconds by default) holds the turn for that long.
 
 ### Continuing a conversation later
 
-When you save a net (Save or Save As) while a conversation is open in the chat panel, TAPAAL stores that
-conversation's id in the `.tapn` file, replacing an id stored there earlier. Only a conversation in which the agent has
+When you save a net (Save or Save As) while that net has a conversation in the chat panel, TAPAAL stores the id of
+the net's own conversation in the `.tapn` file, replacing an id stored there earlier. Only a conversation in which the agent has
 answered at least once (or one that was continued) counts. If no such conversation is open, an id already in the net
 is kept. The agent itself never saves a file; only your Save writes the id.
 
 When you open that net again, nothing starts by itself. With the net selected, the chat panel shows **"Conversation
-saved with *net*"** and a **Continue** button. Continue ends the conversation that is open, as Reset chat does, starts
-the agent and asks it to reopen the saved conversation (ACP `session/load`). The agent then has its full context again,
+saved with *net*"** and a **Continue** button. Continue ends the net's open conversation, as Reset chat does, starts
+the agent and asks it to reopen the saved conversation (ACP `session/load`). If that conversation is already open in
+another tab's chat (the same file opened twice), the row says so and has no Continue button, as two agents must never
+share one conversation. The agent then has its full context again,
 and the chat shows the whole conversation, as the agent replays it. If the id was saved with another agent than the one
 chosen in Tools > Connect an AI agent, the row says which, and Continue uses that agent for this conversation.
 
@@ -218,7 +245,7 @@ While the endpoint is on, the status bar shows the agent's state as a coloured p
   arguments, duration, result, error), with **Clear log**.
 - **Right-click** the pill for **Activity log…** and **Stop agent**.
 - **Stop agent** refuses the agent's further tool calls, telling it that you stopped it, and ends its running
-  verification and random simulation. In the chat panel it also stops the agent's turn. A call already running finishes
+  verification and random simulation. In the chat panel it also stops the turn of every conversation. A call already running finishes
   first, so an edit is never left half done. **Let the agent continue** lifts the stop.
 
 ## Highlights and layout warnings
@@ -267,7 +294,8 @@ stop a simulation it started itself, and to ask you before stopping one you star
 
 ## Known limits
 
-- The agent works on the selected tab only, one tool call at a time.
+- A terminal agent or external client works on the selected tab only. In the chat panel, the simulator, the view and
+  the tab tools work only while the conversation's net is shown. One tool call runs at a time.
 - The chat conversation is never saved by TAPAAL; a saved net holds only its id, which works on the same computer only.
 - The refusal setting covers only what the agent asks about in the chat panel. An agent whose own settings skip asking
   (for example a bypass mode or an allow list) acts without asking, and TAPAAL cannot refuse that.

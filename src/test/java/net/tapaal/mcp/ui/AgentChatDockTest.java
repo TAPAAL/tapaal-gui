@@ -40,11 +40,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * wrap when narrow; headless (no frame, no window, no agent).
  */
 class AgentChatDockTest {
+    /** The chats the tests made, whose conversations are forgotten after each test. */
+    private static final List<AgentChat> CHATS = new java.util.ArrayList<>();
 
-    /** A chat over a fake session, docking in {@code area}, whose selected tab is {@code selected}. */
+    @org.junit.jupiter.api.AfterEach
+    void forgetTheConversations() throws Exception {
+        TestTabs.runOnEdt(() -> {
+            for (AgentChat chat : CHATS) {
+                for (AgentChat.Conversation c : chat.conversations()) ConversationTabs.unregister(c.key);
+            }
+            CHATS.clear();
+        });
+    }
+
+
+    /**
+     * A chat over fake sessions, docking in {@code area}, whose selected tab is {@code selected}; every tab selected once
+     * stays open.
+     */
     private static AgentChat chat(AtomicReference<PetriNetTab> selected, AgentSideArea area) {
-        ChatModel model = new ChatModel();
-        return new AgentChat(model, new AcpSession(model, Runnable::run), selected::get, area);
+        List<PetriNetTab> open = new java.util.ArrayList<>();
+        AgentChat chat = new AgentChat(model -> new AcpSession(model, Runnable::run), selected::get, () -> {
+            PetriNetTab tab = selected.get();
+            if (tab != null && !open.contains(tab)) open.add(tab);
+            return open;
+        }, area);
+        CHATS.add(chat);
+        return chat;
     }
 
     @SuppressWarnings("unchecked")
@@ -142,13 +164,15 @@ class AgentChatDockTest {
     }
 
     @Test
-    void anotherSelectedNetSwapsItsHighlightsInAndTheChatStays() throws Exception {
+    void anotherSelectedNetSwapsItsHighlightsAndItsOwnConversationIn() throws Exception {
         PetriNetTab first = TestTabs.load("intro-example.tapn");
         PetriNetTab second = TestTabs.load("alternating-bit-protocol.tapn");
         AtomicReference<PetriNetTab> selected = new AtomicReference<>(first);
+        List<PetriNetTab> open = new java.util.ArrayList<>(List.of(first, second));
         AgentSideArea area = new AgentSideArea();
         withDocked(true, () -> {
-            AgentChat chat = chat(selected, area);
+            AgentChat chat = new AgentChat(model -> new AcpSession(model, Runnable::run), selected::get, () -> open, area);
+            CHATS.add(chat);
             AgentChatPanel panel = chat.panel();
             ChatModel model = chat.model();
             model.addUserMessage("Explain the net");
@@ -160,22 +184,25 @@ class AgentChatDockTest {
 
             selected.set(second);
             chat.selectedTabChanged();
-            assertSame(panel, area.shown(), "the second net has no highlights: the chat alone");
-            assertSame(host, panel.getParent(), "the chat never moves, so it keeps the focus");
+            AgentChatPanel secondPanel = chat.panel();
+            assertNotSame(panel, secondPanel, "the second net has its own conversation");
+            assertNotSame(model, chat.model());
+            assertTrue(chat.model().items().isEmpty());
+            assertSame(secondPanel, area.shown(), "the second net has no highlights: the chat alone");
+            assertSame(host, secondPanel.getParent(), "in the same place");
             assertTrue(besideCanvas(first), "the first net's highlights went back to their canvas");
-            assertSame(model, chat.model(), "the same conversation");
-            assertEquals(1, model.items().size());
 
             highlight(second, "{\"items\": [{\"target\": \"" + second.allTemplates().iterator().next().model().places().get(0).name() + "\"}]}");
             assertSame(second.getAgentSidePanel(), area.highlights(), "highlights the agent adds to the selected net come in");
             assertFalse(besideCanvas(second));
-            assertSame(host, panel.getParent());
 
             selected.set(first);
             chat.selectedTabChanged();
             assertSame(first.getAgentSidePanel(), area.highlights());
             assertTrue(besideCanvas(second));
-            assertSame(panel, area.shown(), "the same chat panel throughout");
+            assertSame(panel, area.shown(), "the first net's conversation is back");
+            assertSame(model, chat.model());
+            assertEquals(1, model.items().size());
             assertSame(host, panel.getParent());
 
             area.clickHighlightsTab(); // the user looks at the highlights
@@ -183,11 +210,14 @@ class AgentChatDockTest {
             selected.set(second);
             chat.selectedTabChanged();
             assertSame(second.getAgentSidePanel(), area.shown(), "the Highlights tab stays selected when the next net has some");
-            assertSame(host, panel.getParent());
+            selected.set(first);
+            chat.selectedTabChanged();
 
-            selected.set(null); // the last net closed: docked, the chat alone
+            open.clear(); // both nets closed, the first was shown last: its conversation stays as the chat of no net
+            selected.set(null);
             chat.selectedTabChanged();
             assertSame(panel, area.shown());
+            assertEquals(1, chat.conversations().size(), "the second net's conversation ended");
             assertTrue(besideCanvas(first));
             assertTrue(besideCanvas(second));
             assertSame(host, panel.getParent());

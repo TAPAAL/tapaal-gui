@@ -62,6 +62,8 @@ import net.tapaal.gui.swingcomponents.MultiLineAutoWrappingToolTip;
  */
 public abstract class TabComponent extends JPanel {
 	private static final int MAX_TAB_TITLE_WIDTH = 400;
+	/** A client property of a tab: while true, its AI agent chat conversation answers in the background (● before the title). */
+	public static final String AGENT_BUSY = "tapaal.agentBusy";
 
 	private final JTabbedPane pane;
 
@@ -80,7 +82,8 @@ public abstract class TabComponent extends JPanel {
 			public String getText() {
 				int i = pane.indexOfTabComponent(TabComponent.this);
 				if (i != -1) {
-					return pane.getTitleAt(i);
+					boolean busy = pane.getComponentAt(i) instanceof javax.swing.JComponent tab && tab.getClientProperty(AGENT_BUSY) != null;
+					return (busy ? "\u25CF " : "") + pane.getTitleAt(i);
 				}
 				return null;
 			}

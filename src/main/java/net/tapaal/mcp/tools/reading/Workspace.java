@@ -21,6 +21,14 @@ public interface Workspace {
         throw new ToolException(ReadingTools.NO_NET);
     }
 
+    /**
+     * Refuses {@code tool} when the net it would act on is not the one shown: a chat conversation's net while the user
+     * looks at another one. For the tools that change the window and not only the net (simulation, the view, opening,
+     * selecting and closing tabs). Workspaces that show what they act on keep the default (never refused).
+     */
+    default void requireShown(String tool) throws ToolException {
+    }
+
     /** The uids of a document's elements. */
     IdSource ids(NetDocument doc);
 

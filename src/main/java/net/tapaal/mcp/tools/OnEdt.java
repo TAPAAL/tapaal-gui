@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Runs a part of a tool on the EDT and waits for it, for tools that do slow work (reading a file) off the EDT first.
  * Such a tool does not get the server's modal-dialog check of EDT tools, so {@link #call} makes it. The server's
  * change-tracking hooks ({@link #withHooks}) run in the same EDT task as the tool's part, so no user edit can come
- * between them and the tool's change.
+ * between them and the tool's change. The chat conversation the call is of ({@link #inConversation}) goes along to the
+ * EDT part in the same way.
  */
 public final class OnEdt {
     @FunctionalInterface
@@ -38,6 +39,8 @@ public final class OnEdt {
     }
 
     private static final ThreadLocal<Hooks> HOOKS = new ThreadLocal<>();
+    /** The key of the chat conversation whose tool call runs on this thread (from its endpoint address), or null. */
+    private static final ThreadLocal<String> CONVERSATION = new ThreadLocal<>();
 
     private static final int PENDING = 0;
     private static final int RUNNING = 1;
@@ -64,6 +67,26 @@ public final class OnEdt {
     @FunctionalInterface
     public interface ThrowingSupplier<T, E extends Exception> {
         T get() throws E;
+    }
+
+    /**
+     * Runs {@code task} on this thread as part of the tool call of the chat conversation {@code key} (null: of no
+     * conversation, as for the terminal agent and external clients). Every EDT part it runs through this class gets the
+     * same key, so the tools act on that conversation's net ({@link #conversation}).
+     */
+    public static <T, E extends Exception> T inConversation(String key, ThrowingSupplier<T, E> task) throws E {
+        String before = CONVERSATION.get();
+        CONVERSATION.set(key);
+        try {
+            return task.get();
+        } finally {
+            if (before == null) CONVERSATION.remove(); else CONVERSATION.set(before);
+        }
+    }
+
+    /** The key of the chat conversation whose tool call runs on this thread, or null for none. */
+    public static String conversation() {
+        return CONVERSATION.get();
     }
 
     /**
@@ -124,6 +147,7 @@ public final class OnEdt {
      */
     private static <T> T run(Call<T> call) throws ToolException {
         if (SwingUtilities.isEventDispatchThread()) return call.call();
+        String key = CONVERSATION.get();
         AtomicInteger state = new AtomicInteger(PENDING);
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<T> result = new AtomicReference<>();
@@ -132,7 +156,7 @@ public final class OnEdt {
         SwingUtilities.invokeLater(() -> {
             if (!state.compareAndSet(PENDING, RUNNING)) return;
             try {
-                result.set(call.call());
+                result.set(inConversation(key, call::call));
             } catch (ToolException e) {
                 failure.set(e);
             } catch (Throwable t) {

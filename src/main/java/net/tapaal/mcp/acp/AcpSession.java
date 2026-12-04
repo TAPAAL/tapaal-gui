@@ -226,6 +226,11 @@ public final class AcpSession {
         return sessionId;
     }
 
+    /** The id of the open conversation, or of the one to be reopened once the agent has started; null for none. */
+    public String sessionIdOrPendingLoad() {
+        return sessionId != null ? sessionId : pendingLoad == null ? null : pendingLoad.sessionId();
+    }
+
     /**
      * Whether the open conversation can be reopened later (session/load), so its id is worth keeping: the agent can
      * reopen conversations, and this one has content (a turn was answered, or it was reopened itself).

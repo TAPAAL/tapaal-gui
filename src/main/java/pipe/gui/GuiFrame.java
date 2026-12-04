@@ -1428,6 +1428,27 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     /** Calls {@code listener} whenever the selected net tab changes, also when a tab is opened or closed. */
     public void addTabSelectionListener(javax.swing.event.ChangeListener listener) {
         appTab.addChangeListener(listener);
+        // closing a tab after the selected one leaves the selection as it was, and sends no change
+        appTab.addContainerListener(new java.awt.event.ContainerAdapter() {
+            @Override
+            public void componentRemoved(java.awt.event.ContainerEvent e) {
+                listener.stateChanged(new javax.swing.event.ChangeEvent(appTab));
+            }
+        });
+    }
+
+    /**
+     * Marks the tab of {@code tab} (● before its title, not part of the title) while its AI agent chat conversation answers
+     * in the background, or unmarks it.
+     */
+    public void setAgentBusy(PetriNetTab tab, boolean busy) {
+        tab.putClientProperty(TabComponent.AGENT_BUSY, busy ? Boolean.TRUE : null);
+        int index = appTab.indexOfComponent(tab);
+        Component header = index < 0 ? null : appTab.getTabComponentAt(index);
+        if (header != null) {
+            header.revalidate();
+            header.repaint();
+        }
     }
 
     @Override

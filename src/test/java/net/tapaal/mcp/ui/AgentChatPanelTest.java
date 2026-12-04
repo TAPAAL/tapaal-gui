@@ -208,6 +208,38 @@ class AgentChatPanelTest {
     }
 
     @Test
+    void aStoredConversationOpenInAnotherTabsChatCannotBeContinuedHereToo() throws Exception {
+        Preferences prefs = Preferences.getInstance();
+        String chosen = prefs.getAgentClient();
+        try {
+            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
+            onEdt(() -> {
+                ChatModel model = new ChatModel();
+                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler, secrets) -> {
+                    throw new AssertionError("started " + command);
+                });
+                AgentChatPanel panel = new AgentChatPanel(model, session, "PanelTestKey0123456789");
+                panel.selectedNet = () -> "the same file, opened again";
+                panel.savedConversationOf = net -> saved(AgentSetup.CLAUDE_CODE, "s-1");
+                panel.openElsewhere = id -> id.equals("s-1");
+                panel.updateContinueRow();
+                assertTrue(panel.continueRow.isVisible());
+                assertEquals("Conversation saved with net.tapn is open in another tab's chat", panel.continueLabel.getText());
+                assertFalse(panel.continueButton.isVisible(), "two agents must never share one conversation");
+                panel.continueSaved();
+                assertFalse(session.isAlive(), "nothing started");
+
+                panel.openElsewhere = id -> false; // that tab closed
+                panel.updateContinueRow();
+                assertEquals("Conversation saved with net.tapn", panel.continueLabel.getText());
+                assertTrue(panel.continueButton.isVisible());
+            });
+        } finally {
+            prefs.setAgentClient(chosen);
+        }
+    }
+
+    @Test
     void theRowHidesWhileATurnRunsAndOnceTheStoredConversationIsOpen() throws Exception {
         java.nio.file.Path log = java.nio.file.Files.createTempFile("tapaal-fake-agent", ".jsonl");
         ChatModel model = new ChatModel();

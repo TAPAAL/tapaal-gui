@@ -1,6 +1,7 @@
 package net.tapaal.mcp.tools.reading;
 
 import net.tapaal.mcp.model.NetSnapshot;
+import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.workspace.AgentTabs;
 
 import java.lang.ref.WeakReference;
@@ -110,10 +111,12 @@ public final class ChangeTracker {
         List<String> lines = new ArrayList<>(pendingTabs);
         pendingTabs.clear();
         List<String> others = new ArrayList<>();
-        for (Workspace.OpenTab tab : ws.openTabs()) {
+        List<Workspace.OpenTab> open = ws.openTabs();
+        Object actedOn = actedOn(ws, open);
+        for (Workspace.OpenTab tab : open) {
             TabState state = state(tab.key());
             if (state == null || state.pending().isEmpty()) continue;
-            if (tab.selected()) {
+            if (actedOn != null ? tab.key() == actedOn : tab.selected()) {
                 lines.addAll(NetSnapshot.cap(mergeMoves(state.pending())));
                 state.pending().clear();
             } else {
@@ -123,11 +126,28 @@ public final class ChangeTracker {
         }
         boolean first = noBaseline;
         noBaseline = false;
-        if (!others.isEmpty()) lines.add("also changed by the user: " + String.join(", ", others) + "; select a tab to see its changes");
+        if (!others.isEmpty()) {
+            // a chat conversation works on its own net: other tabs' changes are not its business unless the user says so
+            lines.add("also changed by the user: " + String.join(", ", others) + (net.tapaal.mcp.tools.OnEdt.conversation() == null
+                ? "; select a tab to see its changes" : "; a tab's changes are listed when you work on it"));
+        }
         if (lines.isEmpty()) return first ? "" : NO_CHANGES + "\n";
         StringBuilder out = new StringBuilder(CHANGES).append('\n');
         for (String line : lines) out.append("  ").append(line).append('\n');
         return out.toString();
+    }
+
+    /**
+     * The key of the open tab the tools act on when it is not the selected one (a chat conversation's net while the user
+     * looks at another), whose changes are then the ones reported in full; else null.
+     */
+    private static Object actedOn(Workspace ws, List<Workspace.OpenTab> open) {
+        try {
+            Object tab = ws.selectedTab();
+            return open.stream().anyMatch(t -> t.key() == tab && !t.selected()) ? tab : null;
+        } catch (ToolException noTab) {
+            return null;
+        }
     }
 
     /** The lines with all "moved N elements" lines added up into one, at the place of the first. */

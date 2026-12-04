@@ -108,6 +108,7 @@ public final class TraceFiles {
                     String content = path != null ? read : text;
                     ToolException refusal = early;
                     return OnEdt.call(() -> {
+                        workspace.requireShown("importTrace"); // the user may have switched to another net while it was read
                         PetriNetTab tab = workspace.selectedTab();
                         String header = header(tab);
                         try {

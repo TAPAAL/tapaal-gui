@@ -161,10 +161,10 @@ public class PetriNetTab extends JSplitPane implements TabActions {
     /** The file the AI agent opened this net from (its openNet tool), until the user saves the net; else null. */
     private File openedByAgentFrom;
     /**
-     * The AI agent chat's open conversation, if it can be reopened later, or null: stored with the net when the user
-     * saves it. Set by net.tapaal.mcp when the chat is first opened.
+     * The AI agent chat's open conversation of a tab, if it can be reopened later, or null: stored with the tab's net when
+     * the user saves it. Set by net.tapaal.mcp when the chat is first opened.
      */
-    public static java.util.function.Supplier<TimedArcPetriNetNetwork.AgentConversation> openAgentConversation = () -> null;
+    public static java.util.function.Function<PetriNetTab, TimedArcPetriNetNetwork.AgentConversation> openAgentConversation = tab -> null;
 
     @Override
     public boolean getNetChanged() {
@@ -2350,9 +2350,9 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	@Override
 	public boolean saveNet(File outFile) {
 		try {
-			// The chat's open conversation goes with the net (an id stored earlier stays when none is open)
+			// The tab's chat conversation goes with the net (an id stored earlier stays when none is open)
 			TimedArcPetriNetNetwork.AgentConversation storedBefore = network().agentConversation();
-			TimedArcPetriNetNetwork.AgentConversation open = openAgentConversation.get();
+			TimedArcPetriNetNetwork.AgentConversation open = openAgentConversation.apply(this);
 			if (open != null) network().setAgentConversation(open);
 			// on a failed write (reported in a dialog) the net stays changed, and the agent's mark stays
 			if (!writeNetToFile(outFile)) {

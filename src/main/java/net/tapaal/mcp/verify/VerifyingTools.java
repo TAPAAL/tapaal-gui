@@ -172,6 +172,7 @@ public final class VerifyingTools {
                     boolean colorFixpoint = flag(args, "colorFixpoint");
                     boolean symmetricVars = flag(args, "symmetricVars");
                     VerificationRunner.Run run = onEdt(() -> {
+                        workspace.requireShown("unfoldNet"); // the user may have switched to another net meanwhile
                         PetriNetTab tab = workspace.selectedTab();
                         try {
                             return runner.startUnfolding(tab, partitioning, colorFixpoint, symmetricVars);

@@ -53,29 +53,60 @@ public final class ToolCatalog {
             changes.snapshot(workspace);
             Highlights.itemsMayHaveChanged(workspace);
         });
-        for (Tool tool : ReadingTools.all(workspace, changes)) registry.register(tool);
-        registry.register(ExportTool.tool(workspace));
-        for (Tool tool : WorkspaceTools.all(workspace)) registry.register(tool);
-        registry.register(EditNet.tool(workspace));
-        for (Tool tool : LayoutAndReplaceTools.all(workspace)) registry.register(tool);
-        registry.register(EditQueries.tool(workspace));
-        registry.register(ImportQueries.tool(workspace));
-        registry.register(ReplaceText.tool(workspace));
-        for (Tool tool : AgentUndo.tools(workspace)) registry.register(tool);
+        java.util.function.Consumer<Tool> add = tool -> registry.register(onScreen(workspace, tool));
+        for (Tool tool : ReadingTools.all(workspace, changes)) add.accept(tool);
+        add.accept(ExportTool.tool(workspace));
+        for (Tool tool : WorkspaceTools.all(workspace)) add.accept(tool);
+        add.accept(EditNet.tool(workspace));
+        for (Tool tool : LayoutAndReplaceTools.all(workspace)) add.accept(tool);
+        add.accept(EditQueries.tool(workspace));
+        add.accept(ImportQueries.tool(workspace));
+        add.accept(ReplaceText.tool(workspace));
+        for (Tool tool : AgentUndo.tools(workspace)) add.accept(tool);
         VerificationRunner verifier = new VerificationRunner(workspace);
-        for (Tool tool : VerifyingTools.all(workspace, verifier)) registry.register(tool);
-        registry.register(BatchVerifying.tool(verifier));
-        registry.register(GetTraceTool.tool(workspace, traces));
-        for (Tool tool : QueryOptionsTools.all(workspace)) registry.register(tool);
-        for (Tool tool : SimulatingTools.all(workspace, traces)) registry.register(tool);
-        for (Tool tool : TraceFiles.all(workspace, traces)) registry.register(tool);
-        for (Tool tool : HighlightTools.all(workspace)) registry.register(tool);
-        registry.register(ViewTool.tool(workspace));
+        for (Tool tool : VerifyingTools.all(workspace, verifier)) add.accept(tool);
+        add.accept(BatchVerifying.tool(verifier));
+        add.accept(GetTraceTool.tool(workspace, traces));
+        for (Tool tool : QueryOptionsTools.all(workspace)) add.accept(tool);
+        for (Tool tool : SimulatingTools.all(workspace, traces)) add.accept(tool);
+        for (Tool tool : TraceFiles.all(workspace, traces)) add.accept(tool);
+        for (Tool tool : HighlightTools.all(workspace)) add.accept(tool);
+        add.accept(ViewTool.tool(workspace));
         return registry;
     }
 
+    /**
+     * The tools that change the window and not only the net: the simulator (TAPAAL's simulation mode is the window's),
+     * the view, and opening, selecting and closing tabs. A chat conversation uses them only while its net is shown
+     * ({@link Workspace#requireShown}), so that one answering in the background never takes the user's view.
+     */
+    public static final java.util.Set<String> NEED_THE_NET_SHOWN = java.util.Set.of("startSimulation", "stopSimulation", "fire",
+        "delay", "randomSteps", "goToStep", "importTrace", "setView", "openNet", "newNet", "selectTab", "closeTab", "convertNet",
+        "mergeComponents", "unfoldNet");
+
+    /** {@code tool}, refused first when it is one of {@link #NEED_THE_NET_SHOWN} and its net is not shown. */
+    private static Tool onScreen(Workspace workspace, Tool tool) {
+        if (!NEED_THE_NET_SHOWN.contains(tool.name())) return tool;
+        ToolHandler handler = tool.handler();
+        ToolHandler checked = tool.mark() == ThreadMark.EDT
+            ? args -> {
+                workspace.requireShown(tool.name());
+                return handler.call(args);
+            }
+            : args -> {
+                // without the change-tracking hooks: the tool's own EDT parts run them
+                OnEdt.callStep(() -> {
+                    workspace.requireShown(tool.name());
+                    return null;
+                });
+                return handler.call(args);
+            };
+        return new Tool(tool.name(), tool.group(), tool.description(), tool.inputSchemaJson(), tool.mark(), checked);
+    }
+
     public static String instructions() {
-        return "These tools read and edit the Petri net the user has open in TAPAAL; they always act on the selected tab, "
+        return "These tools read and edit the Petri net the user has open in TAPAAL; they always act on the selected tab "
+            + "(in TAPAAL's chat panel: on the net of your conversation, even while the user looks at another one), "
             + "and every answer starts with the name of the net it acted on. Start with getContext, and call it again "
             + "whenever the user says \"this\", \"here\" or \"the selected ...\", or may have changed things: it also "
             + "reports what the user changed since your last call. To work on another net, open a shipped example or a file "
