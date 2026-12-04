@@ -320,13 +320,132 @@ class AgentChatConversationsTest {
                 assertEquals(new AgentConversation(AgentSetup.CLAUDE_CODE.name(), id), chat.conversationToSave(a));
                 assertNull(chat.conversationToSave(b), "b's conversation never started");
                 assertNull(chat.conversationToSave(unused), "a tab without a conversation");
-                assertTrue(second.panel.openElsewhere.test(id), "b's chat knows the conversation is open in a's");
-                assertFalse(first.panel.openElsewhere.test(id));
+                assertEquals("intro-example.tapn", second.panel.openElsewhere.apply(id), "b's chat knows the conversation is open in a's");
+                assertNull(first.panel.openElsewhere.apply(id));
             });
         } finally {
             prefs.setAgentClient(chosen);
             prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), command);
             if (!endpointWasOn) endpoint.stop();
         }
+    }
+
+    // ---- a conversation saved with a net is reopened by itself ----
+
+    @FunctionalInterface
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    /** Runs {@code test} with Claude Code chosen and the endpoint on; every agent started is the fake {@code behaviour}. */
+    private void withAgents(String behaviour, List<String> started, ThrowingRunnable test) throws Exception {
+        Preferences prefs = Preferences.getInstance();
+        String chosen = prefs.getAgentClient();
+        String claude = prefs.getAgentAcpCommand(AgentSetup.CLAUDE_CODE.name());
+        String codex = prefs.getAgentAcpCommand(AgentSetup.CODEX.name());
+        McpServerController endpoint = McpServerController.getInstance();
+        boolean endpointWasOn = endpoint.isRunning();
+        try {
+            if (!endpointWasOn) endpoint.start(0, "conversations-test-token", new ToolRegistry(), "");
+            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), "claude-test-acp");
+            prefs.setAgentAcpCommand(AgentSetup.CODEX.name(), "codex-test-acp");
+            List<String> agent = fake(behaviour);
+            chat = chat((cmd, folder, handler, secrets) -> {
+                started.add(String.join(" ", cmd));
+                return AcpConnection.start(agent, folder, handler, secrets);
+            });
+            test.run();
+        } finally {
+            prefs.setAgentClient(chosen);
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), claude);
+            prefs.setAgentAcpCommand(AgentSetup.CODEX.name(), codex);
+            if (!endpointWasOn) endpoint.stop();
+        }
+    }
+
+    private static PetriNetTab savedWith(String client, String sessionId) throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        tab.network().setAgentConversation(new AgentConversation(client, sessionId));
+        return tab;
+    }
+
+    private static List<String> texts(AgentChat.Conversation c) {
+        return c.model.items().stream().map(c.model::text).toList();
+    }
+
+    @Test
+    void aSavedConversationIsReopenedTheFirstTimeTheChatShowsItsNetAndNeverWhileHidden() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load", started, () -> {
+            PetriNetTab a = savedWith("CLAUDE_CODE", "saved-a");
+            select(a); // opened while the chat is closed
+            AgentChat.Conversation c = TestTabs.onEdt(chat::current);
+            Thread.sleep(200);
+            assertTrue(started.isEmpty(), "no agent for a net nobody chats about");
+            TestTabs.runOnEdt(chat::show);
+            await("the saved conversation is reopened", () -> "saved-a".equals(c.session.sessionId()) && c.model.state() == ChatModel.State.READY);
+            TestTabs.runOnEdt(() -> {
+                assertTrue(texts(c).contains("What did we do?"), "the history: " + texts(c));
+                assertFalse(texts(c).stream().anyMatch(t -> t.startsWith("Conversation saved with")), "the chosen agent: no note");
+            });
+            assertEquals(1, started.size());
+
+            TestTabs.runOnEdt(() -> {
+                c.panel.newConversation(); // Reset chat
+                assertFalse(c.panel.loadSavedOnce(), "never reopened again in this tab");
+            });
+            await("a new conversation", () -> c.session.sessionId() != null && !"saved-a".equals(c.session.sessionId()));
+        });
+    }
+
+    @Test
+    void aSavedConversationOpenInAnotherTabIsNotReopenedTwice() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load", started, () -> {
+            PetriNetTab first = savedWith("CLAUDE_CODE", "saved-1");
+            PetriNetTab again = savedWith("CLAUDE_CODE", "saved-1"); // the same file, opened twice
+            select(first);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation one = TestTabs.onEdt(chat::current);
+            await("reopened in the first tab", () -> "saved-1".equals(one.session.sessionId()));
+            select(again);
+            TestTabs.runOnEdt(() -> {
+                AgentChat.Conversation two = chat.current();
+                assertNotSame(one, two);
+                assertEquals(List.of("This net's saved conversation is open in tab intro-example.tapn; this tab starts a new conversation."),
+                    texts(two));
+                assertFalse(two.session.isAlive(), "nothing reopened; a new one starts with the first message");
+            });
+        });
+    }
+
+    @Test
+    void aSavedConversationThatCannotBeReopenedGivesANoteAndANewOne() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load-fails", started, () -> {
+            PetriNetTab a = savedWith("CLAUDE_CODE", "gone-1");
+            select(a);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation c = TestTabs.onEdt(chat::current);
+            await("a new conversation", () -> c.session.sessionId() != null && !"gone-1".equals(c.session.sessionId())
+                && c.model.state() == ChatModel.State.READY);
+            TestTabs.runOnEdt(() -> assertEquals(List.of("The conversation saved with intro-example.tapn isn't available on this computer "
+                + "(Claude keeps conversations for 30 days unless cleanupPeriodDays is raised); a new one starts."), texts(c)));
+        });
+    }
+
+    @Test
+    void aConversationSavedWithAnotherAgentIsReopenedWithThatAgent() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load", started, () -> {
+            PetriNetTab a = savedWith("CODEX", "saved-codex");
+            select(a);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation c = TestTabs.onEdt(chat::current);
+            await("reopened", () -> "saved-codex".equals(c.session.sessionId()));
+            assertTrue(started.get(0).contains("codex-test-acp"), "the agent it was saved with: " + started);
+            TestTabs.runOnEdt(() -> assertEquals("Conversation saved with intro-example.tapn (Codex CLI).", texts(c).get(0)));
+        });
     }
 }

@@ -166,121 +166,6 @@ class AgentChatPanelTest {
         return new AgentChatPanel.Saved(client, id, "net.tapn");
     }
 
-    @Test
-    void aStoredConversationIsOfferedAndNothingStartsByItself() throws Exception {
-        Preferences prefs = Preferences.getInstance();
-        String chosen = prefs.getAgentClient();
-        try {
-            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
-            onEdt(() -> {
-                ChatModel model = new ChatModel();
-                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler, secrets) -> {
-                    throw new AssertionError("started " + command);
-                });
-                AgentChatPanel panel = new AgentChatPanel(model, session);
-                Object[] selected = {"plain net"};
-                panel.selectedNet = () -> selected[0];
-                panel.savedConversationOf = net -> net.equals("saved net") ? saved(AgentSetup.CLAUDE_CODE, "s-1")
-                    : net.equals("codex net") ? saved(AgentSetup.CODEX, "s-2") : null;
-                panel.updateContinueRow();
-                assertFalse(panel.continueRow.isVisible(), "a net without a stored conversation");
-
-                selected[0] = "saved net";
-                panel.startIfNeeded(false); // Open AI agent: the stored conversation is offered instead of a new one
-                assertFalse(session.isAlive());
-                assertTrue(panel.continueRow.isVisible());
-                assertEquals("Conversation saved with net.tapn", panel.continueLabel.getText());
-                assertEquals("Continue", panel.continueButton.getText());
-
-                selected[0] = "codex net";
-                panel.updateContinueRow();
-                assertEquals("Conversation saved with net.tapn (with Codex CLI)", panel.continueLabel.getText(),
-                    "it says which agent it needs");
-                assertTrue(panel.continueButton.getToolTipText().contains("with Codex CLI instead of Claude Code"));
-
-                selected[0] = "plain net";
-                panel.updateContinueRow();
-                assertFalse(panel.continueRow.isVisible());
-            });
-        } finally {
-            prefs.setAgentClient(chosen);
-        }
-    }
-
-    @Test
-    void aStoredConversationOpenInAnotherTabsChatCannotBeContinuedHereToo() throws Exception {
-        Preferences prefs = Preferences.getInstance();
-        String chosen = prefs.getAgentClient();
-        try {
-            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
-            onEdt(() -> {
-                ChatModel model = new ChatModel();
-                AcpSession session = new AcpSession(model, Runnable::run, (command, folder, handler, secrets) -> {
-                    throw new AssertionError("started " + command);
-                });
-                AgentChatPanel panel = new AgentChatPanel(model, session, "PanelTestKey0123456789");
-                panel.selectedNet = () -> "the same file, opened again";
-                panel.savedConversationOf = net -> saved(AgentSetup.CLAUDE_CODE, "s-1");
-                panel.openElsewhere = id -> id.equals("s-1");
-                panel.updateContinueRow();
-                assertTrue(panel.continueRow.isVisible());
-                assertEquals("Conversation saved with net.tapn is open in another tab's chat", panel.continueLabel.getText());
-                assertFalse(panel.continueButton.isVisible(), "two agents must never share one conversation");
-                panel.continueSaved();
-                assertFalse(session.isAlive(), "nothing started");
-
-                panel.openElsewhere = id -> false; // that tab closed
-                panel.updateContinueRow();
-                assertEquals("Conversation saved with net.tapn", panel.continueLabel.getText());
-                assertTrue(panel.continueButton.isVisible());
-            });
-        } finally {
-            prefs.setAgentClient(chosen);
-        }
-    }
-
-    @Test
-    void theRowHidesWhileATurnRunsAndOnceTheStoredConversationIsOpen() throws Exception {
-        java.nio.file.Path log = java.nio.file.Files.createTempFile("tapaal-fake-agent", ".jsonl");
-        ChatModel model = new ChatModel();
-        AcpSession[] session = new AcpSession[1];
-        AgentChatPanel[] panel = new AgentChatPanel[1];
-        String[] stored = {"saved-1"};
-        try {
-            onEdt(() -> {
-                session[0] = new AcpSession(model, SwingUtilities::invokeLater);
-                panel[0] = new AgentChatPanel(model, session[0]);
-                panel[0].selectedNet = () -> "net";
-                panel[0].savedConversationOf = net -> saved(AgentSetup.CLAUDE_CODE, stored[0]);
-            });
-            List<String> command = net.tapaal.mcp.acp.FakeAcpAgent.command("load-slow", log);
-            onEdt(() -> session[0].start(new AcpSession.Launch(command, log.getParent().toFile(), "Claude Code", null, "", true),
-                new AcpSession.Load("saved-1", "net.tapn")));
-            awaitOnEdt("the conversation reopened", () -> model.state() == ChatModel.State.READY);
-            onEdt(() -> {
-                panel[0].updateContinueRow();
-                assertFalse(panel[0].continueRow.isVisible(), "the stored conversation is the open one");
-                stored[0] = "saved-2";
-                panel[0].updateContinueRow();
-                assertTrue(panel[0].continueRow.isVisible(), "another conversation is stored with the net");
-                assertTrue(session[0].prompt("go on"));
-                panel[0].updateContinueRow();
-                assertFalse(panel[0].continueRow.isVisible(), "hidden while the agent has the turn");
-                session[0].cancel();
-            });
-            awaitOnEdt("the turn ended", () -> !session[0].isTurnRunning());
-            onEdt(() -> {
-                panel[0].updateContinueRow();
-                assertTrue(panel[0].continueRow.isVisible());
-            });
-        } finally {
-            onEdt(() -> {
-                if (session[0] != null) session[0].close();
-            });
-            java.nio.file.Files.deleteIfExists(log);
-        }
-    }
-
     private static void awaitOnEdt(String what, java.util.function.BooleanSupplier condition) throws Exception {
         long end = System.currentTimeMillis() + 30_000;
         boolean[] met = {false};
@@ -293,7 +178,7 @@ class AgentChatPanelTest {
     }
 
     @Test
-    void continueStartsTheStoredOnesAgentWhoseConversationOnlyItsOwnSettingsEnd() throws Exception {
+    void aSavedConversationIsReopenedWithItsOwnAgentWhoseConversationOnlyItsOwnSettingsEnd() throws Exception {
         Preferences prefs = Preferences.getInstance();
         String chosen = prefs.getAgentClient();
         String codexCommand = prefs.getAgentAcpCommand(AgentSetup.CODEX.name());
@@ -318,14 +203,15 @@ class AgentChatPanelTest {
                 panel[0] = new AgentChatPanel(model, session[0]);
                 panel[0].selectedNet = () -> "net";
                 panel[0].savedConversationOf = net -> saved(AgentSetup.CODEX, "s-1");
-                model.addUserMessage("an earlier conversation");
-                panel[0].continueSaved();
+                assertTrue(panel[0].loadSavedOnce(), "never started: the saved conversation is reopened");
+                assertFalse(panel[0].loadSavedOnce(), "once");
             });
             awaitOnEdt("the conversation reopened", () -> model.state() == ChatModel.State.READY && "s-1".equals(session[0].sessionId()));
             assertEquals(1, started.size(), started.toString());
             assertTrue(started.get(0).contains("codex-test-acp"), "the stored conversation's agent, not the chosen one: " + started);
             onEdt(() -> {
-                assertEquals("What did we do?", model.text(model.items().get(0)), "the earlier conversation was ended");
+                assertEquals("Conversation saved with net.tapn (Codex CLI).", model.text(model.items().get(0)), "the agent it needs");
+                assertEquals("What did we do?", model.text(model.items().get(1)), "then the history");
 
                 // Settings that are not the continued agent's leave it running.
                 panel[0].settingsChanged(true);

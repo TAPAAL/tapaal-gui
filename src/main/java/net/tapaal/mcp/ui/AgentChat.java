@@ -25,7 +25,7 @@ import pipe.gui.petrinet.PetriNetTab;
 
 /**
  * The AI agent chat: one conversation per net tab. Each conversation is its own Agent Client Protocol agent
- * ({@link AcpSession}) of the agent chosen in Connect an AI agent, started on its first message (or Continue, or Open AI
+ * ({@link AcpSession}) of the agent chosen in Connect an AI agent, started on its first message (or when the chat first shows a net saved with a conversation, or Open AI
  * agent while it is shown), and ended when its tab closes, when the agent, its command or the endpoint changes, or when
  * TAPAAL exits. A conversation reaches TAPAAL through its own endpoint address ({@code /mcp/c/<key>}), so its tools act
  * only on its own tab ({@link ConversationTabs}), also while the user looks at another one; a net its tools open gets a
@@ -37,8 +37,8 @@ import pipe.gui.petrinet.PetriNetTab;
  * and shown, the area also shows the selected net's highlights, which are otherwise shown right of the net's canvas.
  * Closing the chat only hides it. While a conversation that is not shown answers, its tabs' titles are marked. The
  * transcript is never saved by TAPAAL: when the user saves a net, only the id of its conversation is stored in it
- * ({@link PetriNetTab#openAgentConversation}), and the chat offers to continue it (session/load) when that net is
- * selected again. Call on the EDT.
+ * ({@link PetriNetTab#openAgentConversation}), and the chat reopens it (session/load) the first time it shows that
+ * net's tab again. Call on the EDT.
  */
 public final class AgentChat {
     private static AgentChat instance;
@@ -186,7 +186,8 @@ public final class AgentChat {
         panel.onToggleDock = this::toggleDocked;
         panel.setDocked(docked());
         panel.selectedNet = () -> netOf(c);
-        panel.openElsewhere = id -> conversations.stream().anyMatch(o -> o != c && id.equals(o.session.sessionIdOrPendingLoad()));
+        panel.openElsewhere = id -> conversations.stream().filter(o -> o != c && id.equals(o.session.sessionIdOrPendingLoad()))
+            .map(o -> netOf(o) == null ? "(no net)" : netOf(o).getTabTitle()).findFirst().orElse(null);
         model.addListener(() -> turnMayHaveChanged(c));
         ConversationTabs.register(key);
         conversations.add(c);
@@ -263,7 +264,7 @@ public final class AgentChat {
         area.selectChat();
         raiseWindow();
         panel().relinkIfNetChanged();
-        panel().updateContinueRow();
+        panel().loadSavedOnce(); // the conversation saved with the net, the first time it is shown
         updateBusy();
     }
 
@@ -293,7 +294,7 @@ public final class AgentChat {
         place();
         if (shown) {
             panel().relinkIfNetChanged();
-            panel().updateContinueRow();
+            panel().loadSavedOnce();
         }
         updateBusy();
     }
@@ -354,13 +355,11 @@ public final class AgentChat {
     }
 
     /**
-     * For the user's Save of {@code tab}: its conversation, if the agent can reopen it, to be stored in the saved net. The
-     * Continue row is updated after the save, as the net then holds this conversation.
+     * For the user's Save of {@code tab}: its conversation, if the agent can reopen it, to be stored in the saved net.
      */
     dk.aau.cs.model.tapn.TimedArcPetriNetNetwork.AgentConversation conversationToSave(PetriNetTab tab) {
         Conversation c = conversationOf(tab);
         var open = c == null ? null : c.panel.openConversation();
-        if (open != null) SwingUtilities.invokeLater(c.panel::updateContinueRow);
         return open;
     }
 

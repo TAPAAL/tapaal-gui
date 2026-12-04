@@ -196,7 +196,8 @@ call (`OnEdt.conversation()`, a ThreadLocal like the hooks) goes along to every 
 ### One conversation per net
 
 `AgentChat` keeps one `Conversation` per tab: a random 32-character key, a `ChatModel`, an `AcpSession` (its own agent
-process, started on the first message, Continue, or Open AI agent while shown) and an `AgentChatPanel`; it shows the
+process, started on the first message, when the chat first shows a net saved with a conversation, or Open AI agent
+while shown) and an `AgentChatPanel`; it shows the
 selected tab's. The agent gets the endpoint as `http://127.0.0.1:<port>/mcp/c/<key>`. `ConversationTabs` (EDT only)
 holds each key's tab, fixed for the conversation's life. `GuiWorkspace.selectedTab()` returns, for a call with a
 registered key, that conversation's tab ("The net of this conversation (…) was closed" once it closed), and otherwise
@@ -258,12 +259,15 @@ The `.tapn` root may carry `agentConversation="<session id>"` and `agentClient="
 `TimedArcPetriNetNetwork.agentConversation()` (not an undo step, not a change of the net). They are written only by the
 user's Save (`TimedArcPetriNetNetworkWriter.setWriteAgentConversation`, set in `PetriNetTab.writeNetToFile`), never in
 `getModel`'s XML or engine input, and read by `TapnXmlLoader` only when the id is at most 200 of `[A-Za-z0-9._:-]` and
-the client a constant name; `AgentChatPanel` then offers Continue only for a known agent that runs in the chat.
+the client a constant name; the chat reopens it only for a known agent that runs in the chat.
 `PetriNetTab.saveNet` asks the static hook `PetriNetTab.openAgentConversation` (a function of the tab), set by
 `AgentChat` when the chat is first opened, for that tab's conversation; it answers only when
-`AcpSession.canLoadSession()` holds, and otherwise an id stored earlier stays. The Continue row of a tab whose stored
-conversation is open in another tab's conversation says so and has no button, so two agent processes never share one
-session. Older TAPAAL versions ignore the attributes.
+`AcpSession.canLoadSession()` holds, and otherwise an id stored earlier stays. `AgentChatPanel.loadSavedOnce` reopens
+the stored conversation in the tab's conversation the first time the chat shows that tab (`AgentChat.show` and
+`selectedTabChanged`, and before Open AI agent starts an agent), once, and only while the conversation has never
+started; Reset chat ends that chance. A stored id that another tab's conversation has open or is reopening
+(`AcpSession.sessionIdOrPendingLoad`) is not loaded again, so two agent processes never share one session; a note
+says so. A load that fails gives a short INFO note (the agent's reason is its detail) and a new session. Older TAPAAL versions ignore the attributes.
 
 ### No writes to the user's files
 

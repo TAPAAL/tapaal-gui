@@ -110,7 +110,7 @@ final class AgentChatPanel extends JPanel {
     /** The agent's name and state's tooltip: what the links do, how the conversation is kept, how to close. */
     static final String ABOUT = "<html>Element names in blue are links: click one to select and show that element in the net.<br>"
         + "Each net has its own conversation, which TAPAAL shows until you start a new one (Reset chat), close the net or<br>"
-        + "quit TAPAAL. Saving a net stores only the conversation's id in it, so that you can continue the conversation<br>"
+        + "quit TAPAAL. Saving a net stores only the conversation's id in it, and the chat reopens the conversation<br>"
         + "when you open the net again.<br>"
         + "Close, Escape or typing exit close this panel; the agent and the conversation stay until you open it again.</html>";
 
@@ -131,7 +131,7 @@ final class AgentChatPanel extends JPanel {
     private String startedFor;
     /** The agent last started, or null. */
     private AgentSetup startedAgent;
-    /** The agent started for Continue when it is not the chosen one (its settings, not the chosen agent's, apply); else null. */
+    /** The agent started to reopen a saved conversation when it is not the chosen one (its settings, not the chosen agent's, apply); else null. */
     private AgentSetup continuedAgent;
 
     /**
@@ -146,12 +146,10 @@ final class AgentChatPanel extends JPanel {
 
     /** The conversation stored with the selected net, if any; replaced in tests. */
     Function<Object, Saved> savedConversationOf = AgentChatPanel::savedConversation;
-    /** Whether the conversation with this id is open in another net's chat (then it cannot be continued here too). */
-    Predicate<String> openElsewhere = id -> false;
-    /** "Conversation saved with <net>" and Continue: shown while the selected net has a conversation that is not the open one. */
-    final JPanel continueRow = new JPanel(new BorderLayout(6, 0));
-    final JLabel continueLabel = new JLabel();
-    final JButton continueButton = new JButton("Continue");
+    /** The tab whose chat has the conversation with this id open or reopening, or null (then it can be reopened here). */
+    Function<String, String> openElsewhere = id -> null;
+    /** Whether this conversation has tried to reopen the conversation saved with its net, or has started otherwise. */
+    private boolean loadTried;
     private String lastProblem;
     private boolean refreshPending;
 
@@ -332,18 +330,8 @@ final class AgentChatPanel extends JPanel {
         south.add(aboveInput, BorderLayout.NORTH);
         south.add(inputPanel, BorderLayout.CENTER);
 
-        // Under the header: the conversation saved with the selected net, and Continue.
-        continueLabel.putClientProperty("html.disable", Boolean.TRUE);
-        continueButton.putClientProperty("JComponent.sizeVariant", "small");
-        continueButton.setMargin(new java.awt.Insets(2, 8, 2, 8));
-        continueButton.addActionListener(e -> continueSaved());
-        continueRow.setBorder(BorderFactory.createEmptyBorder(0, 10, 6, 10));
-        continueRow.add(continueLabel, BorderLayout.CENTER);
-        continueRow.add(continueButton, BorderLayout.EAST);
-        continueRow.setVisible(false);
         JPanel north = new JPanel(new BorderLayout());
         north.add(header, BorderLayout.NORTH);
-        north.add(continueRow, BorderLayout.SOUTH);
 
         add(north, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
@@ -401,33 +389,39 @@ final class AgentChatPanel extends JPanel {
 
     /**
      * Starts the agent unless it runs. Without {@code evenAfterError} an agent that failed is not started again (the
-     * user sends a message or starts a new conversation for that), and none starts while the selected net has a stored
-     * conversation, which the user may continue instead.
+     * user sends a message or starts a new conversation for that).
      */
     void startIfNeeded(boolean evenAfterError) {
         if (session.isAlive()) return;
         // An agent that failed starts again only when asked to, or when its settings changed since.
         if (!evenAfterError && model.state() == ChatModel.State.ERROR && settingsKey().equals(startedFor)) return;
-        if (!evenAfterError && savedConversationOf.apply(selectedNet.get()) != null) {
-            refresh();
-            return;
-        }
+        if (loadSavedOnce()) return;
         start(AgentSetup.chosen(), null);
     }
 
     /**
-     * Continue: ends the open conversation, as Reset chat does, and starts the agent the selected net's conversation
-     * ran with (for this start, whichever agent is chosen), reopening that conversation.
+     * The chat is shown with this conversation for the first time, or about to start it: when it has never started and
+     * its net was saved with a conversation, reopens that one (session/load) with the agent it ran with, once. Not when
+     * that conversation is open in another tab's chat (the same file opened twice): two agents never share one, so a
+     * note says so and this tab starts a new one. Whether it started reopening.
      */
-    void continueSaved() {
+    boolean loadSavedOnce() {
+        if (loadTried || session.isAlive()) return false;
         Saved saved = savedConversationOf.apply(selectedNet.get());
-        if (saved == null || session.isTurnRunning() || openElsewhere.test(saved.sessionId())) return;
-        lastProblem = null;
-        session.close();
-        model.clear();
+        if (saved == null) return false;
+        loadTried = true;
+        String elsewhere = openElsewhere.apply(saved.sessionId());
+        if (elsewhere != null) {
+            model.addNote(ChatModel.Note.Level.INFO, "This net's saved conversation is open in tab " + elsewhere
+                + "; this tab starts a new conversation.", null);
+            return false;
+        }
+        if (saved.client() != AgentSetup.chosen()) {
+            model.addNote(ChatModel.Note.Level.INFO, "Conversation saved with " + saved.netName() + " (" + saved.client() + ").", null);
+        }
         start(saved.client(), new AcpSession.Load(saved.sessionId(), saved.netName()));
-        refresh();
-        focusInput();
+        if (lastProblem != null) loadTried = false; // it could not start (the note says why): it tries again when asked
+        return true;
     }
 
     /** Starts {@code agent}, reopening the conversation {@code load} unless it is null, or says why it cannot start. */
@@ -450,6 +444,7 @@ final class AgentChatPanel extends JPanel {
             return;
         }
         lastProblem = null;
+        loadTried = true; // a conversation that has started never reopens a saved one
         Preferences prefs = Preferences.getInstance();
         startedFor = settingsKey(agent);
         startedAgent = agent;
@@ -479,33 +474,6 @@ final class AgentChatPanel extends JPanel {
             return client.runsInChat() ? new Saved(client, c.sessionId(), tab.getTabTitle()) : null;
         } catch (IllegalArgumentException unknown) {
             return null;
-        }
-    }
-
-    /**
-     * Shows "Conversation saved with <net>" and Continue while the selected net has a stored conversation that is not
-     * the open one and the agent has no turn; it says which agent it needs when another one is chosen.
-     */
-    void updateContinueRow() {
-        Saved saved = savedConversationOf.apply(selectedNet.get());
-        boolean show = saved != null && !session.isTurnRunning() && !saved.sessionId().equals(session.sessionId());
-        if (show) {
-            AgentSetup chosen = AgentSetup.chosen();
-            // Two agents must never share one conversation: one open in another net's chat (the same file opened twice) stays there.
-            boolean elsewhere = openElsewhere.test(saved.sessionId());
-            String text = "Conversation saved with " + saved.netName() + (elsewhere ? " is open in another tab's chat" : "");
-            if (saved.client() != chosen && !elsewhere) text += " (with " + saved.client() + ")";
-            continueLabel.setText(text);
-            continueLabel.setToolTipText(plainTip(text));
-            continueButton.setVisible(!elsewhere);
-            continueButton.setToolTipText(saved.client() != chosen
-                ? "End this conversation and continue the saved one, with " + saved.client() + " instead of " + chosen
-                : "End this conversation and continue the one saved with the net");
-        }
-        if (continueRow.isVisible() != show) {
-            continueRow.setVisible(show);
-            revalidate();
-            repaint();
         }
     }
 
@@ -644,8 +612,10 @@ final class AgentChatPanel extends JPanel {
         return dockButton.getText();
     }
 
-    private void newConversation() {
+    /** Reset chat. */
+    void newConversation() {
         lastProblem = null;
+        loadTried = true; // a new conversation: the saved one is never reopened in this tab
         ConversationTabs.restarted(conversationKey); // its getContext starts afresh
         if (session.isAlive() && settingsKey().equals(startedFor)) {
             session.newConversation();
@@ -750,7 +720,6 @@ final class AgentChatPanel extends JPanel {
         transcript.repaint();
         // Follow the conversation, unless the user scrolled up to read.
         if (atBottom) SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum()));
-        updateContinueRow();
     }
 
     /** Looks ids up in the selected net from now on (once each), and remembers which net that is. */

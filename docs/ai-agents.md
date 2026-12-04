@@ -147,7 +147,7 @@ Using the chat:
   message.
 - **Reset chat** starts a new conversation with the same agent; the old one is not kept.
 - TAPAAL never saves the conversation itself. When you save a net, only the conversation's **id** is stored in it, so
-  that you can continue the conversation later (see below).
+  that the conversation reopens when you open the net again (see below).
 - The agent may show a **plan** above the input, and may ask you to allow an action with buttons in the conversation.
 
 **Docked or floating.** By default the chat is docked at the right of the net tabs. Drag its left edge to change its
@@ -164,7 +164,8 @@ the agent, its command, the port or the token.
 
 Each tab has its own conversation, with its own agent, and the conversation works only on its own net. The chat
 shows the conversation of the selected tab; selecting another tab shows that tab's conversation. A conversation's
-agent starts with its first message (or Continue, or Open AI agent while the conversation is shown), so a net you
+agent starts with its first message, when the chat first shows a net saved with a conversation, or with Open AI agent
+while the conversation is shown, so a net you
 never chat about costs nothing.
 
 - **The agent works on its own net.** A conversation's tools act on its net even while you look at another tab. If you
@@ -192,23 +193,25 @@ never chat about costs nothing.
 ### Continuing a conversation later
 
 When you save a net (Save or Save As) while that net has a conversation in the chat panel, TAPAAL stores the id of
-the net's own conversation in the `.tapn` file, replacing an id stored there earlier. Only a conversation in which the agent has
-answered at least once (or one that was continued) counts. If no such conversation is open, an id already in the net
-is kept. The agent itself never saves a file; only your Save writes the id.
+the net's own conversation in the `.tapn` file, replacing an id stored there earlier. Only a conversation in which the
+agent has answered at least once (or one that was reopened) counts. If no such conversation is open, an id already in
+the net is kept. The agent itself never saves a file; only your Save writes the id.
 
-When you open that net again, nothing starts by itself. With the net selected, the chat panel shows **"Conversation
-saved with *net*"** and a **Continue** button. Continue ends the net's open conversation, as Reset chat does, starts
-the agent and asks it to reopen the saved conversation (ACP `session/load`). If that conversation is already open in
-another tab's chat (the same file opened twice), the row says so and has no Continue button, as two agents must never
-share one conversation. The agent then has its full context again,
-and the chat shows the whole conversation, as the agent replays it. If the id was saved with another agent than the one
-chosen in Tools > Connect an AI agent, the row says which, and Continue uses that agent for this conversation.
+When you open that net again, nothing starts until the chat shows it. The first time the chat panel shows that net's
+tab (you select the tab while the chat is open, you open the chat on it, or the agent opened the net), its
+conversation reopens by itself (ACP `session/load`): the agent has its full context again, and the chat shows the
+whole conversation as the agent replays it. A message you type meanwhile follows the history. This happens once per
+tab: after Reset chat the tab keeps its new conversation.
 
+- If the id was saved with another agent than the one chosen in Tools > Connect an AI agent, that agent reopens it,
+  and a note says which ("Conversation saved with *net* (Codex CLI)").
+- If the same conversation is already open in another tab (the same file opened twice), it is not reopened again, as
+  two agents must never share one conversation: a note says so, and this tab starts a new conversation.
 - The conversation itself stays in the agent's own store **on this computer**. On another computer, or for another
   user, the id cannot be reopened.
 - Only agents that can reopen conversations (Claude Code through claude-agent-acp can) get their ids stored.
-- If the conversation cannot be reopened, or the agent takes more than 10 minutes to reopen it, the chat says why and
-  starts a new one. Steps of a turn that was cut off when you left the conversation are shown as not finished.
+- If the conversation cannot be reopened (on another computer, after it expired, or with an agent that cannot reopen
+  conversations), or the agent takes more than 10 minutes to reopen it, a short note says so and a new one starts. Steps of a turn that was cut off when you left the conversation are shown as not finished.
 - Claude Code deletes conversations after `cleanupPeriodDays`, 30 days by default. To keep them longer, raise it in
   `~/.claude/settings.json`, for example `{"cleanupPeriodDays": 3650}`. Do not set it to 0, which keeps none.
 

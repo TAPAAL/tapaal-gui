@@ -511,9 +511,11 @@ public final class AcpSession {
      */
     private void notRestored(Load load, String reason, boolean mayHaveExpired) {
         resetSession();
-        model.addNote(Note.Level.WARNING, "The conversation saved with " + load.savedWith() + " could not be restored: "
-            + reason + "." + (mayHaveExpired ? " Claude keeps conversations for 30 days unless cleanupPeriodDays in "
-                + "~/.claude/settings.json is raised." : "") + " A new conversation is started.", null);
+        model.addNote(Note.Level.INFO, mayHaveExpired
+            ? "The conversation saved with " + load.savedWith() + " isn't available on this computer (Claude keeps conversations "
+                + "for 30 days unless cleanupPeriodDays is raised); a new one starts."
+            : "The conversation saved with " + load.savedWith() + " can't be reopened (" + reason + "); a new one starts.",
+            mayHaveExpired ? reason : null);
         if (queuedPrompt != null) model.addUserMessage(queuedPrompt); // a message typed meanwhile goes to the new one
         newSession();
     }

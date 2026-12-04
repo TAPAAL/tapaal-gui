@@ -499,8 +499,10 @@ class AcpSessionTest {
         assertEquals(1, notes.size(), on(this::transcript));
         assertEquals(1, on(() -> model.items().size()), "the replayed history is dropped: " + on(this::transcript));
         String note = on(() -> model.text(notes.get(0)));
-        assertTrue(note.startsWith("The conversation saved with net.tapn could not be restored: Resource not found: gone-1."), note);
-        assertTrue(note.contains("cleanupPeriodDays in ~/.claude/settings.json") && note.endsWith("A new conversation is started."), note);
+        assertEquals("The conversation saved with net.tapn isn't available on this computer (Claude keeps conversations for 30 days "
+            + "unless cleanupPeriodDays is raised); a new one starts.", note);
+        assertEquals(Note.Level.INFO, notes.get(0).level(), "said softly: files from other computers have this");
+        assertTrue(on(() -> model.detail(notes.get(0))).contains("Resource not found: gone-1"), "the agent's reason is the detail");
     }
 
     @Test
@@ -511,8 +513,8 @@ class AcpSessionTest {
         assertFalse(on(session::canLoadSession), "its conversation id is not worth keeping");
         List<Note> notes = items(Note.class);
         assertEquals(1, notes.size(), on(this::transcript));
-        assertEquals("The conversation saved with net.tapn could not be restored: the agent cannot reopen conversations. "
-            + "A new conversation is started.", on(() -> model.text(notes.get(0))));
+        assertEquals("The conversation saved with net.tapn can't be reopened (the agent cannot reopen conversations); a new one "
+            + "starts.", on(() -> model.text(notes.get(0))));
     }
 
     @Test
@@ -538,7 +540,7 @@ class AcpSessionTest {
         List<Note> notes = items(Note.class);
         assertEquals(2, notes.size(), on(this::transcript));
         assertTrue(on(() -> model.text(notes.get(0))).startsWith("This agent cannot be handed TAPAAL's endpoint"));
-        assertTrue(on(() -> model.text(notes.get(1))).startsWith("The conversation saved with net.tapn could not be restored"));
+        assertTrue(on(() -> model.text(notes.get(1))).startsWith("The conversation saved with net.tapn can't be reopened"));
     }
 
     @Test
@@ -579,8 +581,8 @@ class AcpSessionTest {
         assertTrue(on(session::isAlive), "the agent was not stopped");
         List<Note> notes = items(Note.class);
         assertEquals(1, notes.size(), on(this::transcript));
-        assertEquals("The conversation saved with net.tapn could not be restored: the agent did not reopen it within 1 seconds. "
-            + "A new conversation is started.", on(() -> model.text(notes.get(0))));
+        assertEquals("The conversation saved with net.tapn can't be reopened (the agent did not reopen it within 1 seconds); a new "
+            + "one starts.", on(() -> model.text(notes.get(0))));
     }
 
     @Test
