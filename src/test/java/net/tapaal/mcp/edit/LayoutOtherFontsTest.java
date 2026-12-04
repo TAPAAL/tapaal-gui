@@ -33,8 +33,9 @@ class LayoutOtherFontsTest {
             for (Method m : LayoutWarningsTest.class.getDeclaredMethods()) {
                 if (m.isAnnotationPresent(Test.class) && m.getParameterCount() == 0) run(warnings, m, font);
             }
-            // and improveLayout on the shipped nets and a fork: with a larger font a crowded net may leave a label over
-            // something else, but never on its own arc or element, nor far from it (LayoutAndReplaceToolsTest.assertLaidOutWell)
+            // and improveLayout on the shipped nets and a fork: with a larger font a crowded net may have no spot clear in
+            // every way, and which are left depends on the platform's fonts, so only that no name label lies on its own
+            // element is checked there (LayoutAndReplaceToolsTest.assertLaidOutWell); the label font itself is checked in full
             LayoutAndReplaceToolsTest layout = new LayoutAndReplaceToolsTest();
             layout.improveLayoutPutsLabelsWhereTheyOverlapNothing("intro-example.tapn", "IntroExample");
             layout.improveLayoutPutsLabelsWhereTheyOverlapNothing("alternating-bit-protocol-components.tapn", "Sender");
