@@ -1438,14 +1438,16 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     }
 
     /**
-     * Marks the tab of {@code tab} (● before its title, not part of the title) while its AI agent chat conversation answers
-     * in the background, or unmarks it.
+     * Marks the tab of {@code tab} (a blinking red ● before its title, not part of the title) while its AI agent chat
+     * conversation answers in the background, or unmarks it.
      */
     public void setAgentBusy(PetriNetTab tab, boolean busy) {
         tab.putClientProperty(TabComponent.AGENT_BUSY, busy ? Boolean.TRUE : null);
         int index = appTab.indexOfComponent(tab);
         Component header = index < 0 ? null : appTab.getTabComponentAt(index);
-        if (header != null) {
+        if (header instanceof TabComponent marked) {
+            marked.updateAgentBusy();
+        } else if (header != null) {
             header.revalidate();
             header.repaint();
         }
