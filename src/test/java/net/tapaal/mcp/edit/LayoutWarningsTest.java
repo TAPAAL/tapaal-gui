@@ -171,12 +171,13 @@ class LayoutWarningsTest {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
             // Crowded has Overhead right above it, so its label goes below it; Free's goes above, as improveLayout puts
-            // it; Kept's stays where the call puts it.
+            // it; Kept's stays where the call puts it: right of it, 10 pixels away whatever the font's width
+            int keptX = 30 + 10 + LayoutWarnings.textSize(new pipe.gui.petrinet.graphicElements.NameLabel("Kept")).width - 1;
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Crowded\", \"x\": 2000, \"y\": 600},"
                 + "{\"op\": \"addTransition\", \"name\": \"Overhead\", \"x\": 2000, \"y\": 555},"
                 + "{\"op\": \"addPlace\", \"name\": \"Free\", \"x\": 2300, \"y\": 600},"
                 + "{\"op\": \"addPlace\", \"name\": \"Kept\", \"x\": 2600, \"y\": 600},"
-                + "{\"op\": \"update\", \"target\": \"Kept\", \"nameOffsetX\": 60, \"nameOffsetY\": 20}]}");
+                + "{\"op\": \"update\", \"target\": \"Kept\", \"nameOffsetX\": " + keptX + ", \"nameOffsetY\": 20}]}");
             assertFalse(text.contains("Layout warnings"), text);
             PlaceTransitionObject crowded = template(tab).guiModel().getPlaceByName("Crowded");
             assertEquals(crowded.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, LayoutWarnings.nameLabel(crowded).y, "below Crowded");
@@ -184,7 +185,7 @@ class LayoutWarningsTest {
             Rectangle above = LayoutWarnings.nameLabel(free);
             assertEquals(free.getOriginalY() - LayeredLayout.LABEL_GAP, above.y + above.height, "above Free: " + above);
             PlaceTransitionObject kept = template(tab).guiModel().getPlaceByName("Kept");
-            assertEquals(List.of(60, 20), List.of(kept.getNameOffsetX(), kept.getNameOffsetY()), "Kept's label where the call put it");
+            assertEquals(List.of(keptX, 20), List.of(kept.getNameOffsetX(), kept.getNameOffsetY()), "Kept's label where the call put it");
 
             // one undo takes the elements and their labels away
             tab.getUndoManager().undo();
@@ -199,13 +200,15 @@ class LayoutWarningsTest {
         Grid.enableGrid();
         try {
             TestTabs.runOnEdt(() -> {
-                // the grid (at 15, as TAPAAL starts) puts a label above an element touching it or 15 away: 15 it is
+                // the grid (at 15, as TAPAAL starts) puts a label above an element touching it or about 15 away (with
+                // these fonts' heights; 15 with Dialog at 10): the further one
                 String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Gridded\", \"x\": 2010, \"y\": 900}]}");
                 assertFalse(text.contains("Layout warnings"), text);
                 PlaceTransitionObject gridded = template(tab).guiModel().getPlaceByName("Gridded");
                 Rectangle label = LayoutWarnings.nameLabel(gridded);
-                assertEquals(gridded.getOriginalY() - 15, label.y + label.height, "above Gridded: " + label);
-                assertEquals(15.0, LayoutWarnings.gap(label, gridded));
+                assertTrue(label.y + label.height <= gridded.getOriginalY(), "above Gridded: " + label);
+                double gap = LayoutWarnings.gap(label, gridded);
+                assertTrue(gap >= LayoutWarnings.LABEL_TOUCH && gap <= LayoutWarnings.LABEL_FAR, "a few pixels above: " + gap);
             });
         } finally {
             if (!grid) Grid.disableGrid();
@@ -221,13 +224,16 @@ class LayoutWarningsTest {
                 + "{\"op\": \"addTransition\", \"name\": \"South\", \"x\": 2000, \"y\": 1500},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"North\", \"to\": \"South\", \"interval\": \"[2,5]\", \"as\": \"down\"},"
                 + "{\"op\": \"update\", \"target\": \"down\", \"nameOffsetX\": -40}]}");
-            assertTrue(text.contains("  Label of the arc North -> South is far from its arc (41 px): put it beside the arc's middle "
+            Arc arc = arc(tab, "North", "South");
+            long away = Math.round(LayoutWarnings.distance(LayoutWarnings.path(arc), LayoutWarnings.arcLabel(arc)));
+            assertTrue(away > LayoutWarnings.ARC_LABEL_FAR, "far: " + away);
+            assertTrue(text.contains("  Label of the arc North -> South is far from its arc (" + away + " px): put it beside the arc's middle "
                 + "(nameOffsetX/nameOffsetY).\n"), text);
             assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of") || l.startsWith("  Name label of")).count(), text);
 
-            // 6 pixels left of it
-            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "North", "South"))
-                + "\", \"nameOffsetX\": -5}]}");
+            // its text 6 pixels left of it
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc)
+                + "\", \"nameOffsetX\": " + textLeftOf(arc, 2015, 6) + "}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
     }
@@ -291,7 +297,19 @@ class LayoutWarningsTest {
                 + "{\"op\": \"addTransition\", \"name\": \"East\", \"x\": 2400, \"y\": 900},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"West\", \"to\": \"East\", \"interval\": \"[2,5]\", \"as\": \"level\"},"
                 + "{\"op\": \"update\", \"target\": \"level\", \"nameOffsetX\": 0, \"nameOffsetY\": 0}]}");
-            assertTrue(level.contains("  Label of the arc West -> East touches its arc: move it a few pixels away (nameOffsetX/nameOffsetY).\n"), level);
+            // (with Dialog at 10, the feet of the brackets end 0.4 pixels above the line; other fonts' text reaches higher
+            // or lower, down across the line)
+            Arc levelArc = arc(tab, "West", "East");
+            List<Point2D.Double> levelPath = LayoutWarnings.path(levelArc);
+            Rectangle levelLabel = LayoutWarnings.arcLabel(levelArc);
+            String expected = LayoutWarnings.crossesOwnArc(levelArc.getNameLabel(), levelPath, levelLabel)
+                ? "  Label of the arc West -> East crosses its own arc: move it beside the arc (nameOffsetX/nameOffsetY).\n"
+                : LayoutWarnings.touchesArc(levelArc.getNameLabel(), levelPath, levelLabel)
+                ? "  Label of the arc West -> East touches its arc: move it a few pixels away (nameOffsetX/nameOffsetY).\n"
+                : null;
+            if (expected != null) assertTrue(level.contains(expected), level);
+            else assertFalse(level.contains("Layout warnings"), level);
+            if (LayoutWarnings.measuredFont == LayoutWarnings.LABEL_FONT) assertTrue(expected != null && expected.contains("touches"), level);
 
             // a new arc without an offset gets its label placed: beside the arc, clear of it
             String placed = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Wester\", \"x\": 2000, \"y\": 1200},"
@@ -404,11 +422,27 @@ class LayoutWarningsTest {
             String blocker = uid(tab, template(tab).guiModel().getPlaceByName("Blocker"));
             assertTrue(text.contains("  Label of the arc From -> To overlaps place Blocker (" + blocker + "): move the label "
                 + "(the arc's nameOffsetX/nameOffsetY) or the elements.\n"), text);
-            assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of")).count(), "only the arc's label: " + text);
+            // (with wider fonts the text at (0, 0) also touches the arc, which is reported too)
+            assertEquals(1, text.lines().filter(l -> l.startsWith("  Label of") && l.contains(" overlaps ")).count(), "only the arc's label overlaps: " + text);
 
-            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc) + "\", \"nameOffsetX\": 30}]}");
+            // its text 6 pixels right of the arc
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc) + "\", \"nameOffsetX\": "
+                + textRightOf(arc, 2015, 6) + "}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
+    }
+
+    /**
+     * The nameOffsetX that puts the visible text of the arc's label (with nameOffsetY 0, the grid off) {@code gap}
+     * pixels right of the upright line at {@code x}, measured as LayoutWarnings does, so whatever the font's width.
+     */
+    private static int textRightOf(Arc arc, double x, double gap) {
+        return (int) Math.ceil(x + gap - LayoutWarnings.ink(arc.getNameLabel(), LayoutWarnings.arcLabel(arc, 0, 0)).getX());
+    }
+
+    /** As {@link #textRightOf}, but left of the line. */
+    private static int textLeftOf(Arc arc, double x, double gap) {
+        return (int) Math.floor(x - gap - LayoutWarnings.ink(arc.getNameLabel(), LayoutWarnings.arcLabel(arc, 0, 0)).getMaxX());
     }
 
     @Test
@@ -416,17 +450,19 @@ class LayoutWarningsTest {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
             // The arc runs down x = 15, so its label, which ends at the midpoint, starts left of the canvas edge.
+            // (L's and M's labels are placed for them, above, on the canvas)
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"L\", \"x\": 0, \"y\": 1500},"
                 + "{\"op\": \"addTransition\", \"name\": \"M\", \"x\": 0, \"y\": 1800},"
-                + "{\"op\": \"update\", \"target\": \"L\", \"nameOffsetX\": 45},"
-                + "{\"op\": \"update\", \"target\": \"M\", \"nameOffsetX\": 45},"
                 + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"L\", \"to\": \"M\", \"interval\": \"[2,5]\", \"as\": \"lm\"},"
                 + "{\"op\": \"update\", \"target\": \"lm\", \"nameOffsetX\": 0, \"nameOffsetY\": 0}]}");
-            assertTrue(text.contains("Layout warnings (1; the edit is done, but the drawing is hard to read, so fix them):\n"
-                + "  Label of the arc L -> M is left of the canvas edge and not visible: move the arc's elements right or its "
+            assertTrue(text.contains("  Label of the arc L -> M is left of the canvas edge and not visible: move the arc's elements right or its "
                 + "label right (nameOffsetX).\n"), text);
+            // nothing else, but (with wider fonts) that its text at (0, 0) touches the arc
+            assertEquals(1, text.lines().filter(l -> l.startsWith("  ") && !l.contains(" touches its arc")).count(), text);
 
-            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, arc(tab, "L", "M")) + "\", \"nameOffsetX\": 30}]}");
+            Arc lm = arc(tab, "L", "M");
+            String fixed = edit(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"" + uid(tab, lm) + "\", \"nameOffsetX\": "
+                + textRightOf(lm, 15, 6) + "}]}");
             assertFalse(fixed.contains("Layout warnings"), fixed);
         });
     }

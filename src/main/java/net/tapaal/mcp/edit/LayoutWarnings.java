@@ -49,7 +49,13 @@ final class LayoutWarnings {
     /** The most warnings listed; the rest are counted. */
     static final int MAX = 10;
     private static final int SIZE = Constants.PLACE_TRANSITION_HEIGHT;
-    private static final Font LABEL_FONT = new Font(Constants.LABEL_FONT, Font.BOLD, Constants.LABEL_DEFAULT_FONT_SIZE);
+    /** The labels' font at zoom 100, as NameLabel draws them. */
+    static final Font LABEL_FONT = new Font(Constants.LABEL_FONT, Font.BOLD, Constants.LABEL_DEFAULT_FONT_SIZE);
+    /**
+     * The font labels are measured with: {@link #LABEL_FONT}. Tests set another (and put it back) to check that what they
+     * expect holds with other font metrics too, as on systems with other fonts.
+     */
+    static Font measuredFont = LABEL_FONT;
     /**
      * A name label whose visible text (see {@link #ink}) is closer than this to what is drawn of its element, a place's
      * circle or a transition's bar (see {@link #visibleGap}), touches it.
@@ -381,7 +387,7 @@ final class LayoutWarnings {
      */
     static Rectangle2D ink(NameLabel label, Rectangle box) {
         if (box == null) return null;
-        FontMetrics metrics = label.getFontMetrics(LABEL_FONT);
+        FontMetrics metrics = label.getFontMetrics(measuredFont);
         // box.x is the right end less the width, plus 1; box.y is the top plus 1
         double left = box.x - 2;
         double top = box.y - 1;
@@ -389,7 +395,7 @@ final class LayoutWarnings {
         Rectangle2D ink = null;
         for (int i = 0; i < lines.length; i++) {
             if (lines[i].isBlank()) continue;
-            Rectangle2D glyphs = LABEL_FONT.createGlyphVector(metrics.getFontRenderContext(), lines[i]).getVisualBounds();
+            Rectangle2D glyphs = measuredFont.createGlyphVector(metrics.getFontRenderContext(), lines[i]).getVisualBounds();
             Rectangle2D line = new Rectangle2D.Double(left + glyphs.getX(), top + i * metrics.getHeight() + metrics.getAscent() + glyphs.getY(),
                 glyphs.getWidth(), glyphs.getHeight());
             ink = ink == null ? line : ink.createUnion(line);
@@ -433,7 +439,7 @@ final class LayoutWarnings {
     static java.awt.Dimension textSize(NameLabel label) {
         String text = text(label);
         if (text.isBlank()) return null;
-        FontMetrics metrics = label.getFontMetrics(LABEL_FONT);
+        FontMetrics metrics = label.getFontMetrics(measuredFont);
         String[] lines = text.split("\n", -1);
         int width = 0;
         for (String line : lines) width = Math.max(width, metrics.stringWidth(line));

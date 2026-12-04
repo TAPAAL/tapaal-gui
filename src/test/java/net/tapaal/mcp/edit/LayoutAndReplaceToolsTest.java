@@ -253,9 +253,9 @@ class LayoutAndReplaceToolsTest {
                     if (isAbove) above++;
                     else assertTrue(label.y >= o.getOriginalY() + 30, "grid " + on + ": " + o.getName() + "'s label is above or below it: " + label);
                     assertTrue(on || Math.abs(label.getCenterX() - (o.getOriginalX() + 15)) <= 1, "grid " + on + ": centred on " + o.getName() + ": " + label);
-                    // (a label of two lines, such as P2's with its invariant, ends 2 pixels further above with the grid on)
-                    double expected = !on ? LayeredLayout.LABEL_GAP : !isAbove ? 4 : label.height > 11 ? 17 : 15;
-                    assertEquals(expected, gap, "grid " + on + ": " + o.getName() + "'s label: " + label);
+                    // with the grid on, the gap is where the grid's points fall for the font's height (with Dialog at 10, 15
+                    // above, 17 for two lines, and 4 below), within the bounds
+                    if (!on) assertEquals(LayeredLayout.LABEL_GAP, gap, o.getName() + "'s label: " + label);
                     assertTrue(gap >= LayoutWarnings.LABEL_TOUCH && gap <= LayoutWarnings.LABEL_FAR);
                 }
                 assertTrue(above >= laidOut.guiModel().getPlaceTransitionObjects().size() / 2, "grid " + on + ": most labels above: " + above);
@@ -274,9 +274,11 @@ class LayoutAndReplaceToolsTest {
                         assertTrue(LayoutWarnings.crossesOwnArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)), "the default spot is across it");
                         assertFalse(atMiddle, "grid " + on + ": P6 -> T4's label moved");
                     }
-                    if (arc.equals("Start -> T0")) {
-                        assertEquals(a.getSource().getOriginalY(), a.getTarget().getOriginalY(), "Start -> T0 is level");
-                        assertFalse(atMiddle, "grid " + on + ": Start -> T0's label moved: " + a.getNameOffsetX() + "," + a.getNameOffsetY());
+                    // at (0, 0) only where the text neither touches nor is crossed by the arc there (which depends on the font:
+                    // with Dialog at 10 the level Start -> T0's brackets touch)
+                    java.awt.Rectangle middle = LayoutWarnings.arcLabel(a, 0, 0);
+                    if (atMiddle) {
+                        assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, middle), "grid " + on + ": " + arc + " at (0, 0) touches");
                     }
                     assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a)), "grid " + on + ": the label of "
                         + arc + " touches its arc: " + a.getNameOffsetX() + "," + a.getNameOffsetY());
@@ -329,8 +331,9 @@ class LayoutAndReplaceToolsTest {
                             "the arcs to Up and Down run diagonally to the right");
                         if (rising) {
                             // "2x " ends in a space, so its text ends some pixels short of the arc's middle: clear of the arc
-                            assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)));
-                            assertEquals("0,0", offset, "the label of the rising arc to " + a.getTarget().getName() + " stays");
+                            // with Dialog at 10, so it stays; with any font it stays exactly when clear there
+                            boolean clear = !LayoutWarnings.touchesArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0));
+                            assertEquals(clear, offset.equals("0,0"), "the label of the rising arc to " + a.getTarget().getName() + ": " + offset);
                         } else {
                             assertTrue(LayoutWarnings.crossesOwnArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)));
                             assertNotEquals("0,0", offset, "the label of the falling arc to " + a.getTarget().getName() + " moves");
