@@ -105,6 +105,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PetriNetTab extends JSplitPane implements TabActions {
 
+    /** The divider between the side panels and the canvas is drawn as a grip, like the AI agent area's left edge. */
+    @Override
+    public void updateUI() {
+        setUI(net.tapaal.swinghelpers.GripDivider.ui());
+    }
+
     final AbstractDrawingSurfaceManager notingManager = new AbstractDrawingSurfaceManager(){
         @Override
         public void registerEvents() {}

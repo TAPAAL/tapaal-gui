@@ -202,16 +202,7 @@ public final class AgentSideArea extends JPanel {
 
         @Override
         protected void paintComponent(java.awt.Graphics g) {
-            java.awt.Color line = javax.swing.UIManager.getColor("Separator.foreground");
-            if (line == null) line = java.awt.Color.GRAY;
-            java.awt.Color dots = hover ? line.darker().darker() : line.darker();
-            int x = getWidth() / 2;
-            g.setColor(hover ? line.darker() : line);
-            g.drawLine(x, 0, x, getHeight());
-            g.setColor(dots);
-            int middle = getHeight() / 2;
-            for (int i = -2; i <= 2; i++) g.fillRect(x - 2, middle + i * 5 - 1, 2, 2);
-            for (int i = -2; i <= 2; i++) g.fillRect(x + 1, middle + i * 5 - 1, 2, 2);
+            net.tapaal.swinghelpers.GripDivider.paint(g, getWidth(), getHeight(), hover);
         }
 
         Grip() {
