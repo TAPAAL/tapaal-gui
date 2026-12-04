@@ -111,7 +111,7 @@ class AgentChatDockTest {
             assertSame(chat, area.shown(), "the chat alone, no tabs");
             assertFalse(area.showsTabs());
             assertTrue(area.isVisible());
-            assertEquals(320, area.getPreferredSize().width);
+            assertEquals(260, area.getPreferredSize().width);
             assertEquals(AgentSideArea.MIN_WIDTH, area.getMinimumSize().width);
 
             JPanel notes = new JPanel();

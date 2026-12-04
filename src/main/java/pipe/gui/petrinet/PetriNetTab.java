@@ -603,6 +603,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         this.setOneTouchExpandable(true);
         this.setBorder(null); // avoid multiple borders
         this.setDividerSize(8);
+        // the side panels start at their default width; the canvas side would otherwise squeeze them to their minimum
+        this.setDividerLocation(SIDE_PANEL_DEFAULT_WIDTH);
     }
 
     public PetriNetTab(TimedArcPetriNetNetwork network, Collection<Template> templates, Iterable<TAPNQuery> tapnqueries, TAPNLens lens) {
@@ -705,7 +707,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 	/** The narrowest the side panels left of the canvas may be dragged. */
 	public static final int SIDE_PANEL_MIN_WIDTH = 230;
 	/** The width the side panels left of the canvas start with. */
-	public static final int SIDE_PANEL_DEFAULT_WIDTH = 320;
+	public static final int SIDE_PANEL_DEFAULT_WIDTH = 260;
 
 	private JScrollPane createLeftScrollPane(JPanel panel){
 		JScrollPane scroller = new JScrollPane(new WidthTrackingView(panel));

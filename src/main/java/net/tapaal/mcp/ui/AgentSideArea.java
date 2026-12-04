@@ -32,7 +32,7 @@ public final class AgentSideArea extends JPanel {
     private static final String HIGHLIGHTS_CARD = "highlights";
 
     /** The width for the session. */
-    private static int width = 320;
+    private static int width = 260;
 
     /** The two buttons that choose the card, side by side (segmented on macOS). Shown while there are both. */
     private final JPanel tabs = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 4));
@@ -84,6 +84,20 @@ public final class AgentSideArea extends JPanel {
         chat = panel;
         if (panel != null) chatCard.add(panel, BorderLayout.CENTER);
         arrange();
+        // A chat panel swapped in (another net's conversation) is laid out again once it is shown, so rows that wrap at
+        // the area's width (Float and Close under the agent's name) get their height.
+        if (panel != null) javax.swing.SwingUtilities.invokeLater(() -> {
+            if (chat == panel) {
+                invalidateTree(panel); // the rows' sizes were worked out at another width, and are kept until invalidated
+                panel.revalidate();
+                panel.repaint();
+            }
+        });
+    }
+
+    private static void invalidateTree(java.awt.Component c) {
+        c.invalidate();
+        if (c instanceof Container container) for (java.awt.Component child : container.getComponents()) invalidateTree(child);
     }
 
     public JComponent chat() {

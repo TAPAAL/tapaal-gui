@@ -144,7 +144,9 @@ final class WrapLayout extends FlowLayout {
             // component's size changed): ask again, once for each width and height, so that it settles.
             int needed = y - (lines.isEmpty() ? 0 : getVgap()) + in.bottom;
             long attempt = ((long) maxWidth << 32) ^ (needed & 0xffffffffL);
-            if (needed != target.getHeight() && attempt != lastAsked && target instanceof javax.swing.JComponent jc) {
+            // Only while shown: Swing drops a new layout asked for by a container that is not (a new chat panel being
+            // swapped in), and it is laid out again once it is shown.
+            if (needed != target.getHeight() && attempt != lastAsked && target.isShowing() && target instanceof javax.swing.JComponent jc) {
                 lastAsked = attempt;
                 preferredFor = maxWidth;
                 SwingUtilities.invokeLater(jc::revalidate);
