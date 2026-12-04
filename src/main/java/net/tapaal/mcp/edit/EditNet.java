@@ -212,7 +212,7 @@ public final class EditNet {
         + "on the canvas. Layout fields of update: showName (place, transition: show or hide its name, as the editor's \"Show name\"), "
         + "nameOffsetX/nameOffsetY (where the name label is, relative to the element's (x, y); a new place's or transition's label "
         + "without them goes centred above it, or below when there is more room, a few pixels away; on an arc, "
-        + "where its interval/weight label is, relative to the arc's middle; default 0, 0), angle (transition: 0, 45, 90, ..., 315, "
+        + "where its interval/weight label is, relative to the arc's middle: a new arc's label without them stays at 0, 0 where the arc neither runs through nor touches it, else goes a few pixels beside the arc), angle (transition: 0, 45, 90, ..., 315, "
         + "turned as the editor's Rotate does), bends (arc: the whole list of its intermediate points [{x, y, curved?}] "
         + "from source to target, replacing the old ones; [] makes it straight; to add or remove one, give the list getComponent "
         + "shows with it added or left out), curvedEnd (arc: whether its last segment is curved, \"curved end\" in getComponent; "
@@ -352,6 +352,10 @@ public final class EditNet {
     private final Map<PlaceTransitionObject, DataLayer> layerOf = new LinkedHashMap<>();
     /** New places and transitions whose name label is placed at the end (no update of this call gave its offset). */
     private final Map<PlaceTransitionObject, Template> newLabels = new LinkedHashMap<>();
+    /** New arcs (their model) whose label is placed at the end, with their component; and those an update gave an offset. */
+    private final Map<Object, TimedArcPetriNet> newArcLabels = new IdentityHashMap<>();
+    private final List<Object> newArcOrder = new ArrayList<>();
+    private final Set<Object> keptArcLabels = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     /** New notes without x and y, placed at the end below the drawing of their component. */
     private final List<AnnotationNote> notesToPlace = new ArrayList<>();
 
@@ -899,16 +903,32 @@ public final class EditNet {
     }
 
     /**
-     * Puts the name labels of the new places and transitions (but those an update gave an offset) below or above them, as
-     * improveLayout does, once all are where they end up.
+     * Puts the labels of the new arcs and the name labels of the new places and transitions (but those an update gave an
+     * offset) where improveLayout would: an arc's at TAPAAL's own spot or beside the arc, a name label above or below its
+     * element; once all are where they end up.
      */
     private void placeNewLabels() {
+        Map<Template, List<Arc>> arcsByTemplate = new LinkedHashMap<>();
+        for (Object model : newArcOrder) {
+            Object now = current(model);
+            if (keptArcLabels.contains(model) || keptArcLabels.contains(now)) continue;
+            List<Arc> drawn;
+            try {
+                drawn = arcObjects(now, newArcLabels.get(model));
+            } catch (IllegalStateException deleted) {
+                continue;
+            }
+            arcsByTemplate.computeIfAbsent(template(newArcLabels.get(model)), k -> new ArrayList<>()).addAll(drawn);
+        }
         Map<Template, List<PlaceTransitionObject>> byTemplate = new LinkedHashMap<>();
         for (Map.Entry<PlaceTransitionObject, Template> entry : newLabels.entrySet()) {
             byTemplate.computeIfAbsent(entry.getValue(), k -> new ArrayList<>()).add(entry.getKey());
         }
-        for (Map.Entry<Template, List<PlaceTransitionObject>> entry : byTemplate.entrySet()) {
-            if (entry.getKey().guiModel() != null) LayeredLayout.placeNameLabels(tx, entry.getKey(), entry.getValue());
+        Set<Template> templates = new java.util.LinkedHashSet<>(arcsByTemplate.keySet());
+        templates.addAll(byTemplate.keySet());
+        for (Template template : templates) {
+            if (template.guiModel() == null) continue;
+            LayeredLayout.placeLabels(tx, template, arcsByTemplate.getOrDefault(template, List.of()), byTemplate.getOrDefault(template, List.of()));
         }
     }
 
@@ -1242,6 +1262,8 @@ public final class EditNet {
             tx.record(arc.setGuardAndWeight(newInterval, weight != null ? weight : arc.getWeight()));
         }
         Object model = underlying(arc);
+        newArcLabels.put(model, c);
+        newArcOrder.add(model);
         String expression = lensFields.arcExpression(op, model, arc);
         String colorIntervals = lensFields.colorIntervals(op, model, arc);
         defineAs(op, model, c, null);
@@ -1632,6 +1654,7 @@ public final class EditNet {
             if (newWeight) changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
         }
         layoutFields.arc(op, arc, arcObjects(arc, ((TAPNElement) arc).model()), changes);
+        if (op.get("nameOffsetX") != null || op.get("nameOffsetY") != null) keptArcLabels.add(arc);
     }
 
     // ---------------------------------------------------------------- arc kinds

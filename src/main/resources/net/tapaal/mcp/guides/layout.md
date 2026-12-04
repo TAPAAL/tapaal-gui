@@ -87,11 +87,13 @@ The examples are left to right and give (x, y) of the top-left corners.
   of at least 8.
 - An arc's label (its interval, weight or expression) is drawn at the middle of the arc; its offset is (0, 0) by
   default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
-  and to the left of it: clear of an arc rising to the right, just above a level arc, but across an arc falling to the
-  right.
-- Keep (0, 0) where the arc does not run through the label and nothing else is under it, as `improveLayout` does.
-  Otherwise put an arc's label beside its arc, about 3 pixels from it, never across it: for an arc falling to the right,
-  below left of its middle or above right of it, on the side with nothing on it (the arc's nameOffsetX and nameOffsetY).
+  and to the left of it: its text ends about 2 pixels from an upright arc or one rising steeply to the right, but it
+  touches a level arc or one rising gently (the feet of brackets reach the line), and an arc falling to the right runs
+  through it.
+- Put an arc's label beside its arc, about 3 pixels from it: never touching it (its text closer than 2 pixels to the
+  line) and never across it. For an arc falling to the right, below left of its middle or above right of it, on the side
+  with nothing on it (the arc's nameOffsetX and nameOffsetY). `improveLayout`, and `editNet` for a new arc given no
+  offset, keep (0, 0) only where the text neither touches the arc nor is crossed by it, and nothing else is under it.
 - Keep an arc's label at its arc: a label more than 15 pixels from its arc no longer reads as its, and a long or
   curved arc's label belongs beside the arc's middle, not off to one side of the drawing.
 - A place's invariant (such as `Inv: <= 5`) is shown in its name label, under the name, so that label is taller: leave
@@ -99,8 +101,8 @@ The examples are left to right and give (x, y) of the top-left corners.
 - Give elements short names that say what they mean (`idle`, `waiting`, `critical`, `send`, `ack`). Hide names that add
   nothing (`showName: false`), for example of transitions whose role is clear from their places.
 - Every editing answer ends with layout warnings: labels overlapping arcs, elements or other labels, a name label
-  touching its element or far from it, an arc's label across its own arc or far from it, and anything outside the
-  canvas. Fix them all.
+  touching its element or far from it, an arc's label across its own arc, touching it or far from it, and anything
+  outside the canvas. Fix them all.
 
 ## 7. Transitions
 

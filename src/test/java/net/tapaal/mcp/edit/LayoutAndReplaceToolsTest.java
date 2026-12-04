@@ -261,7 +261,7 @@ class LayoutAndReplaceToolsTest {
                 assertTrue(above >= laidOut.guiModel().getPlaceTransitionObjects().size() / 2, "grid " + on + ": most labels above: " + above);
                 // The arc P6 -> T4 falls to the right: its label "[0,inf)" at TAPAAL's own spot (0, 0), up and left of the
                 // midpoint, would lie across it, so it moves beside the arc, a clearance away. The label of the level arc
-                // Start -> T0 stays at (0, 0), which the arc only touches.
+                // Start -> T0 moves too: at (0, 0) the feet of its brackets would touch the line. No label touches its arc.
                 for (pipe.gui.petrinet.graphicElements.Arc a : laidOut.guiModel().getArcs()) {
                     java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
                     if (label == null) continue;
@@ -271,15 +271,17 @@ class LayoutAndReplaceToolsTest {
                     if (arc.equals("P6 -> T4")) {
                         assertTrue(a.getSource().getOriginalX() < a.getTarget().getOriginalX()
                             && a.getSource().getOriginalY() < a.getTarget().getOriginalY(), "P6 -> T4 falls to the right");
-                        assertTrue(LayoutWarnings.crossesOwnArc(path, LayoutWarnings.arcLabel(a, 0, 0)), "the default spot is across it");
+                        assertTrue(LayoutWarnings.crossesOwnArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)), "the default spot is across it");
                         assertFalse(atMiddle, "grid " + on + ": P6 -> T4's label moved");
                     }
                     if (arc.equals("Start -> T0")) {
                         assertEquals(a.getSource().getOriginalY(), a.getTarget().getOriginalY(), "Start -> T0 is level");
-                        assertTrue(atMiddle, "grid " + on + ": Start -> T0's label stays: " + a.getNameOffsetX() + "," + a.getNameOffsetY());
+                        assertFalse(atMiddle, "grid " + on + ": Start -> T0's label moved: " + a.getNameOffsetX() + "," + a.getNameOffsetY());
                     }
+                    assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a)), "grid " + on + ": the label of "
+                        + arc + " touches its arc: " + a.getNameOffsetX() + "," + a.getNameOffsetY());
                     if (atMiddle) {
-                        assertFalse(LayoutWarnings.crossesOwnArc(path, label), "grid " + on + ": the label of " + arc + " is across its arc");
+                        assertFalse(LayoutWarnings.crossesOwnArc(a.getNameLabel(), path, label), "grid " + on + ": the label of " + arc + " is across its arc");
                     } else {
                         label.grow(LayeredLayout.ARC_LABEL_CLEARANCE, LayeredLayout.ARC_LABEL_CLEARANCE);
                         assertFalse(LayoutWarnings.crosses(path, label), "grid " + on + ": the label of " + arc + " is on its arc: "
@@ -295,39 +297,47 @@ class LayoutAndReplaceToolsTest {
     @Test
     void improveLayoutKeepsAnArcLabelAtTheMiddleUnlessItsArcRunsThroughIt() throws Exception {
         boolean grid = pipe.gui.canvas.Grid.isEnabled();
-        pipe.gui.canvas.Grid.disableGrid();
         try {
-            PetriNetTab tab = TestTabs.load("intro-example.tapn");
-            TestTabs.runOnEdt(() -> {
-                // A fork: Src -> Split, then Split -> Up (rising to the right) and Split -> Down (falling), each of weight 2
-                ok(tab, "editNet", Map.of("operations", List.of(
-                    Map.of("op", "addComponent", "name", "Fork"),
-                    Map.of("op", "addPlace", "component", "Fork", "name", "Src", "tokens", 1),
-                    Map.of("op", "addTransition", "component", "Fork", "name", "Split"),
-                    Map.of("op", "addPlace", "component", "Fork", "name", "Up"),
-                    Map.of("op", "addPlace", "component", "Fork", "name", "Down"),
-                    Map.of("op", "addArc", "kind", "input", "from", "Fork.Src", "to", "Fork.Split"),
-                    Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Up", "weight", 2),
-                    Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Down", "weight", 2))));
-                ok(tab, "improveLayout", Map.of("component", "Fork"));
-                Template fork = template(tab, "Fork");
-                for (pipe.gui.petrinet.graphicElements.Arc a : fork.guiModel().getArcs()) {
-                    if (a.getSource().getName().equals("Src")) continue;
-                    java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
-                    boolean rising = a.getTarget().getOriginalY() < a.getSource().getOriginalY();
-                    assertTrue(a.getTarget().getOriginalX() > a.getSource().getOriginalX() && a.getTarget().getOriginalY() != a.getSource().getOriginalY(),
-                        "the arcs to Up and Down run diagonally to the right");
-                    String offset = a.getNameOffsetX() + "," + a.getNameOffsetY();
-                    if (rising) {
-                        assertFalse(LayoutWarnings.crossesOwnArc(path, LayoutWarnings.arcLabel(a, 0, 0)));
-                        assertEquals("0,0", offset, "the label of the rising arc to " + a.getTarget().getName() + " stays");
-                    } else {
-                        assertTrue(LayoutWarnings.crossesOwnArc(path, LayoutWarnings.arcLabel(a, 0, 0)));
-                        assertNotEquals("0,0", offset, "the label of the falling arc to " + a.getTarget().getName() + " moves");
-                        assertFalse(LayoutWarnings.crossesOwnArc(path, LayoutWarnings.arcLabel(a)), "it is beside the arc: " + offset);
+            for (boolean on : new boolean[]{false, true}) {
+                if (on) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
+                PetriNetTab tab = TestTabs.load("intro-example.tapn");
+                TestTabs.runOnEdt(() -> {
+                    // A fork: Src -> Split, then Split -> Up (rising to the right) and Split -> Down (falling), each of weight 2
+                    ok(tab, "editNet", Map.of("operations", List.of(
+                        Map.of("op", "addComponent", "name", "Fork"),
+                        Map.of("op", "addPlace", "component", "Fork", "name", "Src", "tokens", 1),
+                        Map.of("op", "addTransition", "component", "Fork", "name", "Split"),
+                        Map.of("op", "addPlace", "component", "Fork", "name", "Up"),
+                        Map.of("op", "addPlace", "component", "Fork", "name", "Down"),
+                        Map.of("op", "addArc", "kind", "input", "from", "Fork.Src", "to", "Fork.Split"),
+                        Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Up", "weight", 2),
+                        Map.of("op", "addArc", "kind", "output", "from", "Fork.Split", "to", "Fork.Down", "weight", 2))));
+                    String answer = ok(tab, "improveLayout", Map.of("component", "Fork")).text();
+                    assertFalse(answer.contains("Layout warnings"), "grid " + on + ": " + answer);
+                    Template fork = template(tab, "Fork");
+                    for (pipe.gui.petrinet.graphicElements.Arc a : fork.guiModel().getArcs()) {
+                        java.util.List<java.awt.geom.Point2D.Double> path = LayoutWarnings.path(a);
+                        String offset = a.getNameOffsetX() + "," + a.getNameOffsetY();
+                        java.awt.Rectangle label = LayoutWarnings.arcLabel(a);
+                        if (label != null) {
+                            assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, label), "grid " + on + ": the label of the arc to "
+                                + a.getTarget().getName() + " touches it: " + offset);
+                        }
+                        if (on || a.getSource().getName().equals("Src")) continue;
+                        boolean rising = a.getTarget().getOriginalY() < a.getSource().getOriginalY();
+                        assertTrue(a.getTarget().getOriginalX() > a.getSource().getOriginalX() && a.getTarget().getOriginalY() != a.getSource().getOriginalY(),
+                            "the arcs to Up and Down run diagonally to the right");
+                        if (rising) {
+                            // "2x " ends in a space, so its text ends some pixels short of the arc's middle: clear of the arc
+                            assertFalse(LayoutWarnings.touchesArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)));
+                            assertEquals("0,0", offset, "the label of the rising arc to " + a.getTarget().getName() + " stays");
+                        } else {
+                            assertTrue(LayoutWarnings.crossesOwnArc(a.getNameLabel(), path, LayoutWarnings.arcLabel(a, 0, 0)));
+                            assertNotEquals("0,0", offset, "the label of the falling arc to " + a.getTarget().getName() + " moves");
+                        }
                     }
-                }
-            });
+                });
+            }
         } finally {
             if (grid) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
         }

@@ -562,17 +562,20 @@ public final class LayeredLayout {
     }
 
     /**
-     * Puts the name labels of {@code objects} (places and transitions an edit added) where improveLayout would (see
-     * {@link #placeLabel(PlaceTransitionObject, Scene)}), clear of everything else in {@code template}, which stays where
-     * it is. Each change is an executed command recorded in the transaction.
+     * Puts the labels of {@code arcs} and the name labels of {@code objects} (what an edit added) where improveLayout
+     * would (see {@link #placeLabel(Arc, Scene)} and {@link #placeLabel(PlaceTransitionObject, Scene)}), the arcs' first,
+     * clear of everything else in {@code template}, which stays where it is. Each change is an executed command recorded
+     * in the transaction.
      */
-    static void placeNameLabels(EditTransaction tx, Template template, Collection<PlaceTransitionObject> objects) {
+    static void placeLabels(EditTransaction tx, Template template, Collection<Arc> arcs, Collection<PlaceTransitionObject> objects) {
         LayeredLayout layout = new LayeredLayout(tx, template);
-        Set<PlaceTransitionObject> placing = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Object> placing = Collections.newSetFromMap(new IdentityHashMap<>());
+        placing.addAll(arcs);
         placing.addAll(objects);
         Scene scene = layout.scene();
-        for (Arc arc : layout.guiModel.getArcs()) scene.addBox(LayoutWarnings.arcLabel(arc));
+        for (Arc arc : layout.guiModel.getArcs()) if (!placing.contains(arc)) scene.addBox(LayoutWarnings.arcLabel(arc));
         for (PlaceTransitionObject o : layout.nodes) if (!placing.contains(o)) scene.addBox(LayoutWarnings.nameLabel(o));
+        for (Arc arc : layout.guiModel.getArcs()) if (placing.contains(arc)) layout.placeLabel(arc, scene);
         for (PlaceTransitionObject o : layout.nodes) if (placing.contains(o)) layout.placeLabel(o, scene);
     }
 
@@ -588,9 +591,10 @@ public final class LayeredLayout {
         Rectangle bestLabel = null;
         if (size != null) {
             List<Point2D.Double> path = LayoutWarnings.path(arc);
-            // TAPAAL's own spot (0, 0) stays where its arc does not run through it and nothing else is under it
+            // TAPAAL's own spot (0, 0) stays where its arc neither runs through it nor touches its text, and nothing else is under it
             bestLabel = LayoutWarnings.arcLabel(arc, 0, 0);
-            int fewest = scene.overlaps(bestLabel, arc, -1) + (LayoutWarnings.crossesOwnArc(path, bestLabel) ? 1 : 0);
+            int fewest = scene.overlaps(bestLabel, arc, -1)
+                + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, bestLabel) ? 1 : 0);
             for (List<int[]> group : fewest == 0 ? List.<List<int[]>>of() : arcLabelSpots(LayoutWarnings.middle(arc), size, gridSpacing())) {
                 // in a group, of the clear spots the one with the least around it, then the nearest its arc
                 double[] bestInGroup = null;
@@ -598,7 +602,8 @@ public final class LayeredLayout {
                     Rectangle label = LayoutWarnings.arcLabel(arc, spot[0], spot[1]);
                     // a spot the grid moved far from the arc counts as one more overlap: the label would not read as its
                     double distance = LayoutWarnings.distance(path, label);
-                    int overlaps = scene.overlaps(label, arc) + (distance > LayoutWarnings.ARC_LABEL_FAR ? 1 : 0);
+                    int overlaps = scene.overlaps(label, arc) + (distance > LayoutWarnings.ARC_LABEL_FAR ? 1 : 0)
+                        + (LayoutWarnings.touchesArc(arc.getNameLabel(), path, label) ? 1 : 0);
                     if (overlaps < fewest) {
                         fewest = overlaps;
                         best = spot;
