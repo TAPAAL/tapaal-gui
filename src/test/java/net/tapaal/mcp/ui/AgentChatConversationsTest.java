@@ -145,6 +145,7 @@ class AgentChatConversationsTest {
         chat = chat(null);
         TestTabs.runOnEdt(() -> {
             chat.show();
+            chat.model().addUserMessage("make me a net");
             chat.close();
         });
         AgentChat.Conversation none = TestTabs.onEdt(chat::current);
@@ -152,6 +153,37 @@ class AgentChatConversationsTest {
         TestTabs.runOnEdt(() -> {
             assertEquals(none.key, ConversationTabs.keyOf(a), "its calls now act on that net, and its tab gets the busy marker");
             assertEquals(List.of(none), chat.conversations());
+        });
+    }
+
+    @Test
+    void aChatOfNoNetWhereNothingWasWrittenEndsWhenANetOpens() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        chat = chat(null);
+        TestTabs.runOnEdt(chat::show);
+        AgentChat.Conversation none = TestTabs.onEdt(chat::current);
+        select(a);
+        TestTabs.runOnEdt(() -> {
+            assertFalse(chat.conversations().contains(none), "nothing to go on with");
+            assertFalse(ConversationTabs.isRegistered(none.key));
+            assertNotEquals(none.key, ConversationTabs.keyOf(a), "the net has its own conversation");
+        });
+    }
+
+    @Test
+    void aChatOfNoNetWithMessagesLeavesANetSavedWithAConversationToItsOwn() throws Exception {
+        PetriNetTab saved = savedWith("CLAUDE_CODE", "saved-x");
+        chat = chat(null);
+        TestTabs.runOnEdt(() -> {
+            chat.show();
+            chat.model().addUserMessage("hello");
+        });
+        AgentChat.Conversation none = TestTabs.onEdt(chat::current);
+        select(saved);
+        TestTabs.runOnEdt(() -> {
+            assertNull(ConversationTabs.tabOf(none.key), "a net saved with a conversation is not taken");
+            assertNotSame(none, chat.current(), "it has its own conversation, which reopens the saved one");
+            assertTrue(chat.conversations().contains(none));
         });
     }
 
@@ -265,22 +297,51 @@ class AgentChatConversationsTest {
     void aConversationWhoseTurnHangsAfterItsTabClosedEndsAfterAGracePeriod() throws Exception {
         PetriNetTab a = TestTabs.load("intro-example.tapn");
         PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
-        long grace = AgentChat.ENDING_GRACE_MILLIS;
-        try {
-            AgentChat.ENDING_GRACE_MILLIS = 300;
-            chat = chat(null);
-            select(a);
-            AgentChat.Conversation hanging = TestTabs.onEdt(chat::current);
-            select(b);
-            startFake(hanging, "slow-no-permission"); // its turn runs until cancelled
-            TestTabs.runOnEdt(() -> assertTrue(hanging.session.prompt("never ends")));
-            closeTab(a, b);
-            TestTabs.runOnEdt(() -> assertTrue(chat.conversations().contains(hanging), "it may finish its turn first"));
-            await("it ended after the grace period", () -> !chat.conversations().contains(hanging));
-            TestTabs.runOnEdt(() -> assertFalse(hanging.session.isAlive()));
-        } finally {
-            AgentChat.ENDING_GRACE_MILLIS = grace;
-        }
+        List<Runnable> scheduled = new ArrayList<>();
+        List<Long> delays = new ArrayList<>();
+        chat = chat(null);
+        chat.scheduler = (millis, task) -> { // run by hand below: no real time
+            delays.add(millis);
+            scheduled.add(task);
+            return () -> scheduled.remove(task);
+        };
+        select(a);
+        AgentChat.Conversation hanging = TestTabs.onEdt(chat::current);
+        select(b);
+        startFake(hanging, "slow-no-permission"); // its turn runs until cancelled
+        TestTabs.runOnEdt(() -> assertTrue(hanging.session.prompt("never ends")));
+        closeTab(a, b);
+        TestTabs.runOnEdt(() -> {
+            assertTrue(chat.conversations().contains(hanging), "it may finish its turn first");
+            assertEquals(List.of(AgentChat.ENDING_GRACE_MILLIS), delays, "at the latest a minute later");
+            scheduled.get(0).run(); // the minute is up
+            assertFalse(chat.conversations().contains(hanging));
+            assertFalse(hanging.session.isAlive());
+        });
+    }
+
+    @Test
+    void aConversationWhoseTurnEndsInTimeCancelsItsGracePeriod() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+        List<Runnable> scheduled = new ArrayList<>();
+        chat = chat(null);
+        chat.scheduler = (millis, task) -> {
+            scheduled.add(task);
+            return () -> scheduled.remove(task);
+        };
+        select(a);
+        AgentChat.Conversation finishing = TestTabs.onEdt(chat::current);
+        select(b);
+        startFake(finishing, "slow-no-permission");
+        TestTabs.runOnEdt(() -> assertTrue(finishing.session.prompt("ends soon")));
+        closeTab(a, b);
+        TestTabs.runOnEdt(() -> {
+            assertEquals(1, scheduled.size());
+            finishing.session.cancel(); // its turn ends
+        });
+        await("it ended with its turn", () -> !chat.conversations().contains(finishing));
+        TestTabs.runOnEdt(() -> assertTrue(scheduled.isEmpty(), "the grace period was cancelled"));
     }
 
     @Test
@@ -320,7 +381,7 @@ class AgentChatConversationsTest {
                 assertEquals(new AgentConversation(AgentSetup.CLAUDE_CODE.name(), id), chat.conversationToSave(a));
                 assertNull(chat.conversationToSave(b), "b's conversation never started");
                 assertNull(chat.conversationToSave(unused), "a tab without a conversation");
-                assertEquals("intro-example.tapn", second.panel.openElsewhere.apply(id), "b's chat knows the conversation is open in a's");
+                assertEquals("tab intro-example.tapn", second.panel.openElsewhere.apply(id), "b's chat knows the conversation is open in a's");
                 assertNull(first.panel.openElsewhere.apply(id));
             });
         } finally {
@@ -447,5 +508,104 @@ class AgentChatConversationsTest {
             assertTrue(started.get(0).contains("codex-test-acp"), "the agent it was saved with: " + started);
             TestTabs.runOnEdt(() -> assertEquals("Conversation saved with intro-example.tapn (Codex CLI).", texts(c).get(0)));
         });
+    }
+
+    /** The review's case: the chat of no net was open (its agent started) when the user opened a net saved with a conversation. */
+    @Test
+    void aNetSavedWithAConversationOpenedAfterTheChatOfNoNetStillReopensIt() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load", started, () -> {
+            TestTabs.runOnEdt(() -> {
+                chat.show();
+                chat.panel().startIfNeeded(false); // Open AI agent with no net open
+            });
+            AgentChat.Conversation none = TestTabs.onEdt(chat::current);
+            await("the chat of no net runs", () -> none.model.state() == ChatModel.State.READY);
+            PetriNetTab a = savedWith("CLAUDE_CODE", "saved-late");
+            select(a);
+            AgentChat.Conversation c = TestTabs.onEdt(chat::current);
+            assertNotSame(none, c);
+            await("the saved conversation is reopened", () -> "saved-late".equals(c.session.sessionId()));
+            TestTabs.runOnEdt(() -> {
+                assertFalse(none.session.isAlive(), "the unused chat of no net ended");
+                assertFalse(chat.conversations().contains(none));
+            });
+        });
+    }
+
+    @Test
+    void aNetReopenedWhileItsOldConversationFinishesItsTurnReopensItsConversation() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load-slow", started, () -> {
+            PetriNetTab first = savedWith("CLAUDE_CODE", "saved-again");
+            PetriNetTab other = TestTabs.load("alternating-bit-protocol.tapn");
+            select(other);
+            select(first);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation old = TestTabs.onEdt(chat::current);
+            await("reopened", () -> "saved-again".equals(old.session.sessionId()) && old.model.state() == ChatModel.State.READY);
+            TestTabs.runOnEdt(() -> assertTrue(old.session.prompt("a long job")));
+            closeTab(first, other); // closed while its agent answers: it is ending
+
+            PetriNetTab again = savedWith("CLAUDE_CODE", "saved-again"); // the user opens the file again at once
+            select(again);
+            AgentChat.Conversation renewed = TestTabs.onEdt(chat::current);
+            await("reopened in the new tab", () -> "saved-again".equals(renewed.session.sessionIdOrPendingLoad()));
+            TestTabs.runOnEdt(() -> {
+                assertTrue(texts(renewed).stream().noneMatch(t -> t.contains("is open in")), "no duplicate note: " + texts(renewed));
+                old.session.cancel();
+            });
+        });
+    }
+
+    @Test
+    void aSavedConversationIsTriedAgainOnceItsOtherTabHasClosed() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        withAgents("load", started, () -> {
+            PetriNetTab first = savedWith("CLAUDE_CODE", "saved-twice");
+            PetriNetTab second = savedWith("CLAUDE_CODE", "saved-twice");
+            select(first);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation one = TestTabs.onEdt(chat::current);
+            await("reopened in the first tab", () -> "saved-twice".equals(one.session.sessionId()));
+            select(second);
+            AgentChat.Conversation two = TestTabs.onEdt(chat::current);
+            TestTabs.runOnEdt(() -> assertEquals(List.of("This net's saved conversation is open in tab intro-example.tapn; this tab "
+                + "starts a new conversation."), texts(two)));
+            select(first);
+            select(second);
+            TestTabs.runOnEdt(() -> assertEquals(1, texts(two).size(), "said once"));
+            closeTab(first, second); // the other tab closes
+            await("reopened here now", () -> "saved-twice".equals(two.session.sessionIdOrPendingLoad()));
+        });
+    }
+
+    @Test
+    void aSavedConversationWhoseAgentCannotStartLeavesANoteOnceAndTheChosenAgentWorks() throws Exception {
+        List<String> started = Collections.synchronizedList(new ArrayList<>());
+        String other = Preferences.getInstance().getAgentAcpCommand(AgentSetup.OTHER.name());
+        try {
+        withAgents("normal", started, () -> {
+            Preferences.getInstance().setAgentAcpCommand(AgentSetup.OTHER.name(), ""); // an agent with no ACP command here
+            PetriNetTab a = savedWith("OTHER", "saved-other");
+            PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
+            select(a);
+            TestTabs.runOnEdt(chat::show);
+            AgentChat.Conversation c = TestTabs.onEdt(chat::current);
+            select(b);
+            select(a);
+            TestTabs.runOnEdt(() -> {
+                assertEquals(List.of("The conversation saved with intro-example.tapn was with " + AgentSetup.OTHER + ", which cannot "
+                    + "start here, so it is not reopened; a new conversation starts with Claude Code."), texts(c), "once");
+                assertTrue(started.isEmpty());
+                c.panel.startIfNeeded(true); // the user's first message
+            });
+            await("the chosen agent runs", () -> c.model.state() == ChatModel.State.READY);
+            assertEquals(1, started.size());
+            assertTrue(started.get(0).contains("claude-test-acp"), started.toString());
+        });
+        } finally {
+            Preferences.getInstance().setAgentAcpCommand(AgentSetup.OTHER.name(), other);
+        }
     }
 }

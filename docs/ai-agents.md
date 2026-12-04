@@ -172,12 +172,13 @@ never chat about costs nothing.
   switch tabs while the agent is answering, it finishes on its own net in the background, and that net's tab shows a
   **●** before its title until the answer ends.
 - **Nets the agent opens get their own conversation.** A net the agent opens, creates, converts, merges or unfolds
-  opens in a new tab, which is selected as usual, and the chat shows that tab's fresh conversation, which starts only
-  when you chat there. The agent that opened it stays with its own net: it finishes its answer there, in the
+  opens in a new tab, which is selected as usual, and the chat shows that tab's own conversation: a fresh one, which
+  starts only when you chat there, or, for a net saved with a conversation, that conversation, reopened. The agent that opened it stays with its own net: it finishes its answer there, in the
   background, and its tab shows the ●.
 - **The agent cannot select or close tabs** in the chat panel; it asks you to switch tabs instead.
-- **With no net open**, the chat has one conversation. The first net opened, by you or by its agent, becomes that
-  conversation's net.
+- **With no net open**, the chat has one conversation. Once you have written in it, the first net opened, by you or by
+  its agent, becomes that conversation's net, unless that net was saved with a conversation, which then reopens in
+  its own tab. If you have written nothing yet, it simply ends, and every net opened gets its own conversation.
 - **Some tools need the net on screen**: the simulator (start, stop, fire, delay, random steps, go to step, import a
   trace), setting the view, and opening, creating, converting, merging and unfolding nets (they select a new tab). While
   you look at another net, the agent is told that these work only while its net is shown, and continues without them
@@ -206,7 +207,12 @@ tab: after Reset chat the tab keeps its new conversation.
 - If the id was saved with another agent than the one chosen in Tools > Connect an AI agent, that agent reopens it,
   and a note says which ("Conversation saved with *net* (Codex CLI)").
 - If the same conversation is already open in another tab (the same file opened twice), it is not reopened again, as
-  two agents must never share one conversation: a note says so, and this tab starts a new conversation.
+  two agents must never share one conversation: a note says so, and this tab starts a new conversation when you write
+  in it. Until then, the tab reopens it once the other tab is closed. A tab closed while its agent still answers does
+  not count.
+- If the agent it was saved with cannot start here (it has no ACP command), a note says so once, and the agent chosen
+  in Tools > Connect an AI agent starts a new conversation instead.
+- An agent that reopens a conversation hears in its first `getContext` what you changed since the net was opened.
 - The conversation itself stays in the agent's own store **on this computer**. On another computer, or for another
   user, the id cannot be reopened.
 - Only agents that can reopen conversations (Claude Code through claude-agent-acp can) get their ids stored.

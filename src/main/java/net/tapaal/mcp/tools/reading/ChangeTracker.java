@@ -37,8 +37,8 @@ public final class ChangeTracker {
     private final java.util.Map<Object, String> reportedIn = new java.util.WeakHashMap<>();
     /** At most this many changes are kept per tab, and tab lines, not reported yet; older ones are dropped. */
     static final int MAX_PENDING = 200;
-    /** How many older lines {@link #dropOldest} dropped since the last report said so. */
-    private int dropped;
+    /** Per list of lines not reported yet (a tab's, or the tab lines), how many older ones {@link #dropOldest} dropped. */
+    private final java.util.Map<List<String>, Integer> dropped = new java.util.IdentityHashMap<>();
     /** How many tab snapshots were built (for tests of the cost per call). */
     private int snapshotsBuilt;
 
@@ -113,7 +113,7 @@ public final class ChangeTracker {
     /** Keeps the newest {@link #MAX_PENDING} lines: a chat conversation hears only of its own net, so others may pile up. */
     private void dropOldest(List<String> lines) {
         if (lines.size() <= MAX_PENDING) return;
-        dropped += lines.size() - MAX_PENDING;
+        dropped.merge(lines, lines.size() - MAX_PENDING, Integer::sum);
         lines.subList(0, lines.size() - MAX_PENDING).clear();
     }
 
@@ -136,14 +136,23 @@ public final class ChangeTracker {
         // A chat conversation hears only of its own net, from its first report on: the tabs' and the other nets' changes
         // stay for the others.
         boolean fresh = false;
+        int left = 0; // how many of the caller's own lines the cap dropped
         if (own != null) {
-            String key = net.tapaal.mcp.ui.ConversationTabs.sessionOf(net.tapaal.mcp.tools.OnEdt.conversation());
+            String conversation = net.tapaal.mcp.tools.OnEdt.conversation();
+            String key = net.tapaal.mcp.ui.ConversationTabs.sessionOf(conversation);
             fresh = !java.util.Objects.equals(reportedIn.put(own, key), key);
             TabState state = fresh ? state(own) : null;
-            if (state != null) state.pending().clear();
+            // an agent that reopened a saved conversation hears what the user changed since the net was opened
+            if (state != null && !net.tapaal.mcp.ui.ConversationTabs.reopened(conversation)) {
+                state.pending().clear();
+                dropped.remove(state.pending());
+            }
         }
         List<String> lines = new ArrayList<>(own == null ? pendingTabs : List.of());
-        if (own == null) pendingTabs.clear();
+        if (own == null) {
+            pendingTabs.clear();
+            left += takeDropped(pendingTabs);
+        }
         List<String> others = new ArrayList<>();
         for (Workspace.OpenTab tab : ws.openTabs()) {
             TabState state = state(tab.key());
@@ -151,6 +160,7 @@ public final class ChangeTracker {
             if (own != null ? tab.key() == own : tab.selected()) {
                 lines.addAll(NetSnapshot.cap(mergeMoves(state.pending())));
                 state.pending().clear();
+                left += takeDropped(state.pending());
             } else if (own == null) {
                 int n = mergeMoves(state.pending()).size();
                 others.add("tab " + state.name() + " (" + n + (n == 1 ? " change" : " changes") + ")");
@@ -159,14 +169,17 @@ public final class ChangeTracker {
         boolean first = noBaseline || fresh;
         noBaseline = false;
         if (!others.isEmpty()) lines.add("also changed by the user: " + String.join(", ", others) + "; select a tab to see its changes");
-        if (dropped > 0 && !lines.isEmpty()) {
-            lines.add("(" + dropped + " older " + (dropped == 1 ? "change was" : "changes were") + " left out: too many to keep)");
-            dropped = 0;
-        }
+        if (left > 0) lines.add("(" + left + " older " + (left == 1 ? "change was" : "changes were") + " left out: too many to keep)");
         if (lines.isEmpty()) return first ? "" : NO_CHANGES + "\n";
         StringBuilder out = new StringBuilder(CHANGES).append('\n');
         for (String line : lines) out.append("  ").append(line).append('\n');
         return out.toString();
+    }
+
+    /** How many lines the cap dropped from {@code lines}, which the report is taking now; counted from zero again. */
+    private int takeDropped(List<String> lines) {
+        Integer n = dropped.remove(lines);
+        return n == null ? 0 : n;
     }
 
     /** The lines with all "moved N elements" lines added up into one, at the place of the first. */

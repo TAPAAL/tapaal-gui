@@ -51,6 +51,8 @@ public final class AgentChat {
         final AgentChatPanel panel;
         /** Every net of it was closed while it answered: it ends when the turn does. */
         boolean ending;
+        /** Cancels the end it is given at the latest while {@link #ending}; null when none is scheduled. */
+        Runnable cancelGrace;
 
         Conversation(String key, ChatModel model, AcpSession session, AgentChatPanel panel) {
             this.key = key;
@@ -66,7 +68,17 @@ public final class AgentChat {
     private final AgentSideArea area;
     private final List<Conversation> conversations = new ArrayList<>();
     /** How long a conversation whose tab closed may finish its turn before it is ended all the same. */
-    static long ENDING_GRACE_MILLIS = 60_000;
+    static final long ENDING_GRACE_MILLIS = 60_000;
+    /**
+     * Runs the given task once after the given time on the EDT, and answers what cancels it: a Swing timer; replaced in
+     * tests, which run the task by hand.
+     */
+    java.util.function.BiFunction<Long, Runnable, Runnable> scheduler = (millis, task) -> {
+        javax.swing.Timer timer = new javax.swing.Timer((int) (long) millis, e -> task.run());
+        timer.setRepeats(false);
+        timer.start();
+        return timer::stop;
+    };
     /** The conversation that owns no net yet, shown while no net is open; or null. */
     private Conversation workspace;
     /** Marks a tab's title while its conversation answers and is not shown, or unmarks it. */
@@ -186,8 +198,11 @@ public final class AgentChat {
         panel.onToggleDock = this::toggleDocked;
         panel.setDocked(docked());
         panel.selectedNet = () -> netOf(c);
-        panel.openElsewhere = id -> conversations.stream().filter(o -> o != c && id.equals(o.session.sessionIdOrPendingLoad()))
-            .map(o -> netOf(o) == null ? "(no net)" : netOf(o).getTabTitle()).findFirst().orElse(null);
+        // an ending conversation (its tab closed, its turn finishing) does not count: the net may be opened again meanwhile
+        panel.openElsewhere = id -> conversations.stream()
+            .filter(o -> o != c && !o.ending && id.equals(o.session.sessionIdOrPendingLoad()))
+            .map(o -> ConversationTabs.tabOf(o.key) == null ? "another tab" : "tab " + ConversationTabs.tabOf(o.key).getTabTitle())
+            .findFirst().orElse(null);
         model.addListener(() -> turnMayHaveChanged(c));
         ConversationTabs.register(key);
         conversations.add(c);
@@ -242,13 +257,31 @@ public final class AgentChat {
     }
 
     /**
-     * The chat of no net goes on with the first net opened (by the user or by its tools) that has no conversation, as its
-     * calls do ({@link ConversationTabs#workingTab}); once it has its net it is that net's conversation.
+     * Once a net is open, the chat of no net goes on with the first net opened (by the user or by its tools) that has no
+     * conversation, as its calls do ({@link ConversationTabs#workingTab}), and is that net's conversation from then on; a
+     * net saved with a conversation keeps it for its own tab. A chat of no net in which the user has written nothing yet
+     * is ended instead, so that every net opened has its own conversation, reopening the one saved with it.
      */
     private void adoptFirstNet() {
-        if (workspace == null) return;
-        if (ConversationTabs.tabOf(workspace.key) == null) ConversationTabs.adoptFirst(workspace.key, openTabs.get());
+        if (workspace == null || ConversationTabs.tabOf(workspace.key) != null) {
+            if (workspace != null) workspace = null; // it opened its net
+            return;
+        }
+        List<PetriNetTab> open = openTabs.get();
+        if (open.isEmpty()) return;
+        if (!chatted(workspace)) {
+            Conversation unused = workspace;
+            workspace = null;
+            end(unused);
+            return;
+        }
+        ConversationTabs.adoptFirst(workspace.key, open);
         if (ConversationTabs.tabOf(workspace.key) != null) workspace = null;
+    }
+
+    /** Whether the user has written in {@code c}. */
+    private static boolean chatted(Conversation c) {
+        return c.model.items().stream().anyMatch(i -> i instanceof ChatModel.UserMessage);
     }
 
     /** The conversation shown for the selected tab now, without making one; null when it has none yet. */
@@ -305,17 +338,20 @@ public final class AgentChat {
             if (!c.ending) {
                 c.ending = true;
                 // its turn may hang: it ends at the latest a while after its tab closed
-                javax.swing.Timer grace = new javax.swing.Timer((int) ENDING_GRACE_MILLIS, e -> {
+                c.cancelGrace = scheduler.apply(ENDING_GRACE_MILLIS, () -> {
+                    c.cancelGrace = null;
                     if (c.ending && conversations.contains(c)) {
                         c.ending = false;
                         c.session.close();
                         end(c);
                     }
                 });
-                grace.setRepeats(false);
-                grace.start();
             }
             return;
+        }
+        if (c.cancelGrace != null) {
+            c.cancelGrace.run();
+            c.cancelGrace = null;
         }
         c.session.close();
         if (area.chat() == c.panel) area.setChat(null);
@@ -330,6 +366,10 @@ public final class AgentChat {
     private void turnMayHaveChanged(Conversation c) {
         if (c.ending && !c.session.isTurnRunning()) {
             c.ending = false;
+            if (c.cancelGrace != null) {
+                c.cancelGrace.run(); // its turn ended in time
+                c.cancelGrace = null;
+            }
             SwingUtilities.invokeLater(() -> end(c)); // not inside the agent's answer being handled
         }
         updateBusy();

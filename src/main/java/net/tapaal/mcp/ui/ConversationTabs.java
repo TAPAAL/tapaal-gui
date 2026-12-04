@@ -20,6 +20,8 @@ public final class ConversationTabs {
         PetriNetTab tab;
         /** Grows whenever the conversation starts afresh under the same key (its agent started, or Reset chat). */
         int session;
+        /** Whether its session began by reopening a saved conversation. */
+        boolean reopened;
         /** The title of its tab once that was closed, else null. */
         String closed;
     }
@@ -39,10 +41,21 @@ public final class ConversationTabs {
         ENTRIES.remove(key);
     }
 
-    /** The conversation {@code key} started afresh: a new agent session, so what it was told before it does not know. */
-    public static void restarted(String key) {
+    /**
+     * The conversation {@code key} started afresh: a new agent session, so what it was told before it does not know.
+     * {@code reopened}: the session reopens a saved conversation, which goes on from where the net was saved.
+     */
+    public static void restarted(String key, boolean reopened) {
         Entry e = ENTRIES.get(key);
-        if (e != null) e.session++;
+        if (e == null) return;
+        e.session++;
+        e.reopened = reopened;
+    }
+
+    /** Whether the session of the conversation {@code key} began by reopening a saved conversation. */
+    public static boolean reopened(String key) {
+        Entry e = ENTRIES.get(key);
+        return e != null && e.reopened;
     }
 
     /** The conversation {@code key} with its session, which changes when it starts afresh; null for an unknown key. */
@@ -83,15 +96,24 @@ public final class ConversationTabs {
 
     /**
      * The conversation {@code key} of no net takes the first of the {@code open} tabs (in tab order) that has no
-     * conversation, if any; see {@link #adopt}.
+     * conversation and whose net holds no saved conversation (that one is reopened in the tab's own), if any; see
+     * {@link #adopt}.
      */
     static void adoptFirst(String key, List<PetriNetTab> open) {
         for (PetriNetTab tab : open) {
-            if (keyOf(tab) == null) {
+            if (keyOf(tab) == null && !holdsSavedConversation(tab)) {
                 adopt(key, tab);
                 return;
             }
         }
+    }
+
+    /**
+     * Whether the net of {@code tab} was saved with a conversation of the chat: its tab gets its own conversation, which
+     * reopens that one, so the conversation of no net does not take it.
+     */
+    public static boolean holdsSavedConversation(PetriNetTab tab) {
+        return tab.network() != null && tab.network().agentConversation() != null;
     }
 
     /** Notes the conversations whose tab is not open any more. */

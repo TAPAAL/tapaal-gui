@@ -150,6 +150,8 @@ final class AgentChatPanel extends JPanel {
     Function<String, String> openElsewhere = id -> null;
     /** Whether this conversation has tried to reopen the conversation saved with its net, or has started otherwise. */
     private boolean loadTried;
+    /** Where the saved conversation was open when the note said so last, so that the note is not repeated. */
+    private String elsewhereNoted;
     private String lastProblem;
     private boolean refreshPending;
 
@@ -409,33 +411,51 @@ final class AgentChatPanel extends JPanel {
         if (loadTried || session.isAlive()) return false;
         Saved saved = savedConversationOf.apply(selectedNet.get());
         if (saved == null) return false;
-        loadTried = true;
         String elsewhere = openElsewhere.apply(saved.sessionId());
         if (elsewhere != null) {
-            model.addNote(ChatModel.Note.Level.INFO, "This net's saved conversation is open in tab " + elsewhere
-                + "; this tab starts a new conversation.", null);
+            // not marked as tried: once the other tab has closed or reset, a later show reopens it here
+            if (!elsewhere.equals(elsewhereNoted)) {
+                model.addNote(ChatModel.Note.Level.INFO, "This net's saved conversation is open in " + elsewhere
+                    + "; this tab starts a new conversation.", null);
+                elsewhereNoted = elsewhere;
+            }
             return false;
         }
+        if (!McpServerController.getInstance().isRunning()) return false; // no agent can start: its start says why
+        String problem = startProblem(saved.client());
+        loadTried = true;
+        if (problem != null) {
+            model.addNote(ChatModel.Note.Level.INFO, "The conversation saved with " + saved.netName() + " was with " + saved.client()
+                + ", which cannot start here, so it is not reopened; a new conversation starts with " + AgentSetup.chosen() + ".",
+                problem);
+            return false;
+        }
+        start(saved.client(), new AcpSession.Load(saved.sessionId(), saved.netName()));
         if (saved.client() != AgentSetup.chosen()) {
             model.addNote(ChatModel.Note.Level.INFO, "Conversation saved with " + saved.netName() + " (" + saved.client() + ").", null);
         }
-        start(saved.client(), new AcpSession.Load(saved.sessionId(), saved.netName()));
-        if (lastProblem != null) loadTried = false; // it could not start (the note says why): it tries again when asked
         return true;
+    }
+
+    /** Why {@code agent} cannot start in the chat, or null. */
+    private static String startProblem(AgentSetup agent) {
+        if (!agent.runsInChat()) {
+            return agent + " cannot run in TAPAAL's chat panel. Choose another agent in Tools > Connect an AI agent, "
+                + "or set Run the agent to In a terminal there.";
+        }
+        if (agent.acpCommand().isBlank()) {
+            return "Type the ACP command that starts your agent in Tools > Connect an AI agent (Run the agent: In "
+                + "TAPAAL's chat panel).";
+        }
+        if (!McpServerController.getInstance().isRunning()) {
+            return "The agent endpoint is off. Turn on \"Let AI agents connect\" in Tools > Connect an AI agent.";
+        }
+        return null;
     }
 
     /** Starts {@code agent}, reopening the conversation {@code load} unless it is null, or says why it cannot start. */
     private void start(AgentSetup agent, AcpSession.Load load) {
-        String problem = null;
-        if (!agent.runsInChat()) {
-            problem = agent + " cannot run in TAPAAL's chat panel. Choose another agent in Tools > Connect an AI agent, "
-                + "or set Run the agent to In a terminal there.";
-        } else if (agent.acpCommand().isBlank()) {
-            problem = "Type the ACP command that starts your agent in Tools > Connect an AI agent (Run the agent: In "
-                + "TAPAAL's chat panel).";
-        } else if (!McpServerController.getInstance().isRunning()) {
-            problem = "The agent endpoint is off. Turn on \"Let AI agents connect\" in Tools > Connect an AI agent.";
-        }
+        String problem = startProblem(agent);
         if (problem != null) {
             if (!problem.equals(lastProblem)) model.addNote(ChatModel.Note.Level.ERROR, problem, null);
             lastProblem = problem;
@@ -449,7 +469,7 @@ final class AgentChatPanel extends JPanel {
         startedFor = settingsKey(agent);
         startedAgent = agent;
         continuedAgent = load != null && agent != AgentSetup.chosen() ? agent : null;
-        ConversationTabs.restarted(conversationKey); // a new agent session: its getContext starts afresh
+        ConversationTabs.restarted(conversationKey, load != null); // a new agent session: its getContext starts afresh
         String url = McpServerController.getInstance().url();
         if (url != null && conversationKey != null) url = url.replaceFirst("/mcp$", "") + McpServer.CONVERSATION_PATH + conversationKey;
         session.start(new AcpSession.Launch(AgentLauncher.shellCommand(agent.acpCommand()), AgentTerminal.folder(),
@@ -616,7 +636,7 @@ final class AgentChatPanel extends JPanel {
     void newConversation() {
         lastProblem = null;
         loadTried = true; // a new conversation: the saved one is never reopened in this tab
-        ConversationTabs.restarted(conversationKey); // its getContext starts afresh
+        ConversationTabs.restarted(conversationKey, false); // its getContext starts afresh
         if (session.isAlive() && settingsKey().equals(startedFor)) {
             session.newConversation();
         } else {

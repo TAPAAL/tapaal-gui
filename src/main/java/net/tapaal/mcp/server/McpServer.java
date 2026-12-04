@@ -81,6 +81,11 @@ public final class McpServer {
     /** The activity of the tool call running on this thread, for {@link #stopRequested()}. */
     private static final ThreadLocal<AgentActivity> CALLING = new ThreadLocal<>();
     private volatile long busyWaitMillis = DEFAULT_BUSY_WAIT_MILLIS;
+    /**
+     * For the key of a chat conversation's address: why its calls are refused (it has ended), or null. Set by
+     * {@link McpServerController}; by default every key is taken.
+     */
+    volatile java.util.function.Function<String, String> conversationCheck = key -> null;
     /** Returns the title of a visible modal dialog, or null when there is none. Replaceable for tests. */
     volatile Supplier<String> modalDialogProbe = McpServer::visibleModalDialogTitle;
 
@@ -503,6 +508,9 @@ public final class McpServer {
         if (stopped().get()) {
             return ToolResult.ok(STOPPED_MESSAGE);
         }
+        String conversation = OnEdt.conversation();
+        String ended = conversation == null ? null : conversationCheck.apply(conversation);
+        if (ended != null) return ToolResult.error(ended);
         Tool tool = registry.get(name);
         if (tool == null) {
             List<Tool> all = registry.all();

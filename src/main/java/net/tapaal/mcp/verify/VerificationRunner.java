@@ -138,6 +138,8 @@ public final class VerificationRunner implements TraceSource {
      */
     public static final class Run {
         private final String id;
+        /** The chat conversation whose call started the run (its key), or null. */
+        private final String conversation = net.tapaal.mcp.tools.OnEdt.conversation();
         private final WeakReference<PetriNetTab> tab;
         private final String netName;
         /** The net and queries as TAPAAL saves them, when the run started; null once the run ended. */
@@ -198,6 +200,8 @@ public final class VerificationRunner implements TraceSource {
         public String id() { return id; }
         /** The run's tab, or null once it is closed. */
         public PetriNetTab tab() { return tab.get(); }
+        /** The chat conversation that started it, or null. */
+        public String conversation() { return conversation; }
         /** The tab's name when the run started. */
         public String netName() { return netName; }
         public boolean isFinished() { return finished.getCount() == 0; }
@@ -280,6 +284,17 @@ public final class VerificationRunner implements TraceSource {
         synchronized (LOCK) {
             List<String> ids = new ArrayList<>();
             for (Run r : RUNS.getOrDefault(tab, List.of())) ids.add(r.id);
+            return ids;
+        }
+    }
+
+    /** The ids of the kept batch runs that the chat conversation {@code conversation} started, oldest first. */
+    public static List<String> batchRunIds(String conversation) {
+        synchronized (LOCK) {
+            List<String> ids = new ArrayList<>();
+            for (Run r : RUNS.getOrDefault(null, List.of())) {
+                if (r.isBatch() && java.util.Objects.equals(r.conversation, conversation)) ids.add(r.id);
+            }
             return ids;
         }
     }

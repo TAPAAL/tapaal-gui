@@ -147,14 +147,16 @@ public final class GuiWorkspace implements Workspace {
 
     /**
      * Adds the tab and selects it, as TAPAAL does. In a call of a chat conversation that has its net, the new tab gets a
-     * conversation of its own (the chat makes it when it shows the tab); a conversation of no net makes it its net.
+     * conversation of its own (the chat makes it when it shows the tab); a conversation of no net makes it its net,
+     * unless the net was saved with a conversation, which its tab's own conversation reopens.
      */
     @Override
     public void open(PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
         PetriNetTab own = ownTab();
         window.open(tab, sidePanelsAsPreferred);
         String key = OnEdt.conversation();
-        if (own == null && ConversationTabs.isRegistered(key)) ConversationTabs.adopt(key, tab);
+        // the conversation of no net makes it its net, unless the net was saved with a conversation of its own
+        if (own == null && ConversationTabs.isRegistered(key) && !ConversationTabs.holdsSavedConversation(tab)) ConversationTabs.adopt(key, tab);
     }
 
     /** Refused in a chat conversation's call, which works only on its own net (one of no net takes the first net open). */

@@ -89,4 +89,16 @@ class ConversationPathTest {
         assertEquals(null, McpServer.conversationKey("/mcp"));
         assertEquals(KEY, McpServer.conversationKey("/mcp/c/" + KEY));
     }
+
+    @Test
+    void aCallOfAConversationThatHasEndedIsRefusedBeforeAnyToolRuns() throws Exception {
+        try {
+            server.conversationCheck = key -> key.equals(KEY) ? null : "This conversation has ended.";
+            assertEquals("true " + KEY, call("/mcp/c/" + KEY, "edtKey"));
+            assertEquals("This conversation has ended.", call("/mcp/c/Ended0123456789abcdef", "engineKey"), "also a tool reading no net");
+            assertEquals("true null", call("/mcp", "edtKey"), "the plain address is not checked");
+        } finally {
+            server.conversationCheck = key -> null;
+        }
+    }
 }

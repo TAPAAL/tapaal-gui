@@ -341,10 +341,68 @@ class ConversationBindingTest {
         twoNetsWithTheConversationsNotShown(ours, shown);
         call(KEY, "getContext", "{}");
         TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("BeforeReset"));
-        TestTabs.runOnEdt(() -> ConversationTabs.restarted(KEY)); // Reset chat, or its agent started again
+        TestTabs.runOnEdt(() -> ConversationTabs.restarted(KEY, false)); // Reset chat, or its agent started again
         String report = call(KEY, "getContext", "{}").text();
         assertFalse(report.contains("BeforeReset") || report.contains("No changes"), "a fresh start: " + report);
         TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("AfterReset"));
         assertTrue(call(KEY, "getContext", "{}").text().contains("AfterReset"));
+    }
+
+    @Test
+    void theConversationOfNoNetLeavesANetSavedWithAConversationToItsOwn() throws Exception {
+        TestTabs.runOnEdt(() -> ConversationTabs.register(KEY));
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("tapaal-saved-conversation", ".tapn");
+        try {
+            PetriNetTab saved = TestTabs.load("intro-example.tapn");
+            TestTabs.runOnEdt(() -> {
+                saved.network().setAgentConversation(new dk.aau.cs.model.tapn.TimedArcPetriNetNetwork.AgentConversation("CLAUDE_CODE", "s-1"));
+                saved.writeNetToFile(file.toFile());
+            });
+            ToolResult opened = call(KEY, "openNet", "{\"path\": \"" + file.toString().replace("\\", "\\\\") + "\"}");
+            assertFalse(opened.isError(), opened.text());
+            assertTrue(opened.text().contains("was opened in a new tab, which is now shown with the conversation saved with it; the user "
+                + "continues there."), opened.text());
+            PetriNetTab tab = window.shown;
+            TestTabs.runOnEdt(() -> {
+                assertNull(ConversationTabs.keyOf(tab), "not taken: its own conversation reopens the saved one");
+                assertNull(ConversationTabs.tabOf(KEY));
+            });
+            ToolResult refused = call(KEY, "getContext", "{}");
+            assertTrue(refused.text().startsWith("This conversation has no net"), "adoptFirst does not take it either: " + refused.text());
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void theCapOnUnreportedChangesIsReportedToItsOwnReaderOnce() throws Exception {
+        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+        PetriNetTab shown = TestTabs.load("alternating-bit-protocol.tapn");
+        twoNetsWithTheConversationsNotShown(ours, shown);
+        call(KEY, "getContext", "{}");
+        call(null, "getContext", "{}");
+        int[] n = {0};
+        for (int i = 0; i < 205; i++) { // the user renames a place between agent calls, more often than is kept
+            TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("Renamed" + n[0]++));
+            call(null, "getModel", "{}"); // another agent's call keeps the user's changes
+        }
+        String terminal = call(null, "getContext", "{}").text();
+        assertFalse(terminal.contains("left out"), "not the terminal agent's net: " + terminal);
+        String report = call(KEY, "getContext", "{}").text();
+        assertTrue(report.contains("(5 older changes were left out: too many to keep)"), report);
+        TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("Once"));
+        assertFalse(call(KEY, "getContext", "{}").text().contains("left out"), "once");
+    }
+
+    @Test
+    void aReopenedConversationHearsOfTheChangesSinceTheNetWasOpened() throws Exception {
+        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+        PetriNetTab shown = TestTabs.load("alternating-bit-protocol.tapn");
+        twoNetsWithTheConversationsNotShown(ours, shown);
+        call(null, "getContext", "{}");
+        TestTabs.runOnEdt(() -> ours.allTemplates().iterator().next().model().places().get(0).setName("BeforeTheAgentCame"));
+        TestTabs.runOnEdt(() -> ConversationTabs.restarted(KEY, true)); // its session reopens the saved conversation
+        String report = call(KEY, "getContext", "{}").text();
+        assertTrue(report.contains("BeforeTheAgentCame"), report);
     }
 }

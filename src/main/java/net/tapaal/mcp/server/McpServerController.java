@@ -67,6 +67,15 @@ public final class McpServerController {
         } catch (BindException e) {
             throw new PortInUseException(port, e);
         }
+        // a call of a chat conversation that has ended is refused before any tool runs, also one reading no net
+        s.conversationCheck = key -> {
+            try {
+                return net.tapaal.mcp.tools.OnEdt.callEvenWithDialog(() ->
+                    net.tapaal.mcp.ui.ConversationTabs.isRegistered(key) ? null : net.tapaal.mcp.ui.ConversationTabs.ENDED);
+            } catch (net.tapaal.mcp.tools.ToolException interrupted) {
+                return interrupted.getMessage();
+            }
+        };
         s.start();
         server = s;
         warnedPort = -1;

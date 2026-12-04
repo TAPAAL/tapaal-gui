@@ -295,6 +295,7 @@ public final class AcpSession {
         } catch (IOException | RuntimeException e) {
             model.addNote(Note.Level.ERROR, "TAPAAL could not start the agent: " + message(e), null);
             model.setState(State.ERROR);
+            pendingLoad = null; // nothing reopens it: it is not open anywhere
             return;
         }
         handler.mine = started;
@@ -719,6 +720,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        pendingLoad = null;
         permissionRequests.clear();
         if (model.state() != State.ERROR) model.setState(State.STOPPED);
         if (ending != null) {
@@ -1036,6 +1038,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        pendingLoad = null;
         model.setState(State.ERROR);
     }
 

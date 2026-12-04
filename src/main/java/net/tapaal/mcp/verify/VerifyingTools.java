@@ -121,11 +121,15 @@ public final class VerifyingTools {
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
+                    String id = (String) args.get("runId");
+                    String conversation = OnEdt.conversation();
                     // like every tool: says so when no net is open, unless the run is a batch, which needs no net
-                    if (!isBatch(VerificationRunner.latest(), (String) args.get("runId"))) onEdt(workspace::selected);
-                    PetriNetTab own = onEdt(workspace::ownTab);
-                    return ToolResult.ok(waitAndRender(withHeader(workspace, () -> own == null ? findRun((String) args.get("runId"))
-                        : ownRun(own, (String) args.get("runId"), false)), waitMillis(args), null));
+                    // a chat conversation's own net, if it has one; a batch run needs none
+                    boolean batch = isBatch(conversation == null ? VerificationRunner.latest() : java.util.Optional.empty(), id);
+                    if (!batch && conversation == null) onEdt(workspace::selected);
+                    PetriNetTab own = batch || conversation == null ? null : onEdt(workspace::ownTab);
+                    return ToolResult.ok(waitAndRender(withHeader(workspace, () -> conversation == null
+                        ? findRun(id) : ownRun(own, conversation, id, false)), waitMillis(args), null));
                 }),
             new Tool("stopVerification", GROUP,
                 "Stops a verification run: the engine working on a query is killed, and queued queries are not verified. "
@@ -135,10 +139,12 @@ public final class VerifyingTools {
                 ThreadMark.ENGINE,
                 args -> {
                     String id = (String) args.get("runId");
-                    if (!isBatch(VerificationRunner.active(), id)) onEdt(workspace::selected);
-                    PetriNetTab own = onEdt(workspace::ownTab);
-                    VerificationRunner.Run run = withHeader(workspace, () -> own != null ? ownRun(own, id, true) : id == null
-                        ? VerificationRunner.active().orElseThrow(() -> new ToolException(noRunGoing()))
+                    String conversation = OnEdt.conversation();
+                    boolean batch = isBatch(conversation == null ? VerificationRunner.active() : java.util.Optional.empty(), id);
+                    if (!batch && conversation == null) onEdt(workspace::selected);
+                    PetriNetTab own = batch || conversation == null ? null : onEdt(workspace::ownTab);
+                    VerificationRunner.Run run = withHeader(workspace, () -> conversation != null ? ownRun(own, conversation, id, true)
+                        : id == null ? VerificationRunner.active().orElseThrow(() -> new ToolException(noRunGoing()))
                         : findRun(id));
                     String finished = "Run " + run.id() + " had already finished; nothing was stopped.";
                     // decided on the EDT, where an unfolding opens its tab: one that has opened it has finished
@@ -392,24 +398,33 @@ public final class VerifyingTools {
     }
 
     /**
-     * For a chat conversation, which works only on its own net {@code own}: the run {@code id}, refused when it verified
-     * another net; without id the run going on on {@code own} ({@code going}) or its latest run.
+     * For the chat conversation {@code conversation}, which works only on its own net {@code own} (null while it has
+     * none) and its own batch runs: the run {@code id}, refused when it verified another net or is another
+     * conversation's batch run; without id the run of its own going on ({@code going}) or its latest.
      */
-    private static VerificationRunner.Run ownRun(PetriNetTab own, String id, boolean going) throws ToolException {
+    private static VerificationRunner.Run ownRun(PetriNetTab own, String conversation, String id, boolean going) throws ToolException {
+        String name = own == null ? "your net" : own.getTabTitle();
         if (id != null && !id.isBlank()) {
             VerificationRunner.Run run = findRun(id);
-            if (run.isBatch() || run.tab() == own) return run;
+            if (run.isBatch()) {
+                if (java.util.Objects.equals(run.conversation(), conversation)) return run;
+                throw new ToolException("Run " + run.id() + " is a batch run of another agent; in TAPAAL's chat you work only on "
+                    + name + " and your own runs.");
+            }
+            if (own != null && run.tab() == own) return run;
             throw new ToolException("Run " + run.id() + " verified another net (" + run.netName() + "); in TAPAAL's chat you work only "
-                + "on " + own.getTabTitle() + " and its runs.");
+                + "on " + name + " and its runs.");
         }
-        List<String> ids = VerificationRunner.runIds(own);
+        List<String> ids = new ArrayList<>(own == null ? List.of() : VerificationRunner.runIds(own));
+        ids.addAll(VerificationRunner.batchRunIds(conversation));
+        ids.sort(java.util.Comparator.comparingInt(r -> Integer.parseInt(r.substring(1)))); // r1, r2, ...: oldest first
         if (going) {
-            return VerificationRunner.active().filter(r -> r.tab() == own).orElseThrow(() -> new ToolException(ids.isEmpty()
-                ? "No verification is running on " + own.getTabTitle() + "."
-                : "No verification is running on " + own.getTabTitle() + "; its latest run, " + ids.get(ids.size() - 1)
+            return VerificationRunner.active().filter(r -> ids.contains(r.id())).orElseThrow(() -> new ToolException(ids.isEmpty()
+                ? "No verification is running on " + name + "."
+                : "No verification is running on " + name + "; its latest run, " + ids.get(ids.size() - 1)
                     + ", has finished. Read its results with getVerificationResults " + ids.get(ids.size() - 1) + "."));
         }
-        if (ids.isEmpty()) throw new ToolException("No verification has been run on " + own.getTabTitle() + " yet; start one with verifyQueries.");
+        if (ids.isEmpty()) throw new ToolException("No verification has been run on " + name + " yet; start one with verifyQueries.");
         return findRun(ids.get(ids.size() - 1));
     }
 

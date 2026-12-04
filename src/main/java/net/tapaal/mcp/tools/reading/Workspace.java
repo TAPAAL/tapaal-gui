@@ -32,7 +32,8 @@ public interface Workspace {
     /**
      * The net of the chat conversation whose call runs, when it has one: its tools act only on it, the tabs they open get
      * conversations of their own and are not selected, and it cannot select or close tabs. Null otherwise (the terminal
-     * agent, external clients, the chat while no net is open, and workspaces without a chat).
+     * agent, external clients, the chat while no net is open, and workspaces without a chat). Asking may give the chat's
+     * conversation of no net its net: the first open net that has no conversation and holds no saved one.
      *
      * @throws ToolException when that conversation's net was closed
      */

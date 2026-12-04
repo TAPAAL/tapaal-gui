@@ -1427,14 +1427,23 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
 
     /** Calls {@code listener} whenever the selected net tab changes, also when a tab is opened or closed. */
     public void addTabSelectionListener(javax.swing.event.ChangeListener listener) {
-        appTab.addChangeListener(listener);
-        // closing a tab after the selected one leaves the selection as it was, and sends no change
-        appTab.addContainerListener(new java.awt.event.ContainerAdapter() {
-            @Override
-            public void componentRemoved(java.awt.event.ContainerEvent e) {
-                listener.stateChanged(new javax.swing.event.ChangeEvent(appTab));
-            }
-        });
+        TabSelection.listen(appTab, listener);
+    }
+
+    /** {@link #addTabSelectionListener} on any tabbed pane (testable without a window). */
+    static final class TabSelection {
+        private TabSelection() {}
+
+        static void listen(javax.swing.JTabbedPane tabs, javax.swing.event.ChangeListener listener) {
+            tabs.addChangeListener(listener);
+            // closing a tab after the selected one leaves the selection as it was, and sends no change
+            tabs.addContainerListener(new java.awt.event.ContainerAdapter() {
+                @Override
+                public void componentRemoved(java.awt.event.ContainerEvent e) {
+                    listener.stateChanged(new javax.swing.event.ChangeEvent(tabs));
+                }
+            });
+        }
     }
 
     /**

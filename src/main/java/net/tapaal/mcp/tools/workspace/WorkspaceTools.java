@@ -7,6 +7,7 @@ import net.tapaal.mcp.model.NetSummary;
 import net.tapaal.mcp.tools.ReadFile;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
@@ -330,6 +331,12 @@ public final class WorkspaceTools {
     public static String open(Workspace ws, PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
         PetriNetTab own = ws.ownTab();
         ws.open(tab, sidePanelsAsPreferred);
+        if (own == null && net.tapaal.mcp.ui.ConversationTabs.isRegistered(OnEdt.conversation())
+            && net.tapaal.mcp.ui.ConversationTabs.holdsSavedConversation(tab)) {
+            // the chat's conversation of no net: the net reopens the conversation saved with it, in its own tab
+            return tab.getTabTitle() + " was opened in a new tab, which is now shown with the conversation saved with it; "
+                + "the user continues there.";
+        }
         return own == null ? null : ownConversation(tab, own, true);
     }
 
@@ -363,7 +370,14 @@ public final class WorkspaceTools {
 
     /** "a.tapn, b.tapn (selected)", or the chat conversation's own net marked. */
     private static String openTabs(Workspace ws) throws ToolException {
-        Workspace.EditorContext ctx = ws.context();
+        Workspace.EditorContext ctx;
+        try {
+            ctx = ws.context();
+        } catch (ToolException noNetOfItsOwn) { // the chat's conversation of no net, once a net of another one is open
+            List<String> titles = new ArrayList<>();
+            for (PetriNetTab tab : ws.allTabs()) titles.add(tab.getTabTitle());
+            return String.join(", ", titles);
+        }
         String mark = ReadingTools.selectedMark(ws);
         List<String> tabs = new ArrayList<>();
         for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? mark : ""));
