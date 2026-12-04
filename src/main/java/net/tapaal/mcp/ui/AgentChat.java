@@ -24,12 +24,13 @@ import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
 
 /**
- * The AI agent chat: one conversation per net. Each conversation is its own Agent Client Protocol agent
+ * The AI agent chat: one conversation per net tab. Each conversation is its own Agent Client Protocol agent
  * ({@link AcpSession}) of the agent chosen in Connect an AI agent, started on its first message (or Continue, or Open AI
- * agent while it is shown), and ended when its last tab closes, when the agent, its command or the endpoint changes, or
- * when TAPAAL exits. A conversation reaches TAPAAL through its own endpoint address ({@code /mcp/c/<key>}), so its tools
- * act on its own net ({@link ConversationTabs}), also while the user looks at another one; a tab its tools open joins
- * it. With no net open the chat shows one conversation that the next net opened joins.
+ * agent while it is shown), and ended when its tab closes, when the agent, its command or the endpoint changes, or when
+ * TAPAAL exits. A conversation reaches TAPAAL through its own endpoint address ({@code /mcp/c/<key>}), so its tools act
+ * only on its own tab ({@link ConversationTabs}), also while the user looks at another one; a net its tools open gets a
+ * tab, shown with a conversation of its own, while the calling one goes on in the background. With no net open the chat
+ * shows one conversation, which the first net opened (by the user or by its tools) then belongs to.
  * <p>
  * The selected net's conversation's {@link AgentChatPanel} is docked in the {@link AgentSideArea} right of the net tabs in
  * TAPAAL's window, or it floats in {@link AgentChatWindow}, as the user chose with Float and Dock (saved). While docked
@@ -66,8 +67,6 @@ public final class AgentChat {
     private final List<Conversation> conversations = new ArrayList<>();
     /** The conversation that owns no net yet, shown while no net is open; or null. */
     private Conversation workspace;
-    /** The conversation of the net selected last, or null. */
-    private Conversation lastVisible;
     /** Marks a tab's title while its conversation answers and is not shown, or unmarks it. */
     BiConsumer<PetriNetTab, Boolean> busyMarker = (tab, busy) -> {};
     /** The tabs marked busy now. */
@@ -202,10 +201,10 @@ public final class AgentChat {
         return key.toString();
     }
 
-    /** The net {@code c} acts on: its working tab, or the selected tab while it has none. */
+    /** The net {@code c} acts on: its tab, or the selected tab while it has none. */
     private PetriNetTab netOf(Conversation c) {
-        PetriNetTab working = ConversationTabs.working(c.key);
-        return working != null ? working : selectedTab.get();
+        PetriNetTab tab = ConversationTabs.tabOf(c.key);
+        return tab != null ? tab : selectedTab.get();
     }
 
     private Conversation byKey(String key) {
@@ -221,11 +220,11 @@ public final class AgentChat {
     }
 
     /**
-     * The selected net's conversation, made when it has none: the conversation begun while no net was open goes on with
-     * the net, else a new one begins. While no net is open, the conversation of no net.
+     * The selected net's conversation, made when it has none: the conversation of no net, when there is one, takes the
+     * first net opened, else a new one begins. While no net is open, the conversation of no net.
      */
     Conversation current() {
-        if (workspace != null && !ConversationTabs.tabsOf(workspace.key).isEmpty()) workspace = null; // it opened a net
+        if (workspace != null && ConversationTabs.tabOf(workspace.key) != null) workspace = null; // it opened its net
         PetriNetTab tab = selectedTab.get();
         if (tab == null) {
             if (workspace == null) workspace = create();
@@ -233,9 +232,10 @@ public final class AgentChat {
         }
         Conversation c = conversationOf(tab);
         if (c == null) {
+            // the chat of no net goes on with the first net opened; any other net gets a new conversation
             c = workspace != null ? workspace : create();
             workspace = null;
-            ConversationTabs.work(c.key, tab);
+            ConversationTabs.adopt(c.key, tab);
         }
         return c;
     }
@@ -272,33 +272,18 @@ public final class AgentChat {
 
     /**
      * Another net was selected, opened or closed: the chat shows its conversation, and the area its highlights next to a
-     * docked chat. A conversation whose every net was closed ends (once its turn ends), unless no net is open: then it
-     * stays as the chat of no net.
+     * docked chat. A conversation whose tab was closed ends (once its turn ends).
      */
     void selectedTabChanged() {
-        List<PetriNetTab> open = openTabs.get();
-        ConversationTabs.retainOpen(open);
-        PetriNetTab tab = selectedTab.get();
-        if (tab != null) ConversationTabs.selected(tab);
-        // The one the user saw last stays when no net is open, also while it answers (or was to end with its turn).
-        if (open.isEmpty() && workspace == null && lastVisible != null && conversations.contains(lastVisible)
-            && ConversationTabs.tabsOf(lastVisible.key).isEmpty()) {
-            workspace = lastVisible;
-            lastVisible.ending = false;
-            ConversationTabs.followSelection(lastVisible.key);
-        }
+        ConversationTabs.retainOpen(openTabs.get());
         for (Conversation c : List.copyOf(conversations)) {
-            if (c == workspace || c.ending || !ConversationTabs.tabsOf(c.key).isEmpty()) continue;
-            if (open.isEmpty() && workspace == null) {
-                workspace = c;
-                ConversationTabs.followSelection(c.key);
-            } else {
-                end(c);
-            }
+            if (!c.ending && ConversationTabs.lostItsTab(c.key)) end(c);
         }
-        // A conversation begun while no net was open goes on with the net opened now, also while the chat is closed.
-        if (tab != null && conversationOf(tab) == null && workspace != null && ConversationTabs.tabsOf(workspace.key).isEmpty()) {
-            ConversationTabs.work(workspace.key, tab);
+        if (workspace != null && ConversationTabs.tabOf(workspace.key) != null) workspace = null; // it opened its net
+        // The first net opened, also by the user, becomes the net of the chat of no net, also while the chat is closed.
+        PetriNetTab tab = selectedTab.get();
+        if (workspace != null && tab != null && conversationOf(tab) == null) {
+            ConversationTabs.adopt(workspace.key, tab);
             workspace = null;
         }
         place();
@@ -309,7 +294,7 @@ public final class AgentChat {
         updateBusy();
     }
 
-    /** Ends {@code c}, whose every net was closed; one that answers ends when its turn does. */
+    /** Ends {@code c}, whose tab was closed; one that answers ends when its turn does. */
     private void end(Conversation c) {
         if (c.session.isTurnRunning()) {
             c.ending = true;
@@ -321,7 +306,6 @@ public final class AgentChat {
         ConversationTabs.unregister(c.key);
         conversations.remove(c);
         if (workspace == c) workspace = null;
-        if (lastVisible == c) lastVisible = null;
         updateBusy();
     }
 
@@ -337,10 +321,10 @@ public final class AgentChat {
     /** Marks the tabs of the conversations that answer while another is shown, and unmarks the others. */
     private void updateBusy() {
         Conversation visible = visible();
-        if (visible != null) lastVisible = visible;
         Set<PetriNetTab> busy = new HashSet<>();
         for (Conversation c : conversations) {
-            if (c != visible && c.session.isTurnRunning()) busy.addAll(ConversationTabs.tabsOf(c.key));
+            PetriNetTab tab = ConversationTabs.tabOf(c.key);
+            if (c != visible && tab != null && c.session.isTurnRunning()) busy.add(tab);
         }
         for (PetriNetTab tab : List.copyOf(markedBusy)) {
             if (!busy.contains(tab)) {

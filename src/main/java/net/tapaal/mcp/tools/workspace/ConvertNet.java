@@ -45,7 +45,8 @@ final class ConvertNet {
                 + "guards and colored markings; stochastic: delay distributions) and the answer says what was removed. "
                 + "Stochastic queries become SMC queries and back. A stochastic net must be timed and not a game. The new "
                 + "tab is not saved; only the user can save it. Not an undo step: to take a conversion back, close the new tab with closeTab, which you may do only while nothing in "
-                + "the copy has changed since convertNet made it.",
+                + "the copy has changed since convertNet made it. In TAPAAL's chat panel the new tab gets a conversation of its own, you keep working on your net, "
+                + "and closeTab is not available.",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"timed\": {\"type\": \"boolean\", \"description\": \"Time semantics (timed-arc Petri net).\"}, "
                 + "\"game\": {\"type\": \"boolean\", \"description\": \"Game semantics (controllable and uncontrollable transitions).\"}, "
@@ -101,9 +102,10 @@ final class ConvertNet {
         if (!queries.isEmpty()) notes.add(queries);
         tab.setNetChanged(true); // a new, unsaved net: closing it asks the user
         AgentTabs.add(tab); // closeTab lets the agent close it while it is untouched
-        ws.open(tab, false); // as the status-bar switches do
-        String text = "Converted " + original.getTabTitle() + " to " + type(tab.lens) + " in this new tab and selected it; the tab "
-            + original.getTabTitle() + " is unchanged. The new tab is not saved.\n" + String.join("\n", done);
+        String ownConversation = WorkspaceTools.open(ws, tab, false); // as the status-bar switches do
+        String text = "Converted " + original.getTabTitle() + " to " + type(tab.lens) + " in this new tab and selected it"
+            + "; the tab " + original.getTabTitle() + " is unchanged. The new tab is not saved." + (ownConversation == null ? "" : " " + ownConversation)
+            + "\n" + String.join("\n", done);
         NetDocument doc = NetDocument.fromTab(tab);
         return WorkspaceTools.answer(ws, tab, text, notes)
             + ProblemCollector.render(ProblemCollector.collect(doc, ws.ids(doc)), doc.components().size() > 1);

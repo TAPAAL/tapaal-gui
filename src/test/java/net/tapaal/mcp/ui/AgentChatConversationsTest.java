@@ -101,19 +101,19 @@ class AgentChatConversationsTest {
     }
 
     @Test
-    void eachNetHasItsOwnConversationAndTheChatOfNoNetGoesOnWithTheFirstNet() throws Exception {
+    void eachTabHasItsOwnConversationAndTheChatOfNoNetGoesOnWithTheFirstNet() throws Exception {
         PetriNetTab a = TestTabs.load("intro-example.tapn");
         PetriNetTab b = TestTabs.load("alternating-bit-protocol.tapn");
         chat = chat(null);
         TestTabs.runOnEdt(() -> {
             chat.show();
-            chat.model().addUserMessage("open a net for me");
+            chat.model().addUserMessage("hello");
         });
         AgentChat.Conversation none = TestTabs.onEdt(chat::current);
 
-        select(a);
+        select(a); // the user opens a net from the menu
         TestTabs.runOnEdt(() -> {
-            assertSame(none, chat.current(), "the net opened next joins the chat begun with no net open");
+            assertSame(none, chat.current(), "the chat of no net goes on with the first net opened");
             assertEquals(none.key, ConversationTabs.keyOf(a));
             assertEquals(1, chat.model().items().size());
         });
@@ -123,14 +123,57 @@ class AgentChatConversationsTest {
             AgentChat.Conversation second = chat.current();
             assertNotSame(none, second, "another net, another conversation");
             assertNotEquals(none.key, second.key);
-            assertTrue(chat.model().items().isEmpty());
             assertSame(second.panel, chat.panel());
             assertSame(a, none.panel.selectedNet.get(), "a conversation not shown still links to its own net");
             assertSame(b, second.panel.selectedNet.get());
         });
-
         select(a);
         TestTabs.runOnEdt(() -> assertSame(none, chat.current(), "back to the first net's conversation"));
+
+        closeTab(a, b);
+        closeTab(b, null);
+        TestTabs.runOnEdt(() -> {
+            AgentChat.Conversation fresh = chat.current();
+            assertEquals(List.of(fresh), chat.conversations(), "the nets' conversations ended with their tabs");
+            assertTrue(fresh.model.items().isEmpty(), "with no net open, a new chat of no net");
+        });
+    }
+
+    @Test
+    void theChatOfNoNetTakesTheFirstNetAlsoWhileTheChatIsClosed() throws Exception {
+        PetriNetTab a = TestTabs.load("intro-example.tapn");
+        chat = chat(null);
+        TestTabs.runOnEdt(() -> {
+            chat.show();
+            chat.close();
+        });
+        AgentChat.Conversation none = TestTabs.onEdt(chat::current);
+        select(a);
+        TestTabs.runOnEdt(() -> {
+            assertEquals(none.key, ConversationTabs.keyOf(a), "its calls now act on that net, and its tab gets the busy marker");
+            assertEquals(List.of(none), chat.conversations());
+        });
+    }
+
+    /** The user's case: a net the agent opens is shown with its own conversation, not started; the first keeps its tab. */
+    @Test
+    void aNetTheAgentOpensIsShownWithAConversationOfItsOwnThatHasNotStarted() throws Exception {
+        PetriNetTab mine = TestTabs.load("intro-example.tapn");
+        PetriNetTab opened = TestTabs.load("alternating-bit-protocol.tapn");
+        chat = chat(null);
+        select(mine);
+        TestTabs.runOnEdt(chat::show);
+        AgentChat.Conversation conversation = TestTabs.onEdt(chat::current);
+        select(opened); // as openNet in a call of this conversation: the new tab is selected
+        TestTabs.runOnEdt(() -> {
+            AgentChat.Conversation own = chat.current();
+            assertNotSame(conversation, own, "the opened net has its own conversation");
+            assertSame(own.panel, chat.panel(), "and the chat shows it");
+            assertFalse(own.session.isAlive(), "not started until the user chats there");
+            assertTrue(own.model.items().isEmpty());
+            assertEquals(mine, ConversationTabs.tabOf(conversation.key), "the first conversation keeps its tab");
+            assertTrue(chat.conversations().contains(conversation));
+        });
     }
 
     @Test
@@ -194,31 +237,28 @@ class AgentChatConversationsTest {
         await("it ended with its turn", () -> !chat.conversations().contains(busy));
         TestTabs.runOnEdt(() -> {
             assertFalse(busy.session.isAlive());
-            assertEquals(1, chat.conversations().size(), "only the shown net's conversation is left");
+            assertEquals(1, chat.conversations().size(), "only the shown net's conversation is left (the chat of no net took a)");
+            assertTrue(chat.conversations().contains(chat.current()));
         });
     }
 
     @Test
-    void closingTheLastNetWhileItsConversationAnswersKeepsItAsTheChatOfNoNet() throws Exception {
+    void closingTheLastNetWhileItsConversationAnswersEndsItAfterItsTurn() throws Exception {
         PetriNetTab a = TestTabs.load("intro-example.tapn");
         chat = chat(null);
         select(a);
         TestTabs.runOnEdt(chat::show);
-        AgentChat.Conversation shown = TestTabs.onEdt(chat::current);
-        startFake(shown, "slow-no-permission");
-        TestTabs.runOnEdt(() -> assertTrue(shown.session.prompt("a long job")));
+        AgentChat.Conversation answering = TestTabs.onEdt(chat::current);
+        startFake(answering, "slow-no-permission");
+        TestTabs.runOnEdt(() -> assertTrue(answering.session.prompt("a long job")));
         closeTab(a, null);
         TestTabs.runOnEdt(() -> {
-            assertSame(shown, chat.current(), "the same conversation, still answering");
-            assertSame(shown.panel, chat.panel());
-            assertTrue(shown.session.isTurnRunning());
-            shown.session.cancel();
+            assertNotSame(answering, chat.current(), "the chat of no net is shown");
+            assertTrue(answering.session.isTurnRunning(), "the turn goes on");
+            answering.session.cancel();
         });
-        await("the turn ended", () -> !shown.session.isTurnRunning());
-        TestTabs.runOnEdt(() -> {
-            assertTrue(chat.conversations().contains(shown), "it does not end with its turn");
-            assertTrue(shown.session.isAlive());
-        });
+        await("it ended with its turn", () -> !chat.conversations().contains(answering));
+        TestTabs.runOnEdt(() -> assertFalse(answering.session.isAlive()));
     }
 
     @Test

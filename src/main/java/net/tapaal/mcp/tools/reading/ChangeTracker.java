@@ -3,6 +3,7 @@ package net.tapaal.mcp.tools.reading;
 import net.tapaal.mcp.model.NetSnapshot;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.workspace.AgentTabs;
+import pipe.gui.petrinet.PetriNetTab;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -32,6 +33,10 @@ public final class ChangeTracker {
     private final List<String> pendingTabs = new ArrayList<>();
     /** True from the first snapshot until the first report, which then has nothing to compare with. */
     private boolean noBaseline;
+    /** Of each tab a chat conversation reported on, that conversation's key: a new conversation starts from now on. */
+    private final java.util.Map<Object, String> reportedIn = new java.util.WeakHashMap<>();
+    /** At most this many changes are kept per tab, and tab lines, not reported yet; older ones are dropped. */
+    static final int MAX_PENDING = 200;
     /** How many tab snapshots were built (for tests of the cost per call). */
     private int snapshotsBuilt;
 
@@ -86,6 +91,7 @@ public final class ChangeTracker {
                 if (!AgentTabs.madeByAgent(tab.key())) pendingTabs.add("opened tab " + tab.document().name());
             } else {
                 before.pending().addAll(now.allChangesSince(before.snapshot()));
+                dropOldest(before.pending());
             }
         }
         for (TabState state : tabs) {
@@ -98,56 +104,59 @@ public final class ChangeTracker {
         if (selected != null && wasSelected != null && wasSelected.key().get() != selected.key() && !selectedByAgent) {
             pendingTabs.add("selected tab changed from " + wasSelected.name() + " to " + selected.document().name());
         }
+        dropOldest(pendingTabs);
         install(open, snapshots);
+    }
+
+    /** Keeps the newest {@link #MAX_PENDING} lines: a chat conversation hears only of its own net, so others may pile up. */
+    private static void dropOldest(List<String> lines) {
+        if (lines.size() > MAX_PENDING) lines.subList(0, lines.size() - MAX_PENDING).clear();
     }
 
     /**
      * The user's changes not reported yet: opened and closed tabs, a change of the selected tab, the changes in the
-     * selected tab, and how many changes other tabs have. Empty on the first report when nothing was collected;
+     * selected tab, and how many changes other tabs have; in a chat conversation's call only the changes in its own net
+     * ({@link Workspace#ownTab}). Empty on the first report when nothing was collected;
      * otherwise ends with a newline.
      */
     public synchronized String report(Workspace ws) {
         collect(ws);
-        List<String> lines = new ArrayList<>(pendingTabs);
-        pendingTabs.clear();
+        PetriNetTab own;
+        try {
+            own = ws.ownTab();
+        } catch (ToolException closed) {
+            own = null;
+        }
+        // A chat conversation hears only of its own net, from its first report on: the tabs' and the other nets' changes
+        // stay for the others.
+        boolean fresh = false;
+        if (own != null) {
+            String key = net.tapaal.mcp.tools.OnEdt.conversation();
+            fresh = !java.util.Objects.equals(reportedIn.put(own, key), key);
+            TabState state = fresh ? state(own) : null;
+            if (state != null) state.pending().clear();
+        }
+        List<String> lines = new ArrayList<>(own == null ? pendingTabs : List.of());
+        if (own == null) pendingTabs.clear();
         List<String> others = new ArrayList<>();
-        List<Workspace.OpenTab> open = ws.openTabs();
-        Object actedOn = actedOn(ws, open);
-        for (Workspace.OpenTab tab : open) {
+        for (Workspace.OpenTab tab : ws.openTabs()) {
             TabState state = state(tab.key());
             if (state == null || state.pending().isEmpty()) continue;
-            if (actedOn != null ? tab.key() == actedOn : tab.selected()) {
+            if (own != null ? tab.key() == own : tab.selected()) {
                 lines.addAll(NetSnapshot.cap(mergeMoves(state.pending())));
                 state.pending().clear();
-            } else {
+            } else if (own == null) {
                 int n = mergeMoves(state.pending()).size();
                 others.add("tab " + state.name() + " (" + n + (n == 1 ? " change" : " changes") + ")");
             }
         }
-        boolean first = noBaseline;
+        boolean first = noBaseline || fresh;
         noBaseline = false;
-        if (!others.isEmpty()) {
-            // a chat conversation works on its own net: other tabs' changes are not its business unless the user says so
-            lines.add("also changed by the user: " + String.join(", ", others) + (net.tapaal.mcp.tools.OnEdt.conversation() == null
-                ? "; select a tab to see its changes" : "; a tab's changes are listed when you work on it"));
-        }
+        if (!others.isEmpty()) lines.add("also changed by the user: " + String.join(", ", others) + "; select a tab to see its changes");
         if (lines.isEmpty()) return first ? "" : NO_CHANGES + "\n";
         StringBuilder out = new StringBuilder(CHANGES).append('\n');
         for (String line : lines) out.append("  ").append(line).append('\n');
         return out.toString();
-    }
-
-    /**
-     * The key of the open tab the tools act on when it is not the selected one (a chat conversation's net while the user
-     * looks at another), whose changes are then the ones reported in full; else null.
-     */
-    private static Object actedOn(Workspace ws, List<Workspace.OpenTab> open) {
-        try {
-            Object tab = ws.selectedTab();
-            return open.stream().anyMatch(t -> t.key() == tab && !t.selected()) ? tab : null;
-        } catch (ToolException noTab) {
-            return null;
-        }
     }
 
     /** The lines with all "moved N elements" lines added up into one, at the place of the first. */

@@ -77,12 +77,12 @@ public final class ToolCatalog {
 
     /**
      * The tools that change the window and not only the net: the simulator (TAPAAL's simulation mode is the window's),
-     * the view, and opening, selecting and closing tabs. A chat conversation uses them only while its net is shown
+     * the view, and the tools that open a net in a new tab, which is then selected. A chat conversation uses them only
+     * while its net is shown
      * ({@link Workspace#requireShown}), so that one answering in the background never takes the user's view.
      */
     public static final java.util.Set<String> NEED_THE_NET_SHOWN = java.util.Set.of("startSimulation", "stopSimulation", "fire",
-        "delay", "randomSteps", "goToStep", "importTrace", "setView", "openNet", "newNet", "selectTab", "closeTab", "convertNet",
-        "mergeComponents", "unfoldNet");
+        "delay", "randomSteps", "goToStep", "importTrace", "setView", "openNet", "newNet", "convertNet", "mergeComponents", "unfoldNet");
 
     /** {@code tool}, refused first when it is one of {@link #NEED_THE_NET_SHOWN} and its net is not shown. */
     private static Tool onScreen(Workspace workspace, Tool tool) {
@@ -106,7 +106,9 @@ public final class ToolCatalog {
 
     public static String instructions() {
         return "These tools read and edit the Petri net the user has open in TAPAAL; they always act on the selected tab "
-            + "(in TAPAAL's chat panel: on the net of your conversation, even while the user looks at another one), "
+            + "(in TAPAAL's chat panel each net tab has its own conversation: you act only on your conversation's net, also while "
+            + "the user looks at another tab; a net you open, create, convert, merge or unfold opens in a new tab that is shown "
+            + "with a conversation of its own, while you keep working on yours; you cannot select or close tabs), "
             + "and every answer starts with the name of the net it acted on. Start with getContext, and call it again "
             + "whenever the user says \"this\", \"here\" or \"the selected ...\", or may have changed things: it also "
             + "reports what the user changed since your last call. To work on another net, open a shipped example or a file "

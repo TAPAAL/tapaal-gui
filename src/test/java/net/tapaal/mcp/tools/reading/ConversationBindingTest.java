@@ -99,7 +99,7 @@ class ConversationBindingTest {
             window.open(ours, false);
             window.open(shown, false);
             ConversationTabs.register(KEY);
-            ConversationTabs.work(KEY, ours);
+            ConversationTabs.adopt(KEY, ours);
         });
     }
 
@@ -112,9 +112,10 @@ class ConversationBindingTest {
 
         ToolResult read = call(KEY, "getContext", "{}");
         assertFalse(read.isError(), read.text());
-        assertTrue(read.text().startsWith("Net: intro-example.tapn\n"), read.text());
-        assertTrue(call(null, "getContext", "{}").text().startsWith("Net: alternating-bit-protocol.tapn\n"),
-            "a call of no conversation (the terminal agent) acts on the shown net");
+        assertTrue(read.text().startsWith("Net: intro-example.tapn\nOpen tabs: intro-example.tapn (this conversation's net), "
+            + "alternating-bit-protocol.tapn\n"), read.text());
+        assertTrue(call(null, "getContext", "{}").text().startsWith("Net: alternating-bit-protocol.tapn\nOpen tabs: "
+            + "intro-example.tapn, alternating-bit-protocol.tapn (selected)\n"), "a call of no conversation (the terminal agent) acts on the shown net");
 
         ToolResult edit = call(KEY, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Background\"}]}");
         assertFalse(edit.isError(), edit.text());
@@ -125,20 +126,19 @@ class ConversationBindingTest {
     }
 
     @Test
-    void theToolsThatNeedTheNetOnScreenAreRefusedWhileItIsNot() throws Exception {
+    void theToolsThatChangeTheViewAreRefusedWhileTheNetIsNotShown() throws Exception {
         PetriNetTab ours = TestTabs.load("intro-example.tapn");
         PetriNetTab shown = TestTabs.load("alternating-bit-protocol.tapn");
         twoNetsWithTheConversationsNotShown(ours, shown);
-        for (String tool : List.of("setView", "selectTab", "closeTab", "newNet", "openNet", "convertNet", "mergeComponents",
-            "startSimulation", "stopSimulation", "fire", "randomSteps", "importTrace", "unfoldNet")) {
+        for (String tool : List.of("setView", "startSimulation", "stopSimulation", "fire", "randomSteps", "importTrace",
+            "openNet", "newNet", "convertNet", "mergeComponents", "unfoldNet")) {
             String args = switch (tool) {
                 case "setView" -> "{\"fit\": true}";
-                case "selectTab" -> "{\"tab\": \"intro-example\"}";
-                case "openNet" -> "{\"example\": \"intro-example\"}";
-                case "convertNet" -> "{\"timed\": false}";
                 case "fire" -> "{\"transition\": \"T0\"}";
                 case "randomSteps" -> "{\"count\": 2}";
                 case "importTrace" -> "{\"text\": \"<trace/>\"}";
+                case "openNet" -> "{\"example\": \"intro-example\"}";
+                case "convertNet" -> "{\"timed\": false}";
                 default -> "{}";
             };
             ToolResult refused = call(KEY, tool, args);
@@ -147,8 +147,7 @@ class ConversationBindingTest {
                 + "is shown. Continue without it, or ask the user to switch back to intro-example.tapn.", refused.text(), tool);
         }
         assertSame(shown, window.shown, "the view never moved");
-        assertEquals(2, window.tabs.size(), "no tab opened or closed");
-        assertTrue(ToolCatalog.NEED_THE_NET_SHOWN.contains("delay") && ToolCatalog.NEED_THE_NET_SHOWN.contains("goToStep"));
+        assertEquals(2, window.tabs.size(), "no tab opened");
         assertFalse(ToolCatalog.NEED_THE_NET_SHOWN.contains("verifyQueries"), "verification runs in the background");
 
         TestTabs.runOnEdt(() -> window.select(ours)); // the user switches back
@@ -156,52 +155,155 @@ class ConversationBindingTest {
         assertFalse(view.isError(), view.text());
     }
 
+    /** The user's case: a conversation opens a net, which is shown with its own conversation; the next edit is in its own net. */
     @Test
-    void aNetTheConversationOpensJoinsItAndAClosedNetIsReported() throws Exception {
+    void aNetTheConversationOpensIsShownWithItsOwnConversationAndTheConversationKeepsItsNet() throws Exception {
+        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            window.open(ours, false);
+            ConversationTabs.register(KEY);
+            ConversationTabs.adopt(KEY, ours);
+        });
+
+        ToolResult opened = call(KEY, "openNet", "{\"example\": \"alternating-bit-protocol\"}");
+        assertFalse(opened.isError(), opened.text());
+        assertEquals(2, window.tabs.size());
+        PetriNetTab theirs = window.tabs.get(1);
+        assertSame(theirs, window.shown, "the new tab is selected, as TAPAAL does");
+        assertTrue(opened.text().contains("Opened example net alternating-bit-protocol in a new tab and selected it. "
+            + "alternating-bit-protocol.tapn was opened in a new tab, which is now shown with its own conversation; you keep working "
+            + "on intro-example.tapn; your answer stays in intro-example.tapn's chat."), opened.text());
+        assertTrue(opened.text().contains("Open tabs: intro-example.tapn (this conversation's net), alternating-bit-protocol.tapn"),
+            opened.text());
+        TestTabs.runOnEdt(() -> {
+            assertEquals(KEY, ConversationTabs.keyOf(ours));
+            assertNull(ConversationTabs.keyOf(theirs), "not this conversation's: the chat gives it its own");
+        });
+
+        String theirsBefore = TestTabs.snapshot(theirs);
+        ToolResult edit = call(KEY, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Four\"}]}");
+        assertFalse(edit.isError(), edit.text());
+        assertTrue(edit.text().startsWith("Net: intro-example.tapn\n"), edit.text());
+        assertTrue(TestTabs.snapshot(ours).contains("Four"), "edited in its own net, in the background");
+        assertEquals(theirsBefore, TestTabs.snapshot(theirs));
+        assertSame(theirs, window.shown, "the view stays on the new tab");
+
+        TestTabs.runOnEdt(() -> window.select(ours)); // the user goes back
+        ToolResult again = call(KEY, "openNet", "{\"example\": \"alternating-bit-protocol\"}");
+        assertTrue(again.text().contains("alternating-bit-protocol.tapn is already open in another tab, which has (or gets, when the user "
+            + "selects it) its own conversation; you keep working on intro-example.tapn."), again.text());
+        assertSame(ours, window.shown, "an open net is not selected for it");
+
+        for (String tool : List.of("selectTab", "closeTab")) {
+            ToolResult refused = call(KEY, tool, "{\"tab\": \"alternating-bit-protocol\"}");
+            assertTrue(refused.isError(), refused.text());
+            assertEquals("In TAPAAL's chat each net tab has its own conversation; you work only on intro-example.tapn. Ask the user to "
+                + "switch tabs.", refused.text(), tool);
+        }
+        assertFalse(call(null, "selectTab", "{\"tab\": \"alternating-bit-protocol\"}").isError(), "the terminal agent may");
+        assertSame(theirs, window.shown);
+        ToolResult plain = call(null, "newNet", "{\"name\": \"Selected\"}");
+        assertTrue(plain.text().contains("Created an empty net in a new tab and selected it; its component is"), plain.text());
+        assertFalse(plain.text().contains("own conversation"), plain.text());
+        assertEquals("Selected.tapn", window.shown.getTabTitle());
+    }
+
+    @Test
+    void theConversationOfNoNetMakesTheFirstNetItOpensItsOwn() throws Exception {
+        TestTabs.runOnEdt(() -> ConversationTabs.register(KEY));
+        ToolResult created = call(KEY, "newNet", "{\"name\": \"First\"}");
+        assertTrue(created.text().contains("Created an empty net in a new tab and selected it"), created.text());
+        PetriNetTab first = window.shown;
+        TestTabs.runOnEdt(() -> assertEquals(KEY, ConversationTabs.keyOf(first)));
+        ToolResult second = call(KEY, "newNet", "{\"name\": \"Second\"}");
+        assertTrue(second.text().contains("you keep working on First.tapn"), second.text());
+        assertEquals("Second.tapn", window.shown.getTabTitle());
+        TestTabs.runOnEdt(() -> assertEquals(KEY, ConversationTabs.keyOf(first), "it keeps its first net"));
+    }
+
+    @Test
+    void aClosedNetEndsTheConversationsCalls() throws Exception {
         PetriNetTab ours = TestTabs.load("intro-example.tapn");
         PetriNetTab other = TestTabs.load("alternating-bit-protocol.tapn");
         twoNetsWithTheConversationsNotShown(ours, other);
-        TestTabs.runOnEdt(() -> window.select(ours));
-
-        ToolResult created = call(KEY, "newNet", "{\"name\": \"Mine\"}");
-        assertFalse(created.isError(), created.text());
-        PetriNetTab mine = window.shown;
-        assertEquals("Mine.tapn", mine.getTabTitle());
-        TestTabs.runOnEdt(() -> {
-            assertEquals(KEY, ConversationTabs.keyOf(mine), "the new tab is the conversation's");
-            assertNull(ConversationTabs.keyOf(other));
-        });
-        TestTabs.runOnEdt(() -> window.select(other)); // the user looks at the other net
-        assertTrue(call(KEY, "getContext", "{}").text().startsWith("Net: Mine.tapn\n"), "the new net is the one it works on");
-
-        TestTabs.runOnEdt(() -> window.close(mine)); // the user closes it: back to the conversation's other net
-        assertTrue(call(KEY, "getContext", "{}").text().startsWith("Net: intro-example.tapn\n"));
         TestTabs.runOnEdt(() -> window.close(ours));
         ToolResult closed = call(KEY, "getContext", "{}");
         assertTrue(closed.isError());
-        assertTrue(closed.text().startsWith("The net of this conversation (") && closed.text().contains(") was closed."), closed.text());
+        assertTrue(closed.text().startsWith("The net of this conversation (intro-example.tapn) was closed"), closed.text());
         assertThrows(ToolException.class, () -> TestTabs.onEdt(() -> OnEdt.inConversation(KEY, ws::selectedTab)));
         assertSame(other, TestTabs.onEdt(ws::selectedTab), "outside the conversation: the tab shown");
     }
 
     @Test
-    void anotherConversationsTabIsNeitherSelectedNorClosed() throws Exception {
-        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+    void theConversationOfNoNetCannotSelectOrCloseATabWhileNetsAreOpen() throws Exception {
         PetriNetTab theirs = TestTabs.load("alternating-bit-protocol.tapn");
-        twoNetsWithTheConversationsNotShown(ours, theirs);
+        PetriNetTab shown = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
+            window.open(theirs, false);
+            window.open(shown, false);
             ConversationTabs.register(OTHER);
-            ConversationTabs.work(OTHER, theirs);
-            window.select(ours);
+            ConversationTabs.adopt(OTHER, theirs);
+            ConversationTabs.register(KEY);
         });
         for (String tool : List.of("selectTab", "closeTab")) {
             ToolResult refused = call(KEY, tool, "{\"tab\": \"alternating-bit-protocol\"}");
             assertTrue(refused.isError(), refused.text());
-            assertTrue(refused.text().contains("alternating-bit-protocol.tapn has its own conversation in TAPAAL's chat"), refused.text());
+            assertTrue(refused.text().startsWith("This conversation has no net"), refused.text());
         }
-        assertSame(ours, window.shown);
         assertEquals(2, window.tabs.size());
-        assertTrue(call(KEY, "getContext", "{}").text().startsWith("Net: intro-example.tapn\n"));
-        assertFalse(call(null, "selectTab", "{\"tab\": \"alternating-bit-protocol\"}").isError(), "the terminal agent may");
+        assertSame(shown, window.shown);
+    }
+
+    @Test
+    void theConversationOfNoNetHasNoNetToWorkOnWhileOthersAreOpen() throws Exception {
+        PetriNetTab other = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            window.open(other, false);
+            ConversationTabs.register(KEY);
+        });
+        ToolResult refused = call(KEY, "getContext", "{}");
+        assertTrue(refused.isError(), refused.text());
+        assertTrue(refused.text().startsWith("This conversation has no net, and the nets open in TAPAAL each have their own conversation."),
+            refused.text());
+        ToolResult edit = call(KEY, "editNet", "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Stray\"}]}");
+        assertTrue(edit.isError(), "it never edits another net: " + edit.text());
+        assertFalse(TestTabs.snapshot(other).contains("Stray"));
+    }
+
+    @Test
+    void aConversationHearsOnlyOfTheUsersChangesInItsOwnNet() throws Exception {
+        PetriNetTab ours = TestTabs.load("intro-example.tapn");
+        PetriNetTab shown = TestTabs.load("alternating-bit-protocol.tapn");
+        twoNetsWithTheConversationsNotShown(ours, shown);
+        call(null, "getContext", "{}"); // the terminal agent's first call
+        TestTabs.runOnEdt(() -> shown.allTemplates().iterator().next().model().places().get(0).setName("BeforeTheChat"));
+        String first = call(KEY, "getContext", "{}").text();
+        assertFalse(first.contains("Changes by the user") || first.contains("No changes"), "its first report starts afresh: " + first);
+
+        TestTabs.runOnEdt(() -> {
+            ours.allTemplates().iterator().next().model().places().get(0).setName("OursRenamed");
+            shown.allTemplates().iterator().next().model().places().get(0).setName("ShownRenamed");
+            window.select(ours); // the user switches tabs too
+        });
+        String report = call(KEY, "getContext", "{}").text();
+        assertTrue(report.contains("OursRenamed"), report);
+        assertFalse(report.contains("ShownRenamed") || report.contains("also changed") || report.contains("selected tab"), report);
+
+        String terminal = call(null, "getContext", "{}").text();
+        assertTrue(terminal.contains("selected tab changed"), "kept for the terminal agent: " + terminal);
+        assertFalse(terminal.contains("OursRenamed"), "reported once, to the conversation: " + terminal);
+    }
+
+    /** What unfoldNet's answer says when the unfolded tab opens for a chat conversation, shown or not (the user moved on). */
+    @Test
+    void theAnswerTellsTheConversationThatTheNewTabHasItsOwnConversation() throws Exception {
+        PetriNetTab own = TestTabs.load("intro-example.tapn");
+        PetriNetTab unfolded = TestTabs.load("alternating-bit-protocol.tapn");
+        assertEquals("alternating-bit-protocol.tapn was opened in a new tab, which is now shown with its own conversation; you keep "
+            + "working on intro-example.tapn; your answer stays in intro-example.tapn's chat.",
+            net.tapaal.mcp.tools.workspace.WorkspaceTools.ownConversation(unfolded, own, true));
+        assertEquals("alternating-bit-protocol.tapn was opened in a new tab, not shown as the user is looking at another tab, with "
+            + "its own conversation; you keep working on intro-example.tapn; your answer stays in intro-example.tapn's chat.",
+            net.tapaal.mcp.tools.workspace.WorkspaceTools.ownConversation(unfolded, own, false));
     }
 }

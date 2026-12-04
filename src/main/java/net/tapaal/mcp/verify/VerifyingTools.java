@@ -152,7 +152,9 @@ public final class VerifyingTools {
                     + "engine (verifypn, or verifydtapn for timed nets). The unfolded net opens in a new tab named like "
                     + "referendum-colored-unfolded.tapn and is selected; the original tab is not changed, and its queries are not "
                     + "copied (as in TAPAAL). The new tab is not "
-                    + "saved; only the user can save it, and you may close it with closeTab while nothing in it has changed. It "
+                    + "saved; only the user can save it, and you may close it with closeTab while nothing in it has changed (in "
+                    + "TAPAAL's chat panel the new tab gets a conversation of its own, you keep working on your net, and closeTab is "
+                    + "not available). It "
                     + "runs like a verification: a quick unfolding answers in the same call with the new tab's summary; a longer "
                     + "one goes on in TAPAAL after waitSeconds (the user sees it with a Stop button), and you fetch its result "
                     + "with getVerificationResults and stop it with stopVerification. Only one run (verification or unfolding) "
@@ -463,10 +465,11 @@ public final class VerifyingTools {
         if (u.status() == AgentUnfold.Status.FINISHED && unfolded != null) {
             String took = String.format(java.util.Locale.ROOT, "%.2f s", u.millis() / 1000.0);
             String done = (firstLine == null ? "" : firstLine + "\n") + what + ": finished in " + took + "; the unfolded net "
-                + (u.selected() ? "is in this new tab, which is selected" : "is in this new tab, which is not selected as another "
+                + (u.ownConversation() != null ? "is in a new tab. " + u.ownConversation().replaceFirst("\\.$", "")
+                : u.selected() ? "is in this new tab, which is selected" : "is in this new tab, which is not selected as another "
                 + "tab was selected when it opened (selectTab " + unfolded.getTabTitle() + " to work on it)") + ". The tab "
-                + run.netName() + " is unchanged. The new tab is not saved; only the user can save it. You may close it with "
-                + "closeTab while nothing in it has changed.";
+                + run.netName() + " is unchanged. The new tab is not saved; only the user can save it."
+                + (u.ownConversation() != null ? "" : " You may close it with closeTab while nothing in it has changed.");
             List<String> notes = new ArrayList<>(u.notes());
             int originalQueries = original == null ? 0 : count(original.queries());
             if (originalQueries > 0 && count(unfolded.queries()) == 0) {

@@ -195,28 +195,33 @@ call (`OnEdt.conversation()`, a ThreadLocal like the hooks) goes along to every 
 
 ### One conversation per net
 
-`AgentChat` keeps one `Conversation` per net: a random 32-character key, a `ChatModel`, an `AcpSession` (its own agent
+`AgentChat` keeps one `Conversation` per tab: a random 32-character key, a `ChatModel`, an `AcpSession` (its own agent
 process, started on the first message, Continue, or Open AI agent while shown) and an `AgentChatPanel`; it shows the
 selected tab's. The agent gets the endpoint as `http://127.0.0.1:<port>/mcp/c/<key>`. `ConversationTabs` (EDT only)
-holds each key's tabs and working tab. `GuiWorkspace.selectedTab()` returns, for a call with a registered key, that
-conversation's working tab (or its newest open tab when the working one closed; "The net of this conversation (…) was
-closed" when all closed while other nets are open), and otherwise the selected tab; as every tool goes through it, the
-tools follow the binding unchanged. `GuiWorkspace.open` and `select` make the tab the conversation's working tab (it
-joins when it belongs to none); the user's selecting a tab makes it its own conversation's working tab. A conversation
-of no net (the chat while no net is open) follows the selection; the next net selected joins it. Terminal agents and
-external clients use `/mcp` and keep following the selection.
+holds each key's tab, fixed for the conversation's life. `GuiWorkspace.selectedTab()` returns, for a call with a
+registered key, that conversation's tab ("The net of this conversation (…) was closed" once it closed), and otherwise
+the selected tab; as every tool goes through it, the tools follow the binding unchanged. `Workspace.ownTab()` is that
+tab in a chat conversation's call, else null. Then a tab the call opens (`WorkspaceTools.open`, used by `openNet`,
+`newNet`, `convertNet`, `mergeComponents` and `AgentUnfold`) is selected as TAPAAL does but does not join the
+conversation: the chat gives it a conversation of its own when it shows it, the answer says so, and the calling
+conversation goes on with its own tab in the background. `selectTab` and `closeTab` are refused, `getContext` marks the conversation's tab in the tab list, and the change
+report gives only that net's changes. The conversation of no net (the chat while no net is open) has no tab: the first
+tab opened, by the user or by its tools, becomes its tab (`ConversationTabs.adopt`); until then its calls are refused
+while any net is open, so it never acts on another conversation's net. A conversation's change report
+(`ChangeTracker`) starts afresh with its first call and keeps only its own net's changes; the lines not reported are
+capped at 200 per tab. Terminal agents and external clients use `/mcp` and keep following
+the selection; their new tabs are selected as before.
 
-The tools in `ToolCatalog.NEED_THE_NET_SHOWN` (the simulator, `setView`, `openNet`, `newNet`, `convertNet`,
-`mergeComponents`, `unfoldNet`, `selectTab`, `closeTab`) change the window, not only the net: simulation mode is the
-window's. `ToolCatalog` wraps them with `Workspace.requireShown`, which refuses them while the conversation's net is
-not the tab shown; `startSimulation` and `randomSteps` check again between their parts and steps. Reading, editing,
-highlights and verification (whose runs keep their own tab) work in the background. `AgentUnfold` keeps the key of the
-call that started it, so the unfolded tab joins that conversation when the run ends. The change report of `getContext`
-gives the full changes of the net the call acts on. While a conversation that is not shown has a turn running, its
-tabs get a ● before their titles (`GuiFrame.setAgentBusy`, drawn by `TabComponent`; the title itself is unchanged).
-A conversation's tool cannot select or close a tab that belongs to another conversation. A conversation whose every tab closed ends when its turn does,
-unless no net is open: it then stays as the chat of no net. Stop agent cancels every running turn; `settingsChanged`
-applies to every conversation.
+The tools in `ToolCatalog.NEED_THE_NET_SHOWN` (the simulator, `setView`, and `openNet`, `newNet`, `convertNet`,
+`mergeComponents` and `unfoldNet`, which select their new tab) change the window, not only the net: simulation mode
+is the window's. `ToolCatalog` wraps them with `Workspace.requireShown`, which refuses them while the
+conversation's tab is not the one shown; `startSimulation`, `importTrace`, `unfoldNet` and `randomSteps` check again
+between their parts and steps. Everything else works in the background. `AgentUnfold` keeps the key of the call that
+started it; when the run ends, its tab is selected unless the user has moved on to another tab, as TAPAAL's Unfold net
+does, and gets its own conversation. While a conversation that is not
+shown has a turn running, its tab gets a ● before its title (`GuiFrame.setAgentBusy`, drawn by `TabComponent`; the
+title itself is unchanged). A conversation whose tab closed ends when its turn does. Stop agent cancels every running
+turn; `settingsChanged` applies to every conversation.
 
 ### One undo step, all or none
 

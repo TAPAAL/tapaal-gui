@@ -33,7 +33,8 @@ final class MergeComponents {
                 + "in a new tab named like composed-intro-example.tapn and is selected; the original tab is not changed. As in "
                 + "TAPAAL, the composed net has no queries. The new tab is not saved; only the user can save it. Not an undo "
                 + "step: to take it back, close the new tab with closeTab, which you may do only while nothing in it has "
-                + "changed since mergeComponents made it.",
+                + "changed since mergeComponents made it. In TAPAAL's chat panel the new tab gets a conversation of its own, you keep working on your net, "
+                + "and closeTab is not available.",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"inlineConstants\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Replace the constants by "
                 + "their values in the composed net; false keeps the constants. TAPAAL asks this when the net has constants "
@@ -76,13 +77,15 @@ final class MergeComponents {
         if (!checked.isEmpty()) notes.add(checked);
         tab.setNetChanged(true); // a new, unsaved net: closing it asks the user
         AgentTabs.add(tab); // closeTab lets the agent close it while it is untouched
-        ws.open(tab, false); // as Merge net components does
+        String ownConversation = WorkspaceTools.open(ws, tab, false); // as Merge net components does
 
         StringBuilder text = new StringBuilder();
         if (active > 1) text.append("Merged the ").append(active).append(" active components of ").append(name).append(" into one component");
         else if (active == 1) text.append("Composed the only active component of ").append(name).append(" (nothing to merge, so it is a copy)");
         else text.append("Composed ").append(name).append(", which has no active component, into an empty net");
-        text.append(" in this new tab and selected it; the tab ").append(name).append(" is unchanged. The new tab is not saved.");
+        text.append(" in this new tab and selected it; the tab ").append(name)
+            .append(" is unchanged. The new tab is not saved.");
+        if (ownConversation != null) text.append(' ').append(ownConversation);
         if (inactive > 0) {
             text.append(' ').append(inactive == 1 ? "The inactive component was" : "The " + inactive + " inactive components were")
                 .append(" left out, as TAPAAL merges only the active ones.");

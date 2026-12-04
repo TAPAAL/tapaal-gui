@@ -9,6 +9,7 @@ import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.verify.VerificationRunner;
@@ -121,6 +122,8 @@ public final class WorkspaceTools {
         String title = name + ".tapn";
         for (PetriNetTab tab : ws.allTabs()) {
             if (tab.getFile() == null && tab.getTabTitle().equals(title)) {
+                String elsewhere = alreadyOpenElsewhere(ws, tab);
+                if (elsewhere != null) return answer(ws, tab, elsewhere, List.of());
                 ws.select(tab);
                 return answer(ws, tab, "Example net " + name + " was already open in this tab; selected it (it may have changes). "
                     + "For a fresh copy ask the user to close that tab first.", List.of());
@@ -135,8 +138,8 @@ public final class WorkspaceTools {
         } catch (IOException e) {
             throw new ToolException("TAPAAL could not read the example net " + name + ": " + e.getMessage());
         }
-        ws.open(tab, true); // as the Example nets menu does
-        return answer(ws, tab, "Opened example net " + name + " in a new tab and selected it.", notes);
+        String ownConversation = open(ws, tab, true); // as the Example nets menu does
+        return answer(ws, tab, "Opened example net " + name + " in a new tab and selected it." + (ownConversation == null ? "" : " " + ownConversation), notes);
     }
 
     /** The largest net file openNet reads (TAPAAL's File > Open has no limit). */
@@ -160,6 +163,8 @@ public final class WorkspaceTools {
         }
         for (PetriNetTab tab : ws.allTabs()) {
             if (tab.getFile() != null && sameFile(tab.getFile(), file)) {
+                String elsewhere = alreadyOpenElsewhere(ws, tab);
+                if (elsewhere != null) return answer(ws, tab, elsewhere, List.of());
                 ws.select(tab);
                 return answer(ws, tab, "The file was already open in this tab; selected it (it may have unsaved changes).", List.of());
             }
@@ -194,8 +199,8 @@ public final class WorkspaceTools {
             && tab.currentTemplate().guiModel().getPlaces().length + tab.currentTemplate().guiModel().getTransitions().length > 0) {
             notes.add("The net has no layout; improveLayout can lay out its components.");
         }
-        ws.open(tab, false);
-        return answer(ws, tab, "Opened " + file + " in a new tab and selected it.", notes);
+        String ownConversation = open(ws, tab, false);
+        return answer(ws, tab, "Opened " + file + " in a new tab and selected it." + (ownConversation == null ? "" : " " + ownConversation), notes);
     }
 
     /** TAPAAL's loading of a .tapn stream into a new tab, with what it would show in dialogs added to {@code notes}. */
@@ -240,10 +245,11 @@ public final class WorkspaceTools {
             if (titles.contains(title)) throw new ToolException("A tab named " + title + " is already open; choose another name.");
         }
         PetriNetTab tab = PetriNetTab.createNewEmptyTab(title, timed, game, colored, stochastic);
-        ws.open(tab, false); // as the New dialog does
+        String ownConversation = open(ws, tab, false); // as the New dialog does
         List<String> notes = colored && game ? List.of("No engine verifies colored games; TAPAAL only lets you model them.") : List.of();
         Template component = tab.allTemplates().iterator().next();
-        return answer(ws, tab, "Created an empty net in a new tab and selected it; its component is " + component.model().name() + ".", notes);
+        return answer(ws, tab, "Created an empty net in a new tab and selected it; its component is "
+            + component.model().name() + "." + (ownConversation == null ? "" : " " + ownConversation), notes);
     }
 
     // ---------------------------------------------------------------- selectTab and closeTab
@@ -272,6 +278,7 @@ public final class WorkspaceTools {
     }
 
     static String selectTab(Workspace ws, String title) throws ToolException {
+        refuseInAChatConversation(ws);
         if (title == null || title.isBlank()) throw new ToolException("Give tab, the title of an open tab.");
         PetriNetTab tab = tabTitled(ws, title);
         boolean already = ws.selectedTab() == tab;
@@ -280,6 +287,7 @@ public final class WorkspaceTools {
     }
 
     static String closeTab(Workspace ws, String title) throws ToolException {
+        refuseInAChatConversation(ws);
         PetriNetTab tab = title == null || title.isBlank() ? ws.selectedTab() : tabTitled(ws, title);
         String name = tab.getTabTitle();
         String header = "Net: " + name + "\n";
@@ -305,12 +313,40 @@ public final class WorkspaceTools {
         }
         StringBuilder out = new StringBuilder(header).append("Closed this tab; nothing was saved or written to disk.\n");
         if (ws.allTabs().isEmpty()) return out.append("No tab is open now.\n").toString();
-        try {
-            out.append("Open tabs: ").append(openTabs(ws.context())).append('\n');
-        } catch (ToolException conversationsNetsClosed) {
-            out.append(conversationsNetsClosed.getMessage()).append('\n'); // the chat conversation's last net was this tab
-        }
+        out.append("Open tabs: ").append(openTabs(ws)).append('\n');
         return out.toString();
+    }
+
+    /** A chat conversation with its own net neither selects nor closes tabs. */
+    private static void refuseInAChatConversation(Workspace ws) throws ToolException {
+        PetriNetTab own = ws.ownTab();
+        if (own != null) throw new ToolException(GuiWorkspace.onlyOwnNet(own));
+    }
+
+    /**
+     * Adds {@code tab} to the workspace and selects it. Null, or in a call of a chat conversation that has its own net, the
+     * sentence for the answer that the new tab has its own conversation.
+     */
+    public static String open(Workspace ws, PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
+        PetriNetTab own = ws.ownTab();
+        ws.open(tab, sidePanelsAsPreferred);
+        return own == null ? null : ownConversation(tab, own, true);
+    }
+
+    /** That {@code tab} opened with a conversation of its own, shown or not, while the calling one keeps {@code own}. */
+    public static String ownConversation(PetriNetTab tab, PetriNetTab own, boolean shown) {
+        return tab.getTabTitle() + " was opened in a new tab, " + (shown ? "which is now shown" : "not shown as the user is looking at "
+            + "another tab,") + " with its own conversation; you keep working on " + own.getTabTitle() + "; your answer stays in "
+            + own.getTabTitle() + "'s chat.";
+    }
+
+    /** For a chat conversation with its own net: what to answer for a net already open in {@code tab}; else null. */
+    private static String alreadyOpenElsewhere(Workspace ws, PetriNetTab tab) throws ToolException {
+        PetriNetTab own = ws.ownTab();
+        if (own == null) return null;
+        return tab == own ? "It is already open in this tab, the net of this conversation (it may have changes)."
+            : tab.getTabTitle() + " is already open in another tab, which has (or gets, when the user selects it) its own "
+                + "conversation; you keep working on " + own.getTabTitle() + ". The user can switch to it.";
     }
 
     // ---------------------------------------------------------------- answers
@@ -320,15 +356,17 @@ public final class WorkspaceTools {
         NetDocument doc = NetDocument.fromTab(tab);
         StringBuilder out = new StringBuilder(ReadingTools.header(doc)).append(done).append('\n');
         for (String note : notes) out.append("Note: ").append(oneLine(note)).append('\n');
-        out.append("Open tabs: ").append(openTabs(ws.context())).append('\n');
+        out.append("Open tabs: ").append(openTabs(ws)).append('\n');
         out.append(NetSummary.document(doc, ws.ids(doc)));
         return out.toString();
     }
 
-    /** "a.tapn, b.tapn (selected)". */
-    private static String openTabs(Workspace.EditorContext ctx) {
+    /** "a.tapn, b.tapn (selected)", or the chat conversation's own net marked. */
+    private static String openTabs(Workspace ws) throws ToolException {
+        Workspace.EditorContext ctx = ws.context();
+        String mark = ReadingTools.selectedMark(ws);
         List<String> tabs = new ArrayList<>();
-        for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
+        for (int i = 0; i < ctx.tabNames().size(); i++) tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? mark : ""));
         return String.join(", ", tabs);
     }
 

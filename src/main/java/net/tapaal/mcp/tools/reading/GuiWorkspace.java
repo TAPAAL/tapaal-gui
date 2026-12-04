@@ -145,29 +145,47 @@ public final class GuiWorkspace implements Workspace {
         return window.tabs();
     }
 
+    /**
+     * Adds the tab and selects it, as TAPAAL does. In a call of a chat conversation that has its net, the new tab gets a
+     * conversation of its own (the chat makes it when it shows the tab); a conversation of no net makes it its net.
+     */
     @Override
     public void open(PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
+        PetriNetTab own = ownTab();
         window.open(tab, sidePanelsAsPreferred);
         String key = OnEdt.conversation();
-        if (ConversationTabs.isRegistered(key)) ConversationTabs.work(key, tab); // the conversation's new net
+        if (own == null && ConversationTabs.isRegistered(key)) ConversationTabs.adopt(key, tab);
     }
 
     @Override
     public void select(PetriNetTab tab) throws ToolException {
+        if (ownTab() != null) throw new ToolException(onlyOwnNet());
         refuseIfAnotherConversations(tab, "select");
         window.select(tab);
         String key = OnEdt.conversation();
-        if (ConversationTabs.isRegistered(key)) ConversationTabs.work(key, tab);
+        if (ConversationTabs.isRegistered(key)) ConversationTabs.adopt(key, tab);
     }
 
     @Override
     public void close(PetriNetTab tab) throws ToolException {
+        if (ownTab() != null) throw new ToolException(onlyOwnNet());
         refuseIfAnotherConversations(tab, "close");
         if (tab.getNetChanged()) throw new ToolException("TAPAAL has unsaved changes in " + tab.getTabTitle() + "; only the user can close it.");
         window.close(tab);
     }
 
-    /** In a chat conversation's call: refuses to {@code what} a tab that belongs to another conversation of the chat. */
+    /** Why a chat conversation that has its net cannot select or close tabs. Call where {@link #ownTab} is not null. */
+    private String onlyOwnNet() throws ToolException {
+        return onlyOwnNet(ownTab());
+    }
+
+    /** Why the chat conversation of {@code own} cannot select or close tabs. */
+    public static String onlyOwnNet(PetriNetTab own) {
+        return "In TAPAAL's chat each net tab has its own conversation; you work only on " + own.getTabTitle()
+            + ". Ask the user to switch tabs.";
+    }
+
+    /** In a call of the chat's conversation of no net: refuses to {@code what} a tab that has its own conversation. */
     private static void refuseIfAnotherConversations(PetriNetTab tab, String what) throws ToolException {
         String key = OnEdt.conversation();
         if (!ConversationTabs.isRegistered(key)) return;
@@ -178,11 +196,16 @@ public final class GuiWorkspace implements Workspace {
         }
     }
 
+    @Override
+    public PetriNetTab ownTab() throws ToolException {
+        return conversationsTab();
+    }
+
     /**
      * The tab a call acts on: in a chat conversation's call its net, else (or while the conversation has no net yet) the
      * tab shown.
      *
-     * @throws ToolException when no tab is open, or every net of the conversation was closed
+     * @throws ToolException when no tab is open, or the conversation's net was closed
      */
     @Override
     public PetriNetTab selectedTab() throws ToolException {

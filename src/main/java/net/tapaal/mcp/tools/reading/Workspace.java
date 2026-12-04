@@ -29,6 +29,17 @@ public interface Workspace {
     default void requireShown(String tool) throws ToolException {
     }
 
+    /**
+     * The net of the chat conversation whose call runs, when it has one: its tools act only on it, the tabs they open get
+     * conversations of their own and are not selected, and it cannot select or close tabs. Null otherwise (the terminal
+     * agent, external clients, the chat while no net is open, and workspaces without a chat).
+     *
+     * @throws ToolException when that conversation's net was closed
+     */
+    default PetriNetTab ownTab() throws ToolException {
+        return null;
+    }
+
     /** The uids of a document's elements. */
     IdSource ids(NetDocument doc);
 

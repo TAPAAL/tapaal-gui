@@ -63,7 +63,7 @@ public final class ReadingTools {
                         if (!NO_NET.equals(noNet.getMessage())) throw noNet;
                         return ToolResult.ok(NO_NET_CONTEXT + "\n" + changes.report(ws));
                     }
-                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document())) + changes.report(ws));
+                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document()), selectedMark(ws)) + changes.report(ws));
                 }),
             new Tool("getModel", GROUP,
                 "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "
@@ -123,12 +123,21 @@ public final class ReadingTools {
         return "Net: " + doc.name() + "\n";
     }
 
+    /** How a tab list marks the tab the tools act on: " (selected)", or in a chat conversation " (this conversation's net)". */
+    public static String selectedMark(Workspace ws) throws ToolException {
+        return ws.ownTab() != null ? " (this conversation's net)" : " (selected)";
+    }
+
     public static String getContext(Workspace.EditorContext ctx, IdSource ids) {
+        return getContext(ctx, ids, " (selected)");
+    }
+
+    public static String getContext(Workspace.EditorContext ctx, IdSource ids, String mark) {
         NetDocument doc = ctx.document();
         StringBuilder out = new StringBuilder(header(doc));
         List<String> tabs = new ArrayList<>();
         for (int i = 0; i < ctx.tabNames().size(); i++) {
-            tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? " (selected)" : ""));
+            tabs.add(ctx.tabNames().get(i) + (i == ctx.selectedIndex() ? mark : ""));
         }
         out.append("Open tabs: ").append(String.join(", ", tabs)).append('\n');
         out.append("Type: ").append(NetSummary.netType(doc.lens())).append('\n');

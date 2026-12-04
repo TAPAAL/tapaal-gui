@@ -213,14 +213,16 @@ class AgentChatDockTest {
             selected.set(first);
             chat.selectedTabChanged();
 
-            open.clear(); // both nets closed, the first was shown last: its conversation stays as the chat of no net
+            open.clear(); // both nets closed: their conversations end, and the chat of no net is shown
             selected.set(null);
             chat.selectedTabChanged();
-            assertSame(panel, area.shown());
-            assertEquals(1, chat.conversations().size(), "the second net's conversation ended");
+            assertEquals(1, chat.conversations().size(), "both nets' conversations ended");
+            assertNotSame(panel, area.shown());
+            assertSame(chat.panel(), area.shown());
+            assertTrue(chat.model().items().isEmpty());
             assertTrue(besideCanvas(first));
             assertTrue(besideCanvas(second));
-            assertSame(host, panel.getParent());
+            assertSame(host, chat.panel().getParent());
         });
     }
 

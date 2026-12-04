@@ -162,21 +162,26 @@ the agent, its command, the port or the token.
 
 ### One conversation per net
 
-Each tab has its own conversation, with its own agent. The chat shows the conversation of the selected tab; selecting
-another tab shows that tab's conversation. A conversation's agent starts with its first message (or Continue, or Open
-AI agent while the conversation is shown), so a net you never chat about costs nothing.
+Each tab has its own conversation, with its own agent, and the conversation works only on its own net. The chat
+shows the conversation of the selected tab; selecting another tab shows that tab's conversation. A conversation's
+agent starts with its first message (or Continue, or Open AI agent while the conversation is shown), so a net you
+never chat about costs nothing.
 
 - **The agent works on its own net.** A conversation's tools act on its net even while you look at another tab. If you
-  switch tabs while the agent is answering, it finishes on its own net in the background, and that net's tab title gets
-  a **●** marker until the answer ends.
-- **Nets the agent opens join its conversation.** A net the agent opens, creates, converts, merges or unfolds shares
-  the conversation that made it. With no net open, the chat has one conversation; the first net opened joins it.
+  switch tabs while the agent is answering, it finishes on its own net in the background, and that net's tab shows a
+  **●** before its title until the answer ends.
+- **Nets the agent opens get their own conversation.** A net the agent opens, creates, converts, merges or unfolds
+  opens in a new tab, which is selected as usual, and the chat shows that tab's fresh conversation, which starts only
+  when you chat there. The agent that opened it stays with its own net: it finishes its answer there, in the
+  background, and its tab shows the ●.
+- **The agent cannot select or close tabs** in the chat panel; it asks you to switch tabs instead.
+- **With no net open**, the chat has one conversation. The first net opened, by you or by its agent, becomes that
+  conversation's net.
 - **Some tools need the net on screen**: the simulator (start, stop, fire, delay, random steps, go to step, import a
-  trace), setting the view, and opening, creating, converting, merging, unfolding, selecting and closing tabs. While you
-  look at another net, the agent is told that these work only while its net is shown, and continues without them or
-  asks you to switch back. Reading, editing, highlights and verification work in the background.
-- **Ending.** Closing the last tab of a conversation ends its agent (after its current answer). When you close the
-  last open net, its conversation stays as the chat with no net open.
+  trace), setting the view, and opening, creating, converting, merging and unfolding nets (they select a new tab). While
+  you look at another net, the agent is told that these work only while its net is shown, and continues without them
+  or asks you to switch back. Reading, editing, highlights and verification work in the background.
+- **Ending.** Closing a tab ends its conversation's agent (after its current answer).
 - **Stop.** The chat's Stop ends only its own conversation's turn. **Stop agent** in the status bar or the activity
   log stops every running answer.
 - One tool call runs at a time in the whole of TAPAAL: when two conversations call tools at the same moment, one waits.
@@ -294,8 +299,8 @@ stop a simulation it started itself, and to ask you before stopping one you star
 
 ## Known limits
 
-- A terminal agent or external client works on the selected tab only. In the chat panel, the simulator, the view and
-  the tab tools work only while the conversation's net is shown. One tool call runs at a time.
+- A terminal agent or external client works on the selected tab only. In the chat panel, each conversation works on its
+  own tab only, and the simulator, the view and the tools that open nets work only while that tab is shown. One tool call runs at a time.
 - The chat conversation is never saved by TAPAAL; a saved net holds only its id, which works on the same computer only.
 - The refusal setting covers only what the agent asks about in the chat panel. An agent whose own settings skip asking
   (for example a bypass mode or an allow list) acts without asking, and TAPAAL cannot refuse that.

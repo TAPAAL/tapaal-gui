@@ -21,7 +21,9 @@ import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.workspace.AgentTabs;
+import net.tapaal.mcp.tools.workspace.WorkspaceTools;
 import net.tapaal.mcp.ui.AgentRunIndicator;
+import net.tapaal.mcp.ui.ConversationTabs;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.dataLayer.DataLayer;
@@ -46,7 +48,7 @@ final class AgentUnfold {
     enum Status { RUNNING, FINISHED, STOPPED, ERROR }
 
     private final Workspace workspace;
-    /** The chat conversation that started the run (its new tab joins it), or null. */
+    /** The chat conversation that started the run (the answer tells it that the new tab has its own), or null. */
     private final String conversation = OnEdt.conversation();
     final boolean partitioning;
     final boolean colorFixpoint;
@@ -60,6 +62,8 @@ final class AgentUnfold {
     private volatile String unfoldedName;
     /** Whether the new tab was selected when it opened (not when another tab than the original was selected then). */
     private volatile boolean selected;
+    /** For a chat conversation with its own net, the answer's sentence that the new tab has its own conversation; else null. */
+    private volatile String ownConversation;
     /** What TAPAAL would show in dialogs about the unfolded net. */
     private final List<String> notes = new ArrayList<>();
     /** How long the end of a run waits for a stopped engine to exit before removing its files. */
@@ -84,6 +88,7 @@ final class AgentUnfold {
     PetriNetTab unfolded() { return unfolded.get(); }
     String unfoldedName() { return unfoldedName; }
     boolean selected() { return selected; }
+    String ownConversation() { return ownConversation; }
     String engineName() { return engineName; }
 
     synchronized List<String> notes() {
@@ -289,9 +294,13 @@ final class AgentUnfold {
         } catch (ToolException noTab) {
             // no tab is open: the new one is selected
         }
-        // before is the tab shown; the new tab joins the conversation that started the run
-        OnEdt.inConversation(conversation, () -> {
-            workspace.open(tab, false); // as TAPAAL's Unfold net, which selects the new tab ...
+        // before is the tab shown. The new tab is selected, as TAPAAL's Unfold net does ...
+        // the chat conversation's net, while open: the new tab gets a conversation of its own
+        PetriNetTab own = ConversationTabs.tabOf(conversation);
+        if (own != null && !workspace.allTabs().contains(own)) own = null;
+        String key = own == null ? null : conversation;
+        OnEdt.inConversation(key, () -> {
+            workspace.open(tab, false);
             return null;
         });
         // The tab is open: from here on the run has finished with it, and what fails only adds a note.
@@ -312,6 +321,7 @@ final class AgentUnfold {
             t.printStackTrace();
             note("TAPAAL could not select the tab that was selected before (" + t.getMessage() + ").");
         }
+        if (own != null) ownConversation = WorkspaceTools.ownConversation(tab, own, selected);
         try {
             // where TAPAAL would ask the user whether to lay the net out automatically (the engines usually give positions)
             if (tab.network().paintNet() && !tab.currentTemplate().getHasPositionalInfo()
