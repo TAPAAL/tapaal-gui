@@ -211,7 +211,7 @@ public final class EditNet {
         + "take an \"as\" name (not shaped like an id: src, not p0) that later operations in the same call can use. component defaults to the component shown "
         + "on the canvas. Layout fields of update: showName (place, transition: show or hide its name, as the editor's \"Show name\"), "
         + "nameOffsetX/nameOffsetY (where the name label is, relative to the element's (x, y); a new place's or transition's label "
-        + "without them goes centred below or above it, whichever has more room, a few pixels away; on an arc, "
+        + "without them goes centred above it, or below when there is more room, a few pixels away; on an arc, "
         + "where its interval/weight label is, relative to the arc's middle; default 0, 0), angle (transition: 0, 45, 90, ..., 315, "
         + "turned as the editor's Rotate does), bends (arc: the whole list of its intermediate points [{x, y, curved?}] "
         + "from source to target, replacing the old ones; [] makes it straight; to add or remove one, give the list getComponent "

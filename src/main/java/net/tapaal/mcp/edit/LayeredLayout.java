@@ -620,11 +620,12 @@ public final class LayeredLayout {
 
     /**
      * Puts the element's name label on its best spot (see {@link #placeLabels}) and adds it to {@code scene}; returns it,
-     * or null. Centred below or above the element, whichever has more room: on each side the clear spot with the best gap
-     * (see {@link #gapCost}; one touching or far does not count); of the two the better gap, then the one with less
-     * within {@link #LABEL_ROOM} of it, then the one whose nearest neighbour (within {@link #LABEL_REACH}) is further,
-     * then below. (With the grid at 15, a label below is 4 pixels away and one above 15, so above wins only where below
-     * is not clear.) Only when neither side has a clear spot, the first spot with the lowest cost of all.
+     * or null. Centred above the element, or below it when there is more room there: on each side the clear spot with
+     * the best gap (see {@link #gapCost}; one touching or far does not count). Above, when nothing but the element is
+     * within {@link #LABEL_ROOM} of it; else the side with less within {@link #LABEL_ROOM}, then the one whose nearest
+     * neighbour (within {@link #LABEL_REACH}) is further, then above. The gap only picks the spot on a side: with the grid
+     * at 15, a label above is 15 pixels away and one below 4. Only when neither side has a clear spot, the first spot with
+     * the lowest cost of all.
      */
     private Rectangle placeLabel(PlaceTransitionObject o, Scene scene) {
         Dimension size = o.getAttributesVisible() ? LayoutWarnings.textSize(o.getNameLabel()) : null;
@@ -650,12 +651,14 @@ public final class LayeredLayout {
                 if (sideSpot == null) continue;
                 Rectangle room = new Rectangle(sideLabel);
                 room.grow(LABEL_ROOM, LABEL_ROOM);
-                double[] rank = {sideCost, scene.covers(room, null, -1, body), -scene.nearest(sideLabel, body, LABEL_REACH)};
+                double[] rank = {scene.covers(room, null, -1, body), -scene.nearest(sideLabel, body, LABEL_REACH)};
                 if (bestRank == null || less(rank, bestRank)) {
                     bestRank = rank;
                     best = sideSpot;
                     bestLabel = sideLabel;
                 }
+                // above with nothing around it is taken at once
+                if (rank[0] == 0 && side == spots.get(0)) break;
             }
             if (bestRank == null) {
                 int lowest = Integer.MAX_VALUE;
@@ -884,7 +887,7 @@ public final class LayeredLayout {
 
     /**
      * Name offsets (where the label's right end and its top plus 12 are, relative to the element's corner, as NameLabel
-     * places it) for a label of {@code size}, {@link #LABEL_GAP} from the element's square: below, above, left, right,
+     * places it) for a label of {@code size}, {@link #LABEL_GAP} from the element's square: above, below, left, right,
      * then beside the corners, above left, above right, below left, below right, {@link #CORNER_GAP} away on both axes.
      * TAPAAL's default (-5, 35) is not among them: its label hangs beside the element's lower left corner, 6 pixels left
      * of the square with the grid off and 1 with it on (at 15), so it touches. Each spot is also tried further out on each
@@ -898,7 +901,7 @@ public final class LayeredLayout {
         // the box (LayoutWarnings.box) with offset (x, y) is [x - width + 1, x - 1) by [y - anchor + 1, y - anchor + height - 1)
         int centredX = side / 2 + size.width / 2;
         int centredY = side / 2 + anchor - size.height / 2;
-        int[][] directions = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+        int[][] directions = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
         int[] pushes = {0, grid > 0 ? grid : MAX_LABEL_GAP};
         List<List<int[]>> spots = new ArrayList<>();
         for (int[] d : directions) {

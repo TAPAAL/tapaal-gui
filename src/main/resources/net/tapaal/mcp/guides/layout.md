@@ -74,14 +74,14 @@ The examples are left to right and give (x, y) of the top-left corners.
 - A name label's default position is (-5, 35) from the element's (x, y): beside its lower left corner, ending 5 pixels
   left of it. It is the most common position in the example nets, but with the grid on TAPAAL moves it onto the element's
   edge. So `improveLayout`, and `editNet` for a new place or transition given no nameOffsetX or nameOffsetY, put a name
-  label centred below or above its element, whichever has more room; beside it or at a corner only when both are taken.
+  label centred above its element, or below when there is more room; beside it or at a corner only when both are taken.
   An offset you give is kept. Where a label would overlap something, move it to the side where there is room,
   consistently for alike elements.
 - Leave a few pixels between a name label and its element: about 6, as `improveLayout` does, and at least 3 (closer, the
   label touches it). Keep it close: at most about 12, never over 20 (further, it no longer reads as the element's).
   Beside a corner, keep it as close on both axes, not far off diagonally. With the grid on, TAPAAL moves a label to the
   nearest grid point: at 15, a label below an element ends up 4 pixels under it, and one above it either touches it or
-  is 15 away.
+  is 15 away, which is close enough (`improveLayout` puts it there).
 - An arc's label (its interval, weight or expression) is drawn at the middle of the arc; its offset is (0, 0) by
   default, and the example nets keep it for almost every arc. At (0, 0) the label ends at the arc's middle and lies up
   and to the left of it: clear of an arc rising to the right, just above a level arc, but across an arc falling to the

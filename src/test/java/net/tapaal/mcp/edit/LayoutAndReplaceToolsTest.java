@@ -236,18 +236,29 @@ class LayoutAndReplaceToolsTest {
             if (on) pipe.gui.canvas.Grid.enableGrid(); else pipe.gui.canvas.Grid.disableGrid();
             PetriNetTab tab = TestTabs.load("intro-example.tapn");
             TestTabs.runOnEdt(() -> {
-                ok(tab, "improveLayout", Map.of("component", "IntroExample"));
+                String answer = ok(tab, "improveLayout", Map.of("component", "IntroExample")).text();
+                assertFalse(answer.contains("Layout warnings"), "grid " + on + ": " + answer);
                 Template laidOut = template(tab, "IntroExample");
                 // Before, with the grid on, every name label touched its element (TAPAAL's default spot ends 1 pixel left of
-                // it, the spot above lay on it); now each is a few pixels away, and never far.
+                // it, the spot above lay on it); now each is centred above it where that is clear, else below, a few pixels
+                // away: 6 with the grid off; with it on (at 15) 15 above and 4 below, at the grid points nearest (which may
+                // shift it sideways too).
+                int above = 0;
                 for (PetriNetObject po : laidOut.guiModel().getPlaceTransitionObjects()) {
                     PlaceTransitionObject o = (PlaceTransitionObject) po;
                     java.awt.Rectangle label = LayoutWarnings.nameLabel(o);
                     if (label == null) continue;
                     double gap = LayoutWarnings.gap(label, o);
-                    assertTrue(gap >= LayeredLayout.MIN_LABEL_GAP && gap <= LayeredLayout.MAX_LABEL_GAP,
-                        "grid " + on + ": " + o.getName() + "'s label is " + gap + " from it: " + label);
+                    boolean isAbove = label.y + label.height <= o.getOriginalY();
+                    if (isAbove) above++;
+                    else assertTrue(label.y >= o.getOriginalY() + 30, "grid " + on + ": " + o.getName() + "'s label is above or below it: " + label);
+                    assertTrue(on || Math.abs(label.getCenterX() - (o.getOriginalX() + 15)) <= 1, "grid " + on + ": centred on " + o.getName() + ": " + label);
+                    // (a label of two lines, such as P2's with its invariant, ends 2 pixels further above with the grid on)
+                    double expected = !on ? LayeredLayout.LABEL_GAP : !isAbove ? 4 : label.height > 11 ? 17 : 15;
+                    assertEquals(expected, gap, "grid " + on + ": " + o.getName() + "'s label: " + label);
+                    assertTrue(gap >= LayoutWarnings.LABEL_TOUCH && gap <= LayoutWarnings.LABEL_FAR);
                 }
+                assertTrue(above >= laidOut.guiModel().getPlaceTransitionObjects().size() / 2, "grid " + on + ": most labels above: " + above);
                 // The arc P6 -> T4 falls to the right: its label "[0,inf)" at TAPAAL's own spot (0, 0), up and left of the
                 // midpoint, would lie across it, so it moves beside the arc, a clearance away. The label of the level arc
                 // Start -> T0 stays at (0, 0), which the arc only touches.
@@ -466,10 +477,11 @@ class LayoutAndReplaceToolsTest {
                 PlaceTransitionObject p1 = template.guiModel().getPlaceByName("P1");
                 assertEquals(landing, new java.awt.Point(p1.getOriginalX(), p1.getOriginalY()), "labels do not change where P1 goes");
                 assertFalse(LayoutWarnings.nameLabel(target).intersects(LayoutWarnings.body(p1)), "Target's label left P1");
-                // back on the first clear spot: centred below Target, a gap from it
+                // back on a clear spot: centred above or below Target, a gap from it
                 java.awt.Rectangle label = LayoutWarnings.nameLabel(target);
-                assertEquals(target.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, label.y, "below Target: " + label);
-                assertTrue(Math.abs(label.getCenterX() - (target.getOriginalX() + 15)) <= 1, "centred under Target: " + label);
+                assertTrue(label.y + label.height == target.getOriginalY() - LayeredLayout.LABEL_GAP
+                    || label.y == target.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, "above or below Target: " + label);
+                assertTrue(Math.abs(label.getCenterX() - (target.getOriginalX() + 15)) <= 1, "centred on Target: " + label);
                 assertFalse(answer.contains("Label of Target"), answer);
 
                 // only that label changed besides what the twin changed too: the moved elements' and their arcs' labels

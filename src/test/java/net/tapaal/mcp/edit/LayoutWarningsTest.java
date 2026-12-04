@@ -168,19 +168,19 @@ class LayoutWarningsTest {
     void newElementsGetTheirLabelsBelowOrAboveUnlessTheCallGivesAnOffset() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         withoutGrid(() -> {
-            // Crowded has Beneath right under it, so its label goes above it; Free's goes below, as improveLayout puts
+            // Crowded has Overhead right above it, so its label goes below it; Free's goes above, as improveLayout puts
             // it; Kept's stays where the call puts it.
             String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Crowded\", \"x\": 2000, \"y\": 600},"
-                + "{\"op\": \"addTransition\", \"name\": \"Beneath\", \"x\": 2000, \"y\": 645},"
+                + "{\"op\": \"addTransition\", \"name\": \"Overhead\", \"x\": 2000, \"y\": 555},"
                 + "{\"op\": \"addPlace\", \"name\": \"Free\", \"x\": 2300, \"y\": 600},"
                 + "{\"op\": \"addPlace\", \"name\": \"Kept\", \"x\": 2600, \"y\": 600},"
                 + "{\"op\": \"update\", \"target\": \"Kept\", \"nameOffsetX\": 60, \"nameOffsetY\": 20}]}");
             assertFalse(text.contains("Layout warnings"), text);
             PlaceTransitionObject crowded = template(tab).guiModel().getPlaceByName("Crowded");
-            Rectangle above = LayoutWarnings.nameLabel(crowded);
-            assertEquals(crowded.getOriginalY() - LayeredLayout.LABEL_GAP, above.y + above.height, "above Crowded: " + above);
+            assertEquals(crowded.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, LayoutWarnings.nameLabel(crowded).y, "below Crowded");
             PlaceTransitionObject free = template(tab).guiModel().getPlaceByName("Free");
-            assertEquals(free.getOriginalY() + 30 + LayeredLayout.LABEL_GAP, LayoutWarnings.nameLabel(free).y, "below Free");
+            Rectangle above = LayoutWarnings.nameLabel(free);
+            assertEquals(free.getOriginalY() - LayeredLayout.LABEL_GAP, above.y + above.height, "above Free: " + above);
             PlaceTransitionObject kept = template(tab).guiModel().getPlaceByName("Kept");
             assertEquals(List.of(60, 20), List.of(kept.getNameOffsetX(), kept.getNameOffsetY()), "Kept's label where the call put it");
 
@@ -188,6 +188,26 @@ class LayoutWarningsTest {
             tab.getUndoManager().undo();
             assertEquals(null, template(tab).guiModel().getPlaceByName("Crowded"));
         });
+    }
+
+    @Test
+    void withTheGridOnANewElementsLabelGoesAboveAtTheGridPoint() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        boolean grid = Grid.isEnabled();
+        Grid.enableGrid();
+        try {
+            TestTabs.runOnEdt(() -> {
+                // the grid (at 15, as TAPAAL starts) puts a label above an element touching it or 15 away: 15 it is
+                String text = edit(tab, "{\"operations\": [{\"op\": \"addPlace\", \"name\": \"Gridded\", \"x\": 2010, \"y\": 900}]}");
+                assertFalse(text.contains("Layout warnings"), text);
+                PlaceTransitionObject gridded = template(tab).guiModel().getPlaceByName("Gridded");
+                Rectangle label = LayoutWarnings.nameLabel(gridded);
+                assertEquals(gridded.getOriginalY() - 15, label.y + label.height, "above Gridded: " + label);
+                assertEquals(15.0, LayoutWarnings.gap(label, gridded));
+            });
+        } finally {
+            if (!grid) Grid.disableGrid();
+        }
     }
 
     @Test
