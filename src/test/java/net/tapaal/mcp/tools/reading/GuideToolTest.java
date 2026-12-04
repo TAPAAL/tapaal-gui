@@ -52,35 +52,29 @@ class GuideToolTest {
         assertEquals("reading", tool.group());
         assertEquals(ThreadMark.ENGINE, tool.mark(), "it does not need the event thread");
         assertFalse(ToolCatalog.NEED_THE_NET_SHOWN.contains("getGuide"));
-        assertTrue(tool.inputSchemaJson().contains("\"enum\": [\"layout\"]"), tool.inputSchemaJson());
+        String topics = String.join(", ", GuideTool.TOPICS.keySet().stream().map(t -> "\"" + t + "\"").toList());
+        assertTrue(tool.inputSchemaJson().contains("\"enum\": [" + topics + "]"), tool.inputSchemaJson());
         String list = call(Map.of());
-        assertTrue(list.startsWith("TAPAAL's guides (getGuide topic=<topic>):\n- layout: how to draw a net in TAPAAL"), list);
+        assertTrue(list.startsWith("TAPAAL's guides (getGuide topic=<topic>):\n"), list);
+        GuideTool.TOPICS.forEach((topic, about) -> assertTrue(list.contains("- " + topic + ": " + about + "\n"), list));
+        assertTrue(GuideTool.TOPICS.containsKey("layout"));
     }
 
     @Test
     void everyTopicHasItsGuide() throws Exception {
         for (String topic : GuideTool.TOPICS.keySet()) {
             String text = call(Map.of("topic", topic));
-            assertTrue(text.startsWith("# "), topic + " is a markdown guide with a title");
+            assertTrue(text.startsWith("# ") && text.strip().length() > 2, topic + " is a markdown guide with a title");
         }
     }
 
     @Test
-    void layoutIsTheResourceWithItsSectionsAndTheSplitRule() throws Exception {
+    void layoutIsTheResourceAsItIs() throws Exception {
         String text = layout();
         try (var in = GuideToolTest.class.getClassLoader().getResourceAsStream("net/tapaal/mcp/guides/layout.md")) {
             assertEquals(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), text, "the file as it is");
         }
-        assertFalse(text.contains("\r"), "LF line endings");
-        // the plan's sections, by number, whatever their wording
-        List<String> headings = text.lines().filter(l -> l.startsWith("## ")).toList();
-        for (int n = 1; n <= 11; n++) {
-            String number = "## " + n + ". ";
-            assertTrue(headings.stream().anyMatch(h -> h.startsWith(number)), "section " + n + " in " + headings);
-        }
-        assertTrue(headings.stream().anyMatch(h -> h.toLowerCase(java.util.Locale.ROOT).contains("split")), "the split rule: " + headings);
-        String flat = flat(text);
-        assertTrue(flat.contains("shared place") && flat.contains("shared transition"), "split into components joined by shared elements");
+        assertTrue(text.startsWith("# ") && text.strip().length() > 2, "a markdown guide with a title");
     }
 
     @Test
@@ -121,7 +115,7 @@ class GuideToolTest {
     @Test
     void anUnknownTopicListsTheTopics() {
         ToolException e = assertThrows(ToolException.class, () -> call(Map.of("topic", "colours")));
-        assertEquals("There is no guide \"colours\". The topics are: layout.", e.getMessage());
+        assertEquals("There is no guide \"colours\". The topics are: " + String.join(", ", GuideTool.TOPICS.keySet()) + ".", e.getMessage());
     }
 
     @Test

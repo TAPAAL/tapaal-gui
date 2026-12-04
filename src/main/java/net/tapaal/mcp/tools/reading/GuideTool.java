@@ -23,10 +23,12 @@ public final class GuideTool {
     static final String FOLDER = "net/tapaal/mcp/guides/";
 
     /** The topics, in order, with what each is about. */
-    static final Map<String, String> TOPICS = new LinkedHashMap<>();
+    static final Map<String, String> TOPICS;
 
     static {
-        TOPICS.put("layout", "how to draw a net in TAPAAL: the grid, spacing, common shapes, arcs, labels, and when to split it into components");
+        Map<String, String> topics = new LinkedHashMap<>();
+        topics.put("layout", "how to draw a net in TAPAAL: the grid, spacing, common shapes, arcs, labels, and when to split it into components");
+        TOPICS = java.util.Collections.unmodifiableMap(topics);
     }
 
     public static Tool tool() {
