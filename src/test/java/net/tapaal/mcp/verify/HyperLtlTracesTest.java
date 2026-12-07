@@ -181,6 +181,34 @@ class HyperLtlTracesTest {
         t.ok("stopSimulation", "{}");
     }
 
+    /**
+     * TAPAAL's own verification (RunVerification) hands several traces to the animator while the tab is still in the
+     * editor: entering simulation mode on the way must not forget them, or picking another trace in the box fails.
+     */
+    @Test
+    void severalTracesShownFromTheEditorCanBeSwitched() throws Exception {
+        PetriNetTab tab = TestTabs.load("ERK.tapn");
+        Tools t = new Tools(tab, null);
+        String list = twoTraces(t);
+        t.ok("startSimulation", "{}");
+        t.ok("importTrace", "{\"text\": " + json(list) + "}");
+        Map<String, TAPNNetworkTrace> traces = TestTabs.onEdt(() -> new LinkedHashMap<>(tab.getAnimator().getTraceMap()));
+        t.ok("stopSimulation", "{}");
+        assertFalse(TestTabs.onEdt(tab::isInAnimationMode));
+
+        // as RunVerification does for a HyperLTL or multi-run SMC result
+        TestTabs.runOnEdt(() -> tab.getAnimator().setTrace(traces.get("T1"), traces));
+        assertTrue(TestTabs.onEdt(tab::isInAnimationMode));
+        assertEquals(traces.keySet(), TestTabs.onEdt(() -> tab.getAnimator().getTraceMap().keySet()));
+        assertEquals("T1", t.shown());
+
+        // the user picks the other trace in the box
+        TestTabs.runOnEdt(() -> tab.getAnimationController().getTraceBox().setSelectedItem("T2"));
+        assertEquals("T2", t.shown());
+        assertEquals(2, t.steps());
+        t.ok("stopSimulation", "{}");
+    }
+
     @Test
     void anOutcomesTracesAreShownLoadedAndExportedAll() throws Exception {
         PetriNetTab tab = TestTabs.load("ERK.tapn");

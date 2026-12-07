@@ -177,6 +177,8 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        // enter simulation mode first: entering it resets the animator, which forgets the trace map
+        tab.setAnimationMode(true, tab.getLens().isColored());
         this.traceMap = traceMap;
         setTrace(trace, 0);
         tab.getAnimationController().updateTraceBox(traceMap);
