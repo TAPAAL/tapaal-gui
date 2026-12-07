@@ -54,7 +54,7 @@ JSON Schema the tools use, and checks each tool's schema at registration.
   handler. It is the single source for `tools/list` and `tools/call`.
 - [`ToolRegistry`](../src/main/java/net/tapaal/mcp/tools/ToolRegistry.java) checks each tool at registration (name,
   group, description, schema), so a broken tool fails at startup. It also holds the before/after-call hooks.
-- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 43 tools and writes the
+- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 44 tools and writes the
   server instructions sent at `initialize`.
 - [`OnEdt`](../src/main/java/net/tapaal/mcp/tools/OnEdt.java) runs the EDT part of an `ENGINE` tool, with the modal
   dialog check and the change-tracking hooks in the same EDT task.
@@ -160,6 +160,16 @@ property), outside the net, its file, its undo history and the change tracking.
 [`BadgeIcon`](../src/main/java/net/tapaal/mcp/explain/BadgeIcon.java) marks queries in the query list. The tools are
 [`HighlightTools`](../src/main/java/net/tapaal/mcp/explain/HighlightTools.java) and
 [`ViewTool`](../src/main/java/net/tapaal/mcp/explain/ViewTool.java) (`setView`).
+[`AskUser`](../src/main/java/net/tapaal/mcp/explain/AskUser.java) (`askUser`) shows a question with 2 to 6 choices as a
+card in the calling conversation's transcript (`ChatModel.Question`, drawn by `AgentChatPanel`), through the hook
+`AskUser.chat` that `AgentChat` sets; a call from no conversation of the chat panel is refused with "ask in text". The
+tool answers at once and the agent ends its turn: a click goes through `AcpSession.answer`, which sends
+`Answer to "<question>": <answer>` as the user's next message, or, while a turn runs, keeps it and sends it when the turn
+ends (several answers in one message). When the agent ends, its open questions close ("Not answered: the agent ended.",
+so a click cannot reach a new agent that never asked) and kept answers are marked "Not sent"; Reset chat empties the
+transcript. It changes neither the net nor the window,
+so it is one of `ToolCatalog.READS_ONLY`, and it needs no open net. When the user types a message instead, the open
+questions are closed as not answered.
 
 ### acp
 

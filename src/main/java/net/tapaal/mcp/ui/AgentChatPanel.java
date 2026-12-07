@@ -507,7 +507,10 @@ final class AgentChatPanel extends JPanel {
         }
         if (text.isEmpty() || session.isTurnRunning()) return;
         if (!session.isAlive()) startIfNeeded(true);
-        if (session.prompt(text)) input.setText("");
+        if (session.prompt(text)) {
+            input.setText("");
+            for (ChatModel.Question q : model.openQuestions()) model.closed(q, NOT_ANSWERED);
+        }
     }
 
     /**
@@ -861,6 +864,7 @@ final class AgentChatPanel extends JPanel {
         if (item instanceof ChatModel.Note) return new NoteView(item);
         if (item instanceof ChatModel.Permission p) return new PermissionView(p);
         if (item instanceof ChatModel.AuthRequest a) return new AuthView(a);
+        if (item instanceof ChatModel.Question q) return new QuestionView(q);
         return new NoteView(item);
     }
 
@@ -1069,6 +1073,115 @@ final class AgentChatPanel extends JPanel {
                 }
             }
             buttons.revalidate();
+        }
+    }
+
+    /** Gives the answer to a question: through the session, starting the agent if it has ended; replaced in tests. */
+    java.util.function.BiConsumer<ChatModel.Question, String> answerQuestion = this::answerThroughSession;
+
+    private void answerThroughSession(ChatModel.Question question, String answer) {
+        if (!session.isAlive()) startIfNeeded(true);
+        session.answer(question, answer);
+    }
+
+    /** What a question's card says when the user wrote a message instead of answering it. */
+    static final String NOT_ANSWERED = "Not answered: you wrote a message instead.";
+
+    /**
+     * The agent asks a question (askUser): one button per choice, or with multiSelect a check box per choice and Send;
+     * with other, a field for an answer of the user's own. Once answered, the answer instead.
+     */
+    private final class QuestionView extends View {
+        private final ChatModel.Question question;
+        private final JTextArea text = textArea("", null);
+        private final JPanel content = new JPanel();
+
+        QuestionView(ChatModel.Question question) {
+            super(question);
+            this.question = question;
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            content.setOpaque(false);
+            JPanel card = new JPanel(new BorderLayout(0, 6));
+            card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(ACCENT),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+            card.add(text, BorderLayout.NORTH);
+            card.add(content, BorderLayout.CENTER);
+            row.add(card, BorderLayout.CENTER);
+        }
+
+        @Override
+        void draw() {
+            text.setText(model.text(question));
+            content.removeAll();
+            if (!question.open()) {
+                if (question.answer() != null) {
+                    JLabel label = new JLabel("Answered: " + model.redact(question.answer()));
+                    label.putClientProperty("html.disable", Boolean.TRUE);
+                    content.add(left(label));
+                }
+                if (question.note() != null) content.add(left(new JLabel(question.note())));
+            } else {
+                JPanel choices = new JPanel(new WrapLayout(6, 4, null));
+                choices.setOpaque(false);
+                List<javax.swing.JCheckBox> boxes = new ArrayList<>();
+                for (ChatModel.Choice choice : question.choices()) {
+                    String label = model.redact(choice.label());
+                    javax.swing.AbstractButton b = question.multiSelect() ? new javax.swing.JCheckBox(label) : new JButton(label);
+                    b.putClientProperty("html.disable", Boolean.TRUE);
+                    b.setName("choice:" + choice.label());
+                    if (!choice.description().isBlank()) b.setToolTipText(plainTip(model.redact(choice.description())));
+                    if (b instanceof javax.swing.JCheckBox box) {
+                        box.setOpaque(false);
+                        boxes.add(box);
+                    } else {
+                        b.addActionListener(e -> answer(choice.label()));
+                    }
+                    choices.add(b);
+                }
+                content.add(left(choices));
+                if (question.multiSelect()) {
+                    JButton send = new JButton("Send");
+                    send.setName("sendChoices");
+                    send.setEnabled(false);
+                    for (javax.swing.JCheckBox box : boxes) {
+                        box.addItemListener(e -> send.setEnabled(boxes.stream().anyMatch(javax.swing.JCheckBox::isSelected)));
+                    }
+                    send.addActionListener(e -> {
+                        List<String> picked = new ArrayList<>();
+                        for (int i = 0; i < boxes.size(); i++) {
+                            if (boxes.get(i).isSelected()) picked.add(question.choices().get(i).label());
+                        }
+                        if (!picked.isEmpty()) answer(String.join(", ", picked));
+                    });
+                    JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
+                    line.setOpaque(false);
+                    line.add(send);
+                    content.add(left(line));
+                }
+                if (question.other()) {
+                    javax.swing.JTextField field = new javax.swing.JTextField(20);
+                    field.setName("otherAnswer");
+                    field.setToolTipText("Write an answer of your own and press Enter");
+                    JButton send = new JButton("Send");
+                    send.setName("sendOther");
+                    Runnable sendOther = () -> {
+                        if (!field.getText().isBlank()) answer(field.getText());
+                    };
+                    field.addActionListener(e -> sendOther.run());
+                    send.addActionListener(e -> sendOther.run());
+                    JPanel line = new JPanel(new BorderLayout(6, 0));
+                    line.setOpaque(false);
+                    line.add(new JLabel("Other:"), BorderLayout.WEST);
+                    line.add(field, BorderLayout.CENTER);
+                    line.add(send, BorderLayout.EAST);
+                    content.add(left(line));
+                }
+            }
+            content.revalidate();
+        }
+
+        private void answer(String answer) {
+            answerQuestion.accept(question, answer);
         }
     }
 

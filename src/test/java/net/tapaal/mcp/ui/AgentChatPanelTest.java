@@ -107,6 +107,81 @@ class AgentChatPanelTest {
         });
     }
 
+    private static <T extends Component> T named(Container root, Class<T> type, String name) {
+        return all(root, type).stream().filter(c -> name.equals(c.getName())).findFirst()
+            .orElseThrow(() -> new AssertionError("no " + type.getSimpleName() + " named " + name));
+    }
+
+    @Test
+    void aQuestionsChoicesAreButtonsAndAClickAnswersIt() throws Exception {
+        onEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            List<String> answers = new ArrayList<>();
+            panel.answerQuestion = (q, answer) -> {
+                answers.add(answer);
+                model.answered(q, answer);
+            };
+            ChatModel.Question q = model.addQuestion("Which layout?",
+                List.of(new ChatModel.Choice("Left to right", "The flow goes right"), new ChatModel.Choice("<html>Top down", "")), false, true);
+            panel.refresh();
+            assertTrue(all(panel, JTextComponent.class).stream().anyMatch(t -> "Which layout?".equals(t.getText())));
+            AbstractButton left = named(panel, AbstractButton.class, "choice:Left to right");
+            assertEquals("Left to right", left.getText());
+            assertTrue(left.getToolTipText().contains("The flow goes right"));
+            assertEquals(Boolean.TRUE, named(panel, AbstractButton.class, "choice:<html>Top down").getClientProperty("html.disable"));
+            assertTrue(all(panel, javax.swing.JCheckBox.class).isEmpty(), "one choice: plain buttons");
+
+            left.doClick();
+            assertEquals(List.of("Left to right"), answers);
+            panel.refresh();
+            assertTrue(all(panel, JLabel.class).stream().anyMatch(l -> "Answered: Left to right".equals(l.getText())));
+            assertTrue(all(panel, AbstractButton.class).stream().noneMatch(b -> b.getName() != null && b.getName().startsWith("choice:")),
+                "the buttons are gone once answered");
+            assertTrue(q.answer() != null);
+
+            // a question closed with a note (its agent ended) shows the note and no buttons
+            ChatModel.Question ended = model.addQuestion("Still there?", List.of(new ChatModel.Choice("Yes", ""), new ChatModel.Choice("No", "")), false, true);
+            model.closed(ended, "Not answered: the agent ended.");
+            panel.refresh();
+            assertTrue(all(panel, JLabel.class).stream().anyMatch(l -> "Not answered: the agent ended.".equals(l.getText())));
+            assertTrue(all(panel, AbstractButton.class).stream().noneMatch(b -> "choice:Yes".equals(b.getName())));
+        });
+    }
+
+    @Test
+    void severalChoicesAreSentTogetherAndAnAnswerOfTheUsersOwnToo() throws Exception {
+        onEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            List<String> answers = new ArrayList<>();
+            panel.answerQuestion = (q, answer) -> {
+                answers.add(answer);
+                model.answered(q, answer);
+            };
+            model.addQuestion("Which queries?", List.of(new ChatModel.Choice("Q1", ""), new ChatModel.Choice("Q2", ""),
+                new ChatModel.Choice("Q3", "")), true, false);
+            panel.refresh();
+            AbstractButton send = named(panel, AbstractButton.class, "sendChoices");
+            assertFalse(send.isEnabled(), "nothing picked yet");
+            assertTrue(all(panel, JTextComponent.class).stream().noneMatch(t -> "otherAnswer".equals(t.getName())), "other: false");
+            named(panel, javax.swing.JCheckBox.class, "choice:Q1").doClick();
+            named(panel, javax.swing.JCheckBox.class, "choice:Q3").doClick();
+            assertTrue(send.isEnabled());
+            send.doClick();
+            assertEquals(List.of("Q1, Q3"), answers);
+
+            model.addQuestion("Name?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true);
+            panel.refresh();
+            javax.swing.JTextField field = named(panel, javax.swing.JTextField.class, "otherAnswer");
+            named(panel, AbstractButton.class, "sendOther").doClick();
+            assertEquals(1, answers.size(), "an empty answer of the user's own is not sent");
+            field.setText("Something else");
+            field.postActionEvent();
+            assertEquals(List.of("Q1, Q3", "Something else"), answers);
+        });
+    }
+
     @Test
     void linksAreDrawnAgainForTheNetSelectedNow() throws Exception {
         onEdt(() -> {

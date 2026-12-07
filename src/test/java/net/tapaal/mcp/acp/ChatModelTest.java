@@ -53,6 +53,30 @@ class ChatModelTest {
     }
 
     @Test
+    void aQuestionIsOpenUntilAnsweredAndCopiedWithItsChoicesAndAnswer() {
+        ChatModel model = new ChatModel();
+        model.setRedactor(text -> text.replace("secret", "••••"));
+        ChatModel.Question q = model.addQuestion("Which secret layout?",
+            List.of(new ChatModel.Choice("Left to right", "flow goes right"), new ChatModel.Choice("Top down", "")), false, true);
+        assertEquals(List.of(q), model.openQuestions());
+        assertEquals("Question:Which •••• layout?", texts(model).get(0));
+        assertEquals("(Question) Which •••• layout?\n  - Left to right\n  - Top down\n", model.asText());
+        int version = q.version();
+        model.answered(q, "Top down");
+        assertTrue(q.version() > version, "the card is drawn again");
+        assertEquals("Top down", q.answer());
+        assertTrue(model.openQuestions().isEmpty());
+        assertEquals("(Question) Which •••• layout?\n  - Left to right\n  - Top down\nAnswer: Top down\n", model.asText());
+        ChatModel.Question closed = model.addQuestion("Again?", List.of(new ChatModel.Choice("Y", ""), new ChatModel.Choice("N", "")), false, false);
+        model.closed(closed, "Not answered: the agent ended.");
+        assertFalse(closed.open());
+        assertTrue(model.openQuestions().isEmpty());
+        assertTrue(model.asText().endsWith("(Question) Again?\n  - Y\n  - N\n(Not answered: the agent ended.)\n"), model.asText());
+        model.clear();
+        assertTrue(model.items().isEmpty());
+    }
+
+    @Test
     void chunksJoinUntilTheMessageIdOrTheKindChanges() {
         ChatModel model = new ChatModel();
         int[] changes = {0};

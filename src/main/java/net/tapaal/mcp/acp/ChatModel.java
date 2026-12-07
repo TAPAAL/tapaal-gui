@@ -160,6 +160,61 @@ public final class ChatModel {
         }
     }
 
+    /** One choice of a question: its label (the button) and an optional description (the button's tooltip). */
+    public record Choice(String label, String description) {
+    }
+
+    /**
+     * A question the agent asks with TAPAAL's askUser tool: its choices as buttons (with several to pick for
+     * {@code multiSelect}), and a field to write another answer when {@code other}. The answer goes to the agent as the
+     * user's next message.
+     */
+    public static final class Question extends Item {
+        private final String question;
+        private final List<Choice> choices;
+        private final boolean multiSelect;
+        private final boolean other;
+        private String answer;
+        private String note;
+
+        Question(String question, List<Choice> choices, boolean multiSelect, boolean other) {
+            this.question = question;
+            this.choices = List.copyOf(choices);
+            this.multiSelect = multiSelect;
+            this.other = other;
+        }
+
+        public List<Choice> choices() {
+            return choices;
+        }
+
+        public boolean multiSelect() {
+            return multiSelect;
+        }
+
+        public boolean other() {
+            return other;
+        }
+
+        /** What the user answered, or null while the question waits for an answer. */
+        public String answer() {
+            return answer;
+        }
+
+        /**
+         * Why the question can no longer be answered, or why its answer did not reach the agent ("Not answered: ...",
+         * "Not sent: ..."); null otherwise. A question with a note is closed: it takes no answer.
+         */
+        public String note() {
+            return note;
+        }
+
+        /** Whether the question still takes an answer. */
+        public boolean open() {
+            return answer == null && note == null;
+        }
+    }
+
     /** How the agent lets the user log in. */
     public record AuthMethod(String id, String name, String description, boolean terminal) {
     }
@@ -267,6 +322,7 @@ public final class ChatModel {
         if (item instanceof ToolCall c) return shown(c.title.isEmpty() ? "Tool call " + c.id : c.title);
         if (item instanceof Note n) return shown(n.text);
         if (item instanceof Permission p) return shown(p.title);
+        if (item instanceof Question q) return shown(q.question);
         if (item instanceof AuthRequest) return "The agent asks you to log in.";
         return "";
     }
@@ -306,6 +362,13 @@ public final class ChatModel {
             } else if (item instanceof Permission p) {
                 if (out.length() > 0) out.append('\n');
                 out.append("(Permission) ").append(text).append(p.answer == null ? "" : ": " + shown(p.answer)).append('\n');
+            } else if (item instanceof Question q) {
+                if (out.length() > 0) out.append('\n');
+                out.append("(Question) ").append(text);
+                for (Choice c : q.choices) out.append("\n  - ").append(shown(c.label()));
+                if (q.answer != null) out.append("\nAnswer: ").append(shown(q.answer));
+                if (q.note != null) out.append("\n(").append(q.note).append(')');
+                out.append('\n');
             } else if (item instanceof Note || item instanceof AuthRequest) {
                 if (out.length() > 0) out.append('\n');
                 out.append("(TAPAAL) ").append(text).append('\n');
@@ -365,6 +428,34 @@ public final class ChatModel {
         open.remove(p);
         p.touch();
         changed();
+    }
+
+    public Question addQuestion(String question, List<Choice> choices, boolean multiSelect, boolean other) {
+        Question q = new Question(question, choices, multiSelect, other);
+        items.add(q);
+        changed();
+        return q;
+    }
+
+    /** Records the answer to a question (shown on its card instead of the buttons). */
+    public void answered(Question q, String answer) {
+        q.answer = answer;
+        q.touch();
+        changed();
+    }
+
+    /** Closes a question with a note saying why it takes no answer, or why its answer did not reach the agent. */
+    public void closed(Question q, String note) {
+        q.note = note;
+        q.touch();
+        changed();
+    }
+
+    /** The questions the user has not answered yet, oldest first. */
+    public List<Question> openQuestions() {
+        List<Question> result = new ArrayList<>();
+        for (Item item : items) if (item instanceof Question q && q.open()) result.add(q);
+        return result;
     }
 
     public AuthRequest addAuthRequest(List<AuthMethod> methods) {

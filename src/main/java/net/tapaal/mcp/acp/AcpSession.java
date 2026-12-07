@@ -22,6 +22,7 @@ import net.tapaal.mcp.acp.ChatModel.AuthMethod;
 import net.tapaal.mcp.acp.ChatModel.Note;
 import net.tapaal.mcp.acp.ChatModel.Option;
 import net.tapaal.mcp.acp.ChatModel.Permission;
+import net.tapaal.mcp.acp.ChatModel.Question;
 import net.tapaal.mcp.acp.ChatModel.State;
 
 /**
@@ -142,6 +143,14 @@ public final class AcpSession {
     private List<AuthMethod> authMethods = List.of();
     private String sessionId;
     private String queuedPrompt;
+    /** Answers to questions given while a turn ran: sent as the user's next message when the turn ends. */
+    private String afterTurn;
+    /** The questions whose answers {@link #afterTurn} holds. */
+    private final List<Question> answersAfterTurn = new ArrayList<>();
+    /** The note of an open question when its agent ends. */
+    public static final String QUESTION_ENDED = "Not answered: the agent ended.";
+    /** The note of an answer kept for the end of a turn when the agent ended first. */
+    public static final String ANSWER_NOT_SENT = "Not sent: the agent ended before your answer reached it.";
     private boolean turnRunning;
     private int nextPermissionKey;
     private boolean refuseChanges = true;
@@ -629,6 +638,7 @@ public final class AcpSession {
             String note = stopNote(reason instanceof String s ? s : "end_turn");
             if (note != null) model.addNote(Note.Level.INFO, note, null);
             model.setState(State.READY);
+            sendAnswersAfterTurn();
         }, error -> {
             if (!forSession.equals(sessionId)) return;
             turnRunning = false;
@@ -636,8 +646,54 @@ public final class AcpSession {
             if (isAlive()) {
                 model.addNote(Note.Level.ERROR, "The agent could not answer: " + message(error), null);
                 model.setState(State.READY);
+                sendAnswersAfterTurn();
             }
         });
+    }
+
+    /**
+     * The user's answer to a question the agent asked with askUser: shown on its card, and sent to the agent as the
+     * user's next message ({@link #answerMessage}); while a turn runs (the agent usually still ends the turn in which it
+     * asked), it is sent when the turn ends.
+     *
+     * @param answer what the user chose or wrote, as shown on the card
+     * @return whether it was taken: false for a question already answered, or when the agent cannot be reached
+     */
+    public boolean answer(Question question, String answer) {
+        if (!question.open() || answer == null || answer.isBlank() || connection == null || closing) return false;
+        model.answered(question, answer.strip());
+        String message = answerMessage(model.text(question), answer.strip());
+        if (turnRunning || !ready) {
+            afterTurn = afterTurn == null ? message : afterTurn + "\n" + message;
+            answersAfterTurn.add(question);
+            return true;
+        }
+        return prompt(message);
+    }
+
+    /** The message that carries the answer to a question to the agent. */
+    static String answerMessage(String question, String answer) {
+        return "Answer to \"" + question + "\": " + answer;
+    }
+
+    private void sendAnswersAfterTurn() {
+        if (afterTurn == null || !isAlive()) return;
+        String message = afterTurn;
+        afterTurn = null;
+        List<Question> answered = new ArrayList<>(answersAfterTurn);
+        answersAfterTurn.clear();
+        if (!prompt(message)) for (Question q : answered) model.closed(q, ANSWER_NOT_SENT);
+    }
+
+    /**
+     * The agent ended: its open questions take no answer any more (a click would start a new agent, which never asked
+     * them), and answers kept for the end of its turn did not reach it.
+     */
+    private void endQuestions() {
+        for (Question q : answersAfterTurn) model.closed(q, ANSWER_NOT_SENT);
+        answersAfterTurn.clear();
+        afterTurn = null;
+        for (Question q : model.openQuestions()) model.closed(q, QUESTION_ENDED);
     }
 
     /** What to tell the user when a turn ends for {@code stopReason}; null for a normal end. */
@@ -698,6 +754,8 @@ public final class AcpSession {
         if (turnRunning) cancel();
         turnRunning = false;
         queuedPrompt = null;
+        afterTurn = null;
+        answersAfterTurn.clear();
         pendingLoad = null;
         resetSession();
         permissionRequests.clear();
@@ -720,6 +778,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        endQuestions();
         pendingLoad = null;
         permissionRequests.clear();
         if (model.state() != State.ERROR) model.setState(State.STOPPED);
@@ -810,6 +869,8 @@ public final class AcpSession {
             String text = queuedPrompt;
             queuedPrompt = null;
             sendPrompt(text);
+        } else if (!turnRunning) {
+            sendAnswersAfterTurn();
         }
     }
 
@@ -1038,6 +1099,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        endQuestions();
         pendingLoad = null;
         model.setState(State.ERROR);
     }

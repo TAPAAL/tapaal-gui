@@ -121,6 +121,7 @@ public final class AgentChat {
             }
             PetriNetTab.openAgentConversation = instance::conversationToSave;
             PetriNetTab.agentConversationNotSaved = instance::conversationNotSaved;
+            net.tapaal.mcp.explain.AskUser.chat = instance::ask;
         }
         return instance;
     }
@@ -231,6 +232,14 @@ public final class AgentChat {
             if (c.key.equals(key)) return c;
         }
         return null;
+    }
+
+    /** askUser: shows the question in the transcript of the conversation {@code key}; false for no conversation of the chat. */
+    boolean ask(String key, String question, List<ChatModel.Choice> choices, boolean multiSelect, boolean other) {
+        Conversation c = byKey(key);
+        if (c == null || c.ending) return false;
+        c.model.addQuestion(question, choices, multiSelect, other);
+        return true;
     }
 
     /** The conversation of {@code tab}, or null. */

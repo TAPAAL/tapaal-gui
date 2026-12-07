@@ -855,4 +855,88 @@ class AcpSessionTest {
         assertTrue(AcpSession.stopNote("refusal").contains("refused"));
         assertInstanceOf(String.class, AcpSession.stopNote("something_else"));
     }
+    private List<String> promptTexts() throws Exception {
+        List<String> texts = new ArrayList<>();
+        for (Map<String, Object> m : received()) {
+            if (!"session/prompt".equals(m.get("method"))) continue;
+            List<?> blocks = (List<?>) ((Map<?, ?>) m.get("params")).get("prompt");
+            texts.add((String) ((Map<?, ?>) blocks.get(0)).get("text"));
+        }
+        return texts;
+    }
+
+    @Test
+    void anAnswerToAQuestionGoesToTheAgentAsTheNextMessage() throws Exception {
+        start("normal", true);
+        await("ready", () -> model.state() == State.READY);
+        ChatModel.Question q = on(() -> model.addQuestion("Which layout?",
+            List.of(new ChatModel.Choice("Left to right", ""), new ChatModel.Choice("Top down", "")), false, true));
+        assertTrue(on(() -> session.answer(q, " Top down ")));
+        await("the answer was sent", () -> promptTexts().size() == 1);
+        assertEquals(List.of("Answer to \"Which layout?\": Top down"), promptTexts());
+        assertEquals("Top down", on(q::answer));
+        assertTrue(on(() -> model.openQuestions().isEmpty()));
+        awaitTurnEnd();
+        assertFalse(on(() -> session.answer(q, "Left to right")), "a question is answered once");
+        assertEquals(1, promptTexts().size());
+    }
+
+    @Test
+    void anAnswerGivenWhileTheAgentStillWorksIsSentWhenItsTurnEnds() throws Exception {
+        start("slow-no-permission", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Ask me"));
+        await("the agent's first words", () -> transcript().contains("Working on it"));
+        ChatModel.Question first = on(() -> model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true));
+        ChatModel.Question second = on(() -> model.addQuestion("And?", List.of(new ChatModel.Choice("C", ""), new ChatModel.Choice("D", "")), true, false));
+        assertTrue(on(() -> session.answer(first, "B")));
+        assertTrue(on(() -> session.answer(second, "C, D")));
+        Thread.sleep(300);
+        assertEquals(List.of("Ask me"), promptTexts(), "nothing is sent while the turn runs");
+
+        on(() -> {
+            session.cancel();
+            return null;
+        });
+        await("the answers were sent", () -> promptTexts().size() == 2);
+        assertEquals("Answer to \"Which?\": B\nAnswer to \"And?\": C, D", promptTexts().get(1), "both, in one message");
+    }
+
+    @Test
+    void anAnswerIsNotKeptForANewConversation() throws Exception {
+        start("slow-no-permission", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Ask me"));
+        await("the agent's first words", () -> transcript().contains("Working on it"));
+        ChatModel.Question q = on(() -> model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true));
+        assertTrue(on(() -> session.answer(q, "A")));
+        on(() -> {
+            session.newConversation();
+            return null;
+        });
+        await("the new session", () -> received().stream().filter(m -> "session/new".equals(m.get("method"))).count() == 2
+            && model.state() == State.READY);
+        Thread.sleep(300);
+        assertEquals(List.of("Ask me"), promptTexts(), "Reset chat drops the answer of the old conversation");
+    }
+    @Test
+    void whenTheAgentEndsItsQuestionsCloseAndAKeptAnswerIsMarkedNotSent() throws Exception {
+        start("slow-no-permission", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Ask me"));
+        await("the agent's first words", () -> transcript().contains("Working on it"));
+        ChatModel.Question kept = on(() -> model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true));
+        ChatModel.Question open = on(() -> model.addQuestion("And?", List.of(new ChatModel.Choice("C", ""), new ChatModel.Choice("D", "")), false, true));
+        assertTrue(on(() -> session.answer(kept, "A")));
+        on(() -> {
+            session.close();
+            return null;
+        });
+        assertEquals("A", on(kept::answer));
+        assertEquals(AcpSession.ANSWER_NOT_SENT, on(kept::note), "the card says the answer did not reach the agent");
+        assertEquals(AcpSession.QUESTION_ENDED, on(open::note));
+        assertTrue(on(() -> model.openQuestions().isEmpty()));
+        assertFalse(on(() -> session.answer(open, "C")), "a closed question takes no answer, so no new agent gets it");
+        assertEquals(List.of("Ask me"), promptTexts());
+    }
 }

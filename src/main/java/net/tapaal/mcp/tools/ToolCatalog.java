@@ -6,6 +6,7 @@ import net.tapaal.mcp.edit.EditQueries;
 import net.tapaal.mcp.edit.ImportQueries;
 import net.tapaal.mcp.edit.QueryOptionsTools;
 import net.tapaal.mcp.edit.ReplaceText;
+import net.tapaal.mcp.explain.AskUser;
 import net.tapaal.mcp.explain.HighlightTools;
 import net.tapaal.mcp.explain.Highlights;
 import net.tapaal.mcp.explain.ViewTool;
@@ -74,6 +75,7 @@ public final class ToolCatalog {
         for (Tool tool : TraceFiles.all(workspace, traces)) add.accept(tool);
         for (Tool tool : HighlightTools.all(workspace)) add.accept(tool);
         add.accept(ViewTool.tool(workspace));
+        add.accept(AskUser.tool());
         return registry;
     }
 
@@ -92,7 +94,7 @@ public final class ToolCatalog {
      */
     public static final java.util.Set<String> READS_ONLY = java.util.Set.of("getContext", "getModel", "getComponent",
         "checkSyntax", "exportNet", "getGuide", "getQueryOptions", "getTrace", "getVerificationResults", "getSimulationState",
-        "exportTrace");
+        "exportTrace", "askUser");
 
     /** {@code tool}, refused first when it is one of {@link #NEED_THE_NET_SHOWN} and its net is not shown. */
     private static Tool onScreen(Workspace workspace, Tool tool) {
@@ -151,7 +153,9 @@ public final class ToolCatalog {
             + "stopSimulation; exportTrace gives a trace in TAPAAL's trace file format as text, and importTrace loads one (entering simulation mode itself when needed). Edits and verification are refused while simulating. " + SimulatingTools.STOP_RULE + " "
             + "When you explain the net, point at what you talk about with highlight (numbered badges with notes on elements, "
             + "queries and passages of query text) instead of only naming it in text, and use setView to zoom, fit the net to "
-            + "the window or bring an element into view. When you build or lay out a net, draw it as TAPAAL users do: "
+            + "the window or bring an element into view. When the user must choose before you go on (one of a few ways to change "
+            + "the net, which query to verify, ...), ask with askUser, which shows the choices as buttons in TAPAAL's chat panel, "
+            + "and end your turn: the answer comes as the user's next message. When you build or lay out a net, draw it as TAPAAL users do: "
             + "the flow in one direction, every element on the 15-pixel grid, and every name label where it overlaps no arc "
             + "and no other element (check with getComponent format layout). Split a net that is too large for one screen, or made of "
             + "logically different parts, into several components connected by shared places and/or shared transitions "

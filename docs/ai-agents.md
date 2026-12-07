@@ -151,6 +151,12 @@ Using the chat:
 - TAPAAL never saves the conversation itself. When you save a net, only the conversation's **id** is stored in it, so
   that the conversation reopens when you open the net again (see below).
 - The agent may show a **plan** above the input, and may ask you to allow an action with buttons in the conversation.
+- **Questions with choices.** When the agent needs you to decide (for example which of several changes to make), it can
+  ask a question with its choices as buttons; hover over a button for what the choice means. Click one to answer; when
+  you may pick several, tick them and click **Send**; under **Other** you can write an answer of your own. Your answer
+  goes to the agent as your next message, "Answer to "…": …". If you click while the agent is still finishing its
+  turn, the answer is sent as soon as the turn ends. If you type a message instead, the question is closed as not
+  answered. Only the chat panel shows such questions; an agent in a terminal asks in text.
 
 **Docked or floating.** By default the chat is docked at the right of the net tabs. Drag its left edge to change its
 width. When the selected net has highlights, two buttons above the area, **AI agent** and **Highlights**, switch
