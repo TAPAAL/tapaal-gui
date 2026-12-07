@@ -4,6 +4,7 @@ import dk.aau.cs.TCTL.visitors.BooleanResult;
 import dk.aau.cs.TCTL.visitors.ContainsSharedPlaceVisitor;
 import dk.aau.cs.TCTL.visitors.ContainsSharedTransitionVisitor;
 import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
+import dk.aau.cs.TCTL.visitors.MakeTransitionSharedVisitor;
 import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.ColorType;
@@ -2392,11 +2393,53 @@ public final class EditNet {
         String temporary = tab.getNameGenerator().getNewTransitionName(c);
         execute(new UnshareTransitionCommand(shared, t));
         // the transition still has the shared name; rename it first so undoing the deletion can declare the shared transition again
-        execute(new RenameTimedTransitionCommand(tab, t, t.name(), temporary));
+        // (not RenameTimedTransitionCommand: its query rewrite matches by name only, so it would rename the shared transition in queries)
+        execute(new NameUnsharedTransition(t, t.name(), temporary, null, c));
         if (onlyHere) execute(new DeleteSharedTransitionCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
-        if (!finalName.equals(temporary)) execute(new RenameTimedTransitionCommand(tab, t, temporary, finalName));
+        if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedTransition(t, temporary, finalName, onlyHere ? shared.name() : null, c));
         report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + c.name() + ": it is now local " + describe(t)
             + (onlyHere ? " (the shared transition was used only there and is gone)" : "; " + what + " stays in the other components") + ".");
+    }
+    /**
+     * Renames the transition that was just unshared, leaving queries alone; when the shared transition is gone
+     * ({@code sharedName} not null), queries naming it now name this transition in its component, as
+     * {@link NameUnsharedPlace} does for places.
+     */
+    private final class NameUnsharedTransition implements Command {
+        private final TimedTransition transition;
+        private final String oldName;
+        private final String name;
+        private final String sharedName;
+        private final TimedArcPetriNet component;
+        private final Map<TAPNQuery, TAPNQuery> before = new LinkedHashMap<>();
+
+        NameUnsharedTransition(TimedTransition transition, String oldName, String name, String sharedName, TimedArcPetriNet component) {
+            this.transition = transition;
+            this.oldName = oldName;
+            this.name = name;
+            this.sharedName = sharedName;
+            this.component = component;
+        }
+
+        @Override
+        public void redo() {
+            transition.setName(name);
+            if (sharedName == null) return;
+            before.clear();
+            MakeTransitionSharedVisitor visitor = new MakeTransitionSharedVisitor("", sharedName, component.name(), name);
+            for (TAPNQuery query : tab.queries()) {
+                TAPNQuery copy = query.copy();
+                BooleanResult changed = new BooleanResult(false);
+                query.getProperty().accept(visitor, changed);
+                if (changed.result()) before.put(query, copy);
+            }
+        }
+
+        @Override
+        public void undo() {
+            before.forEach(TAPNQuery::set);
+            transition.setName(oldName);
+        }
     }
 }

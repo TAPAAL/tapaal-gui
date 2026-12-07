@@ -331,6 +331,67 @@ class EditNetTest {
         });
     }
 
+    /** A query whose property is EF of the transition {@code component.name} ("" for a shared transition), added through the query pane. */
+    private static net.tapaal.gui.petrinet.verification.TAPNQuery addTransitionQuery(PetriNetTab tab, String queryName, String component, String name) {
+        var query = tab.queries().iterator().next().copy();
+        query.setName(queryName);
+        query.setProperty(new dk.aau.cs.TCTL.TCTLEFNode(new dk.aau.cs.TCTL.TCTLTransitionNode(component, name)));
+        tab.getQueryPane().addQuery(query);
+        return query;
+    }
+
+    private static String property(PetriNetTab tab, String queryName) {
+        for (var q : tab.queries()) if (q.getName().equals(queryName)) return q.getProperty().toString();
+        throw new AssertionError("no query " + queryName);
+    }
+
+    @Test
+    void unsharingATransitionKeepsQueriesThatNameTheSharedTransition() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "{\"operations\": [{\"op\": \"share\", \"target\": \"Sender.Send_0\", \"sharedName\": \"Go\"}, "
+                + "{\"op\": \"share\", \"target\": \"Receiver.Receive_0\", \"sharedName\": \"Go\"}]}");
+            addTransitionQuery(tab, "SharedGo", "", "Go");
+            String before = property(tab, "SharedGo");
+            assertTrue(before.contains("Go") && !before.contains("."), before);
+
+            // unsharing in Receiver (no name given): the shared transition stays in Sender, so the query still names it
+            assertOneUndoableStep(tab, () -> ok(tab, "{\"operations\": [{\"op\": \"unshare\", \"target\": \"Receiver.Go\"}]}"));
+            assertNull(transition(tab, "Receiver", "Go"));
+            assertNotNull(tab.network().getSharedTransitionByName("Go"));
+            assertEquals(before, property(tab, "SharedGo"));
+            tab.getUndoManager().undo();
+            assertEquals(before, property(tab, "SharedGo"));
+            tab.getUndoManager().redo();
+            assertEquals(before, property(tab, "SharedGo"));
+
+            // unsharing the last use: the shared transition is gone, so the query names the local transition in Sender
+            assertOneUndoableStep(tab, () -> ok(tab, "{\"operations\": [{\"op\": \"unshare\", \"target\": \"Sender.Go\"}]}"));
+            assertNull(tab.network().getSharedTransitionByName("Go"));
+            assertEquals("Go", transition(tab, "Sender", "Go").name());
+            assertEquals(before.replace("Go", "Sender.Go"), property(tab, "SharedGo"));
+            tab.getUndoManager().undo();
+            assertNotNull(tab.network().getSharedTransitionByName("Go"));
+            assertEquals(before, property(tab, "SharedGo"));
+            tab.getUndoManager().redo();
+            assertEquals(before.replace("Go", "Sender.Go"), property(tab, "SharedGo"));
+        });
+    }
+
+    @Test
+    void unsharingTheLastUseUnderANewNameMakesQueriesNameTheLocalTransition() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "{\"operations\": [{\"op\": \"share\", \"target\": \"Sender.Send_0\", \"sharedName\": \"Go\"}]}");
+            addTransitionQuery(tab, "SharedGo", "", "Go");
+            String before = property(tab, "SharedGo");
+            ok(tab, "{\"operations\": [{\"op\": \"unshare\", \"target\": \"Sender.Go\", \"name\": \"Start\"}]}");
+            assertEquals(before.replace("Go", "Sender.Start"), property(tab, "SharedGo"));
+            tab.getUndoManager().undo();
+            assertEquals(before, property(tab, "SharedGo"));
+        });
+    }
+
     @Test
     void deletingAnElementAQueryUsesIsRefusedUnlessAsked() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
