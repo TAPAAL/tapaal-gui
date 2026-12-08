@@ -3,9 +3,9 @@
 This guide is for maintainers reviewing the AI agent support (PR #404) and maintaining it afterwards. The user's view is
 in [ai-agents.md](ai-agents.md).
 
-The change adds about 54,600 lines in 282 files (`git diff --stat 7d2b84fc1..HEAD`). Most of it is new code in
-[`net.tapaal.mcp`](../src/main/java/net/tapaal/mcp) and its tests. Outside that package, 89 files change by about 2,800
-lines, listed in [Changes outside net.tapaal.mcp](#changes-outside-nettapaalmcp).
+The change adds about 63,300 lines in 318 files (`git diff --stat 7d2b84fc1..HEAD`). Most of it is new code in
+[`net.tapaal.mcp`](../src/main/java/net/tapaal/mcp) and its tests. Outside that package, 98 files under `src/main` change
+by about 4,000 lines (added plus removed), listed in [Changes outside net.tapaal.mcp](#changes-outside-nettapaalmcp).
 
 ## Overview
 
@@ -401,11 +401,18 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`TabComponent`](../src/main/java/pipe/gui/TabComponent.java): shows a tab's own tooltip ("Opened by the AI agent from …"),
   and ● before the title (not part of it) while the tab's chat conversation answers in the background.
 - [`DrawingSurfaceImpl`](../src/main/java/pipe/gui/canvas/DrawingSurfaceImpl.java): an overlay layer for the badges.
+- [`GripDivider`](../src/main/java/net/tapaal/swinghelpers/GripDivider.java) (new): the divider between a net's side
+  panels and its canvas is drawn as a grip, like the agent area's, its dots level with it.
+- [`FileDropTarget.kt`](../src/main/java/net/tapaal/gui/FileDropTarget.kt): a drag of anything but files onto the window
+  is refused instead of throwing `UnsupportedFlavorException`.
+- [`PetriNetObjectWithLabel`](../src/main/java/pipe/gui/petrinet/graphicElements/PetriNetObjectWithLabel.java): name
+  labels are aligned to the grid at the current zoom, so a zoomed label stays where it is at 100%.
 - [`PetriNetTab`](../src/main/java/pipe/gui/petrinet/PetriNetTab.java): quiet tab creation and conversion, in-place net
   replacement, the agent side panel, the opened-by-agent file, the simulation owner, `saveNet` result, change count,
   `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the tab's chat conversation; the
   side panels left of the canvas start `SIDE_PANEL_DEFAULT_WIDTH` (260) wide and may be dragged down to
-  `SIDE_PANEL_MIN_WIDTH` (230), taking the width they get (`WidthTrackingView`).
+  `SIDE_PANEL_MIN_WIDTH` (230), taking the width they get (`WidthTrackingView`); after a constant edit, its undo or
+  redo, every component's labels are refreshed (`constantsChanged`).
 - [`QueryPane`](../src/main/java/net/tapaal/gui/petrinet/widgets/QueryPane.java): the agent's last result in a query's
   tooltip, and highlight badges and passages.
 
@@ -425,6 +432,11 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
   `Update` and the `Real` variants, `EditConstantsCommand`): refresh the store's own tab, not the selected one.
 - [`NetworkMarking`](../src/main/java/dk/aau/cs/model/tapn/NetworkMarking.java): uses the shared place's own network, not
   the selected tab's.
+- [`ExpressionContext`](../src/main/java/dk/aau/cs/model/CPN/Expressions/ExpressionContext.java),
+  [`TupleExpression`](../src/main/java/dk/aau/cs/model/CPN/Expressions/TupleExpression.java): a tuple is of its own
+  product type when two product types have the same constituents (`Pos = A x A`, `Pair = A x A`).
+- [`ProductType`](../src/main/java/dk/aau/cs/model/CPN/ProductType.java): a copy keeps its constituents, so copying a
+  component with a product `.all` marking works.
 - `MakePlaceSharedCommand`, `MakePlaceNewSharedCommand`, `UnsharePlaceCommand`, `DeleteSharedPlaceCommand`,
   `DeleteTimedPlaceCommand`, new [`InclusionPlacesChange`](../src/main/java/net/tapaal/gui/petrinet/undo/InclusionPlacesChange.java),
   and their callers `DeleteSharedPlaceOrTransitionAction`, `PlaceEditorPanel`, `StatisticsPanel`: discrete-inclusion
@@ -474,7 +486,9 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
   monitor (`privately`).
 - `VerifyPN`, `VerifyTAPN`, `VerifyDTAPN`, `RunVerificationBase`, `KBoundAnalyzer`: use the given messenger and lens.
 - [`Verifier`](../src/main/java/net/tapaal/gui/petrinet/verification/Verifier.java): `--trace-original-net` for verifydtapn
-  only on colored nets; helpers for the boundedness check.
+  only on colored nets; helpers for the boundedness check; `hasNonzeroTokenAges` for a given marking.
+- [`ColorBindingParser`](../src/main/java/dk/aau/cs/verification/VerifyTAPN/ColorBindingParser.java): the colors of an
+  engine's binding are read in the variable's own color type.
 - [`UnfoldNet`](../src/main/java/net/tapaal/gui/petrinet/verification/UnfoldNet.java),
   [`WorkflowDialog`](../src/main/java/net/tapaal/gui/petrinet/dialog/WorkflowDialog.java),
   [`BatchProcessingWorker`](../src/main/java/dk/aau/cs/verification/batchProcessing/BatchProcessingWorker.java): static
