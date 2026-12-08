@@ -40,7 +40,8 @@ It can:
 
 - **It cannot save, save as or export to a file.** TAPAAL's tools never write, create or overwrite your files.
   Exports (TikZ, PNML, XML queries) and traces come back to the agent as text, which you can paste and save yourself.
-- **It cannot close a tab with unsaved changes.** It may close an untouched tab it opened itself.
+- **It cannot close a tab with unsaved changes**, or one whose chat conversation is not saved. It may close an
+  untouched tab it opened itself.
 - It may *read* files you point it to: nets, MCC query files, trace files and batch models.
 
 **You** save. When you save a net the agent opened from a file, TAPAAL first asks

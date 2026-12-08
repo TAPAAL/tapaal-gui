@@ -88,7 +88,7 @@ public final class WorkspaceTools {
                 args -> ToolResult.ok(selectTab(ws, (String) args.get("tab")))),
             new Tool("closeTab", GROUP,
                 "Closes a tab that has no unsaved changes (default: the selected tab). It never saves and never asks: a tab "
-                    + "with unsaved changes is refused, and only the user can save it or discard its changes. Also refused "
+                    + "with unsaved changes, or whose chat conversation is not saved, is refused, and only the user can save it or discard its changes. Also refused "
                     + "while the tab is in simulation mode or an agent verification runs on it. Your highlights and undo "
                     + "history in that tab go with it. Answers the open tabs afterwards.",
                 "{\"type\": \"object\", \"properties\": {"
@@ -296,6 +296,12 @@ public final class WorkspaceTools {
         if (tab.getNetChanged() && !untouchedCopy) {
             throw new ToolException(header + "TAPAAL has unsaved changes in " + name + "; ask the user to save or close it. "
                 + "You cannot save, and closeTab never discards changes.");
+        }
+        if (PetriNetTab.agentConversationNotSaved.test(tab)) {
+            // as the user's own close asks about it (GuiFrameController.closeTab), and an agent may not answer for the user
+            throw new ToolException(header + "The chat conversation of " + name + " is not saved, and closing the tab would "
+                + "end it; ask the user to close the tab, and TAPAAL asks them whether to keep it. closeTab never discards a "
+                + "conversation.");
         }
         if (tab.isInAnimationMode()) {
             throw new ToolException(header + name + " is in simulation mode; " + (tab.simulationStartedByAgent()

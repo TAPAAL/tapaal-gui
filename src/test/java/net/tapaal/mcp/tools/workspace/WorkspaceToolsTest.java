@@ -412,6 +412,27 @@ class WorkspaceToolsTest {
     }
 
     @Test
+    void closeTabRefusesATabWhoseChatConversationIsNotSaved() throws Exception {
+        call("openNet", Map.of("example", "intro-example"));
+        PetriNetTab chatted = ws.tab();
+        assertFalse(chatted.getNetChanged(), "the net itself is unchanged");
+        var before = PetriNetTab.agentConversationNotSaved;
+        PetriNetTab.agentConversationNotSaved = tab -> tab == chatted; // as AgentChat answers for a conversation not saved
+        try {
+            String refused = refusal("closeTab", Map.of("tab", "intro-example.tapn"));
+            assertEquals("Net: intro-example.tapn\nThe chat conversation of intro-example.tapn is not saved, and closing the tab "
+                + "would end it; ask the user to close the tab, and TAPAAL asks them whether to keep it. closeTab never discards "
+                + "a conversation.", refused);
+            assertEquals(List.of(chatted), ws.tabs, "the tab stays open");
+        } finally {
+            PetriNetTab.agentConversationNotSaved = before;
+        }
+        // with the conversation saved (or none), the unchanged tab closes as before
+        assertTrue(call("closeTab", Map.of("tab", "intro-example.tapn")).contains("Closed this tab"));
+        assertTrue(ws.tabs.isEmpty());
+    }
+
+    @Test
     void closeTabNamesTheOpenTabsWhenTheTitleIsUnknown() throws Exception {
         call("openNet", Map.of("example", "intro-example"));
         assertEquals("There is no open tab \"nope\". Open tabs: intro-example.tapn.", refusal("closeTab", Map.of("tab", "nope")));
