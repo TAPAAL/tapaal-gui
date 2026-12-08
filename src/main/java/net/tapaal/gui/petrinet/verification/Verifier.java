@@ -13,6 +13,7 @@ import pipe.gui.TAPAALGUI;
 import pipe.gui.FileFinder;
 import pipe.gui.MessengerImpl;
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
+import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.util.VerificationCallback;
@@ -140,9 +141,17 @@ public class Verifier {
     }
 
     public static boolean hasNonzeroInitialTokenAges(TimedArcPetriNetNetwork network) {
+        return hasNonzeroTokenAges(network, network.marking());
+    }
+
+    /**
+     * Whether {@code marking} has a token of non-zero age in an active component. Pass the initial marking: in
+     * simulation mode the network holds the simulation's current marking, whose tokens have aged.
+     */
+    public static boolean hasNonzeroTokenAges(TimedArcPetriNetNetwork network, NetworkMarking marking) {
         return network.activeTemplates().stream()
             .flatMap(template -> template.places().stream())
-            .flatMap(place -> network.marking().getTokensFor(place).stream())
+            .flatMap(place -> marking.getTokensFor(place).stream())
             .anyMatch(token -> token.age().signum() != 0);
     }
 

@@ -24,6 +24,7 @@ import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.CPN.GuardExpressionParser.GuardExpressionParser;
 import dk.aau.cs.model.tapn.Bound;
+import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.ConstantBound;
 import dk.aau.cs.model.tapn.ConstantWeight;
 import dk.aau.cs.model.tapn.SharedPlace;
@@ -419,7 +420,9 @@ public final class ProblemCollector {
             problems.add(Problem.error("LTL queries are only supported for untimed nets", uid, name, null));
         }
 
-        Set<EngineFeature> required = requiredFeatures(q, lens, net, property);
+        // in simulation mode the network holds the current marking; the engines start from the initial one
+        NetworkMarking initial = doc.inSimulation() ? doc.initialMarking() : net.marking();
+        Set<EngineFeature> required = requiredFeatures(q, lens, net, initial, property);
         EngineSupportOptions current = EngineSupportOptions.fromReductionOption(q.getReductionOption());
         if (current != null && current.areOptionsSupported(required)) return;
 
@@ -440,7 +443,8 @@ public final class ProblemCollector {
         }
     }
 
-    private static Set<EngineFeature> requiredFeatures(TAPNQuery q, TAPNLens lens, TimedArcPetriNetNetwork net, TCTLAbstractProperty property) {
+    private static Set<EngineFeature> requiredFeatures(TAPNQuery q, TAPNLens lens, TimedArcPetriNetNetwork net, NetworkMarking initial,
+                                                       TCTLAbstractProperty property) {
         Set<EngineFeature> required = EnumSet.noneOf(EngineFeature.class);
         if (q.getTraceOption() == TAPNQuery.TraceOption.FASTEST) required.add(EngineFeature.FASTEST_TRACE);
         if (property instanceof TCTLDeadlockNode && (property instanceof TCTLEFNode || property instanceof TCTLAGNode) && net.getHighestNetDegree() <= 2) required.add(EngineFeature.DEADLOCK_NET_DEGREE_2_EXP);
@@ -461,7 +465,7 @@ public final class ProblemCollector {
         if (lens.isColored() && !lens.isTimed()) required.add(EngineFeature.ONLY_UNTIMED);
         if (q.getCategory() == TAPNQuery.QueryCategory.SMC) required.add(EngineFeature.SMC);
         if (PlaceNodeCollectorVisitor.collect(property).stream().anyMatch(place -> place.getColor() != null)) required.add(EngineFeature.COLORED_PLACE_QUERIES);
-        if (Verifier.hasNonzeroInitialTokenAges(net)) required.add(EngineFeature.NONZERO_INITIAL_TOKEN_AGES);
+        if (Verifier.hasNonzeroTokenAges(net, initial)) required.add(EngineFeature.NONZERO_INITIAL_TOKEN_AGES);
         return required;
     }
 

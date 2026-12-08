@@ -57,6 +57,24 @@ class ProblemCollectorTest {
     }
 
     @Test
+    void inSimulationTheEngineCheckLooksAtTheInitialTokenAgesNotTheCurrentOnes() throws Exception {
+        NetDocument built = TestNets.introExample();
+        built.queries().get(0).setReductionOption(ReductionOption.VerifyPN); // lacks timed nets and token ages, among others
+        var network = built.network();
+        var initial = network.marking();
+        // the simulation delayed 1: the network holds the current marking, where Start's token is 1 old
+        network.setMarking(initial.delay(java.math.BigDecimal.ONE));
+        NetDocument simulating = new NetDocument(built.name(), network, built.templates(), built.queries(), built.lens(), initial);
+        String text = check(simulating);
+        assertTrue(text.contains("does not support") && text.contains("timed nets"), text);
+        assertFalse(text.contains("nonzero initial token ages"), "the initial ages are all 0: " + text);
+
+        // a net that starts with an aged token still needs an engine for it, in the editor
+        NetDocument aged = new NetDocument(built.name(), network, built.templates(), built.queries(), built.lens(), null);
+        assertTrue(check(aged).contains("nonzero initial token ages"), check(aged));
+    }
+
+    @Test
     void invalidAndDuplicateNames() throws Exception {
         NetDocument doc = TestNets.introExample();
         TimedArcPetriNet net = doc.components().get(0);
