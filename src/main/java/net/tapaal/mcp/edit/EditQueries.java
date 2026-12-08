@@ -49,6 +49,10 @@ public final class EditQueries {
     static final String HYPER_OPERATORS = "its operators are and, or, !, X, F, G, U and comparisons; there is no -> or <->, "
         + "so write a -> b as !a or b";
 
+    static final String SMC_TEXT = "In a stochastic net the query text is F or G followed by a proposition, like F P = 0 or "
+        + "G TAPN1.P <= 5; there is no PF, PG, E, A or [<=10] in the text: set the time or step bound with setQueryOptions "
+        + "(smc.timeBound, smc.stepBound).";
+
     static final String DESCRIPTION = "Adds, changes, deletes and reorders the queries of the selected net: runs a list of "
         + "operations in order, all or none, as ONE undo step for the user. Operations (op): add {text, name?, as?, "
         + "category? (untimed nets only: CTL (default), LTL or HyperLTL)}; update {query, text?, name?}; "
@@ -56,7 +60,7 @@ public final class EditQueries {
         + "Refer to queries by id (q3) or name; a new query's \"as\" name works in later operations of the same call. Query "
         + "text uses TAPAAL's query syntax for the net's type, as shown by getModel (e.g. EF Sender.Buf >= 2, AG !(deadlock) - "
         + "a negation needs parentheses: !(...) or not(...) -, or for untimed nets also transitions like EF Sender.Send); Component.Place names places, and a name unique in "
-        + "the net may stand alone. HyperLTL (untimed nets, not games) quantifies named traces at the start, all A or "
+        + "the net may stand alone. " + SMC_TEXT + " HyperLTL (untimed nets, not games) quantifies named traces at the start, all A or "
         + "all E, and prefixes every place and transition with its trace; " + HYPER_NAMES + "; " + HYPER_OPERATORS + ", like A T1 (A T2 (G (T1.Sender.Buf = "
         + "T2.Sender.Buf))). Text is parsed and checked like in the query dialog: a parse error or an unknown place "
         + "or transition refuses the whole call. New queries get the verification options TAPAAL's query dialog gives a new "
@@ -380,7 +384,7 @@ public final class EditQueries {
         try {
             property = ProblemCollector.parseQuery(doc.lens(), category, text);
         } catch (Throwable e) {
-            throw new ToolException("the query text `" + text + "` does not parse: " + message(e) + hyperHint(category) + negationHint(text));
+            throw new ToolException("the query text `" + text + "` does not parse: " + message(e) + hyperHint(category) + smcHint(doc.lens()) + negationHint(text));
         }
         if (property == null) throw new ToolException("the query text is empty.");
         List<String> errors = ProblemCollector.queryTextErrors(doc, property, category);
@@ -395,6 +399,11 @@ public final class EditQueries {
     static String negationHint(String text) {
         return java.util.regex.Pattern.compile("(!|\\bnot\\b)\\s*(?!\\(|=)").matcher(text).find()
             ? " A negation needs parentheses: !(deadlock), not(Sender.Buf > 2)." : "";
+    }
+
+    /** For a stochastic net's parse error: the form of an SMC query, and that its bounds are options, else "". */
+    static String smcHint(TAPNLens lens) {
+        return lens.isStochastic() ? " " + SMC_TEXT : "";
     }
 
     static String hyperHint(TAPNQuery.QueryCategory category) {

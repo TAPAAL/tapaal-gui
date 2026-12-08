@@ -165,7 +165,7 @@ public final class ReplaceText {
         try {
             property = ProblemCollector.parseQuery(doc.lens(), q.getCategory(), newText);
         } catch (Throwable e) {
-            throw new ToolException("the new text of query " + uid + ", `" + newText + "`, does not parse: " + EditQueries.message(e) + EditQueries.hyperHint(q.getCategory()));
+            throw new ToolException("the new text of query " + uid + ", `" + newText + "`, does not parse: " + EditQueries.message(e) + EditQueries.hyperHint(q.getCategory()) + EditQueries.smcHint(doc.lens()));
         }
         List<String> errors = ProblemCollector.queryTextErrors(doc, property, q.getCategory());
         if (!errors.isEmpty()) {

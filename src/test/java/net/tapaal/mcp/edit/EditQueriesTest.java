@@ -186,6 +186,29 @@ class EditQueriesTest {
     }
 
     @Test
+    void aParseErrorInAStochasticNetSaysHowAnSmcQueryIsWritten() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            String error = assertRefused(tab, "editQueries",
+                "{\"operations\": [{\"op\": \"add\", \"name\": \"Empty\", \"text\": \"PF[<=10] (Store = 0)\"}]}");
+            assertTrue(error.startsWith("Nothing was changed: Operation 1 (add): the query text `PF[<=10] (Store = 0)` does not parse: "), error);
+            assertTrue(error.endsWith(" In a stochastic net the query text is F or G followed by a proposition, like F P = 0 or "
+                + "G TAPN1.P <= 5; there is no PF, PG, E, A or [<=10] in the text: set the time or step bound with setQueryOptions "
+                + "(smc.timeBound, smc.stepBound)."), error);
+            // the forms the hint gives parse
+            ok(tab, "{\"operations\": [{\"op\": \"add\", \"name\": \"Empty\", \"text\": \"F Store = 0\"}, "
+                + "{\"op\": \"add\", \"name\": \"Bounded\", \"text\": \"G TAPN1.Store <= 5\"}]}");
+        });
+        // other nets do not get it
+        PetriNetTab timed = TestTabs.load("intro-example.tapn");
+        TestTabs.runOnEdt(() -> {
+            String error = assertRefused(timed, "editQueries",
+                "{\"operations\": [{\"op\": \"add\", \"text\": \"PF[<=10] (P1 = 0)\"}]}");
+            assertFalse(error.contains("stochastic"), error);
+        });
+    }
+
+    @Test
     void unknownPlaceInQueryTextIsRefused() throws Exception {
         PetriNetTab tab = TestTabs.load("intro-example.tapn");
         TestTabs.runOnEdt(() -> {
