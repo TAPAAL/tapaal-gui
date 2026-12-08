@@ -486,7 +486,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.
 - Renaming a constant, or changing its value, also updates the color-specific invariants and arc intervals that use it;
-  before, they kept the old name and value.
+  before, they kept the old name and value. The editor's labels show a renamed constant at once, also after undo and
+  redo (`PetriNetTab.constantsChanged`); before, undoing a rename left the new name on the canvas.
 - Net, PNML, query and trace files are parsed without external DTDs or entities.
 - A failed save keeps the net marked as changed, and closing the tab or exiting stops instead of losing the changes.
 - The build compiles against Java 17's class library (`--release 17`).

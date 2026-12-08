@@ -128,10 +128,22 @@ class ColorTimeConstraintsTest {
                 .filter(c -> c.getColor().getName().equals("Voters4")).findFirst().orElseThrow();
             assertEquals(6, interval.upperBound().value());
 
+            // the editor's label of the place shows the new name too, not the text from before the rename
+            assertTrue(label(tab, "voting").contains("<= m") && !label(tab, "voting").contains("<= k"), label(tab, "voting"));
+
             tab.getUndoManager().undo();
             assertEquals(before, state(tab.network()));
             assertEquals(5, interval.upperBound().value());
+            assertTrue(label(tab, "voting").contains("<= k"), label(tab, "voting"));
         });
+    }
+
+    private static String label(PetriNetTab tab, String place) {
+        for (var template : tab.allTemplates()) {
+            var p = template.guiModel().getPlaceByName(place);
+            if (p != null) return p.getNameLabel().getText();
+        }
+        throw new AssertionError("no place " + place);
     }
 
     private static TimedInputArc inputArc(PetriNetTab tab, String uid) {

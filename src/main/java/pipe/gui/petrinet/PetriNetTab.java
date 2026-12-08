@@ -555,7 +555,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         Require.notNull(lens, "Lens can't be null");
 
         tapnNetwork = network;
-        tapnNetwork.getConstantStore().setUndoRedoListener(this::updateConstantsList);
+        tapnNetwork.getConstantStore().setUndoRedoListener(this::constantsChanged);
         this.lens = lens;
 
         guiModels.clear();
@@ -780,6 +780,17 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
 	public void updateConstantsList() {
 		constantsPanel.showConstants();
+	}
+
+	/**
+	 * After a constant edit, its undo or its redo: the constants list, and the labels of every component, which show
+	 * constant names in invariants, intervals and weights as text set when they were last updated.
+	 */
+	private void constantsChanged() {
+		updateConstantsList();
+		boolean displayConstantNames = !isInAnimationMode();
+		for (Template template : allTemplates()) template.guiModel().repaintAll(displayConstantNames);
+		if (drawingSurface != null) drawingSurface.repaint();
 	}
 
 	public void removeConstantHighlights() {
