@@ -32,9 +32,10 @@ public final class AskUser {
         + "Ask the user in your answer instead, and list the choices.";
 
     /** The answer to a question asked: the agent ends its turn and waits for the user's next message. */
-    public static final String ASKED = "The question is shown in TAPAAL's chat with its choices as buttons. End your turn "
-        + "now and write nothing more: the user's answer arrives as their next message, which starts with \"Answer to\" "
-        + "and your question.";
+    public static final String ASKED = "The question is shown in TAPAAL's chat with its choices as buttons. Stop here: end "
+        + "your turn without writing any text. The user already sees the question; text you write now appears below it and "
+        + "only repeats it, or reads as a new question after the user has answered. The answer arrives as the user's next "
+        + "message: Answer to \"<question>\": <answer>.";
 
     /** Shows a question in a chat conversation. */
     public interface Chat {
@@ -53,9 +54,10 @@ public final class AskUser {
         return new Tool("askUser", HighlightTools.GROUP,
             "Asks the user a question with " + MIN_CHOICES + " to " + MAX_CHOICES + " choices, shown as buttons in TAPAAL's chat "
                 + "panel, when you need the user to decide before you go on (which of several ways to change the net, which "
-                + "query to verify, ...). Prefer it to asking in text when the answer is one of a few choices. The tool answers "
-                + "at once: end your turn right after it and write nothing more, since the user's answer comes as their next "
-                + "message, \"Answer to \\\"<question>\\\": <answer>\". With multiSelect the user may pick several choices "
+                + "query to verify, ...). Prefer it to asking in text when the answer is one of a few choices. Put everything the "
+                + "user needs to decide in the question itself, and do not announce or repeat the question in text, before or "
+                + "after the call. The tool answers at once: then end your turn without writing any text, since the user's "
+                + "answer comes as their next message: Answer to \"<question>\": <answer>. With multiSelect the user may pick several choices "
                 + "(given comma-separated); with other (default true) the user may also write an answer of their own. Ask one "
                 + "question per call. Works only in TAPAAL's chat panel; elsewhere ask in text.",
             "{\"type\": \"object\", \"properties\": {"

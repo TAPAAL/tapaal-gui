@@ -102,5 +102,8 @@ class AskUserTest {
     void itRunsWhileTAPAALShowsADialogAndIsInTheInstructions() {
         assertTrue(ToolCatalog.READS_ONLY.contains("askUser"), "it changes neither the net nor the window");
         assertTrue(ToolCatalog.instructions().contains("askUser"));
+        assertTrue(ToolCatalog.instructions().contains("end your turn without writing any text"));
+        assertTrue(AskUser.ASKED.contains("end your turn without writing any text"));
+        assertFalse(AskUser.ASKED.contains("\\"), "no escaped quotes in what the agent reads: " + AskUser.ASKED);
     }
 }

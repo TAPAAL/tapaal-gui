@@ -875,6 +875,7 @@ class AcpSessionTest {
         await("the answer was sent", () -> promptTexts().size() == 1);
         assertEquals(List.of("Answer to \"Which layout?\": Top down"), promptTexts());
         assertEquals("Top down", on(q::answer));
+        assertTrue(items(ChatModel.UserMessage.class).isEmpty(), "the card shows the answer; no message repeats it: " + on(this::transcript));
         assertTrue(on(() -> model.openQuestions().isEmpty()));
         awaitTurnEnd();
         assertFalse(on(() -> session.answer(q, "Left to right")), "a question is answered once");
@@ -900,6 +901,7 @@ class AcpSessionTest {
         });
         await("the answers were sent", () -> promptTexts().size() == 2);
         assertEquals("Answer to \"Which?\": B\nAnswer to \"And?\": C, D", promptTexts().get(1), "both, in one message");
+        assertEquals(1, items(ChatModel.UserMessage.class).size(), "only the user's own message shows: " + on(this::transcript));
     }
 
     @Test

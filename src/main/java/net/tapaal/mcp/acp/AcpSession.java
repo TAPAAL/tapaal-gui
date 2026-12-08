@@ -653,7 +653,8 @@ public final class AcpSession {
 
     /**
      * The user's answer to a question the agent asked with askUser: shown on its card, and sent to the agent as the
-     * user's next message ({@link #answerMessage}); while a turn runs (the agent usually still ends the turn in which it
+     * user's next message ({@link #answerMessage}), which the transcript does not show again (the card shows the
+     * answer); while a turn runs (the agent usually still ends the turn in which it
      * asked), it is sent when the turn ends.
      *
      * @param answer what the user chose or wrote, as shown on the card
@@ -668,7 +669,14 @@ public final class AcpSession {
             answersAfterTurn.add(question);
             return true;
         }
-        return prompt(message);
+        return sendUnshown(message);
+    }
+
+    /** Sends a message as the user's, without adding it to the transcript; false when it cannot be sent now. */
+    private boolean sendUnshown(String text) {
+        if (turnRunning || connection == null || closing || !ready || sessionId == null) return false;
+        sendPrompt(text);
+        return true;
     }
 
     /** The message that carries the answer to a question to the agent. */
@@ -682,7 +690,7 @@ public final class AcpSession {
         afterTurn = null;
         List<Question> answered = new ArrayList<>(answersAfterTurn);
         answersAfterTurn.clear();
-        if (!prompt(message)) for (Question q : answered) model.closed(q, ANSWER_NOT_SENT);
+        if (!sendUnshown(message)) for (Question q : answered) model.closed(q, ANSWER_NOT_SENT);
     }
 
     /**

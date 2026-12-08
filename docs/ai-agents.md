@@ -154,7 +154,7 @@ Using the chat:
 - **Questions with choices.** When the agent needs you to decide (for example which of several changes to make), it can
   ask a question with its choices as buttons; hover over a button for what the choice means. Click one to answer; when
   you may pick several, tick them and click **Send**; under **Other** you can write an answer of your own. Your answer
-  goes to the agent as your next message, "Answer to "…": …". If you click while the agent is still finishing its
+  goes to the agent as your next message, "Answer to "…": …", which the chat does not show again. If you click while the agent is still finishing its
   turn, the answer is sent as soon as the turn ends. If you type a message instead, the question is closed as not
   answered. Only the chat panel shows such questions; an agent in a terminal asks in text.
 
