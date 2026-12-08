@@ -415,7 +415,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`HasUid`](../src/main/java/dk/aau/cs/model/tapn/HasUid.java) (new), `TimedPlace`, `TAPNElement`, `SharedTransition`,
   `TimedArcPetriNet`, [`AnnotationNote`](../src/main/java/pipe/gui/petrinet/graphicElements/AnnotationNote.java): uids.
 - [`TimedArcPetriNetNetwork`](../src/main/java/dk/aau/cs/model/tapn/TimedArcPetriNetNetwork.java): the uid counter,
-  lookup and retired uids; in-place content replacement; the stored chat conversation (`AgentConversation`).
+  lookup and retired uids; in-place content replacement; the stored chat conversation (`AgentConversation`); updating
+  a constant also updates the color-specific invariants and arc intervals that use it.
 - [`ConstantStore`](../src/main/java/dk/aau/cs/model/tapn/ConstantStore.java) and the constant commands (`Add`, `Remove`,
   `Update` and the `Real` variants, `EditConstantsCommand`): refresh the store's own tab, not the selected one.
 - [`NetworkMarking`](../src/main/java/dk/aau/cs/model/tapn/NetworkMarking.java): uses the shared place's own network, not
@@ -484,6 +485,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.
+- Renaming a constant, or changing its value, also updates the color-specific invariants and arc intervals that use it;
+  before, they kept the old name and value.
 - Net, PNML, query and trace files are parsed without external DTDs or entities.
 - A failed save keeps the net marked as changed, and closing the tab or exiting stops instead of losing the changes.
 - The build compiles against Java 17's class library (`--release 17`).

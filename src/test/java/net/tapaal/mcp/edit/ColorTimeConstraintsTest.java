@@ -106,6 +106,40 @@ class ColorTimeConstraintsTest {
     }
 
     @Test
+    void updatingAConstantUpdatesTheColorInvariantsAndIntervalsUsingIt() throws Exception {
+        PetriNetTab tab = TestTabs.load(NET);
+        TestTabs.runOnEdt(() -> {
+            String arc = arc(tab, "voting", false);
+            ToolResult set = call(tab, "editNet", "{\"operations\": [{\"op\": \"addConstant\", \"name\": \"k\", \"value\": 5}, "
+                + "{\"op\": \"update\", \"target\": \"voting\", \"colorInvariants\": [{\"color\": \"Voters2\", \"invariant\": \"<= k\"}]}, "
+                + "{\"op\": \"update\", \"target\": \"" + arc + "\", \"colorIntervals\": [{\"color\": \"Voters4\", \"interval\": \"[0,k]\"}]}]}");
+            assertFalse(set.isError(), set.text());
+            String before = state(tab.network());
+            assertTrue(before.contains("<= k for Voters2") && before.contains("[0,k] for Voters4"), before);
+
+            // renaming and changing the value: the color-specific bounds follow, as the ordinary ones do
+            oneStep(tab, "{\"operations\": [{\"op\": \"updateConstant\", \"name\": \"k\", \"newName\": \"m\", \"value\": 6}]}");
+            String after = state(tab.network());
+            assertFalse(after.contains("k for") || after.contains(",k]"), after);
+            assertTrue(after.contains("<= m for Voters2") && after.contains("[0,m] for Voters4"), after);
+            TimedPlace voting = tab.network().allTemplates().get(0).getPlaceByName("voting");
+            assertEquals(6, voting.getCtiList().stream().filter(c -> c.getColor().getName().equals("Voters2")).findFirst().orElseThrow().upperBound().value());
+            ColoredTimeInterval interval = inputArc(tab, arc).getColorTimeIntervals().stream()
+                .filter(c -> c.getColor().getName().equals("Voters4")).findFirst().orElseThrow();
+            assertEquals(6, interval.upperBound().value());
+
+            tab.getUndoManager().undo();
+            assertEquals(before, state(tab.network()));
+            assertEquals(5, interval.upperBound().value());
+        });
+    }
+
+    private static TimedInputArc inputArc(PetriNetTab tab, String uid) {
+        for (TimedInputArc a : tab.network().allTemplates().get(0).inputArcs()) if (Ids.of(tab.network(), a).equals(uid)) return a;
+        throw new AssertionError("no input arc " + uid);
+    }
+
+    @Test
     void colorInvariantsAndIntervalsAreSetAsOneUndoStep() throws Exception {
         PetriNetTab tab = TestTabs.load(NET);
         TestTabs.runOnEdt(() -> {

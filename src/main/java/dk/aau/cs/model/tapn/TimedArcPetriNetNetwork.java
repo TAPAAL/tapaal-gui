@@ -496,10 +496,12 @@ public class TimedArcPetriNetNetwork {
 
 			for (TimedInputArc inputArc : tapn.inputArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, inputArc.interval(), inputArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, inputArc.getColorTimeIntervals());
 			}
 
 			for (TransportArc transArc : tapn.transportArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, transArc.interval(), transArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, transArc.getColorTimeIntervals());
 			}
 
 			for (TimedInhibitorArc inhibArc : tapn.inhibitorArcs()) {
@@ -515,6 +517,19 @@ public class TimedArcPetriNetNetwork {
 
 	private void updatePlaceInvariant(String oldName, Constant newConstant, TimedPlace place) {
 		updateBound(oldName, newConstant, place.invariant().upperBound());
+		// the color-specific invariants too: they keep the old constant otherwise (its old name and value)
+		if (place.getCtiList() == null) return;
+		for (ColoredTimeInvariant cti : place.getCtiList()) {
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
+	}
+
+	private void updateColorTimeIntervals(String oldName, Constant newConstant, java.util.List<ColoredTimeInterval> intervals) {
+		if (intervals == null) return;
+		for (ColoredTimeInterval cti : intervals) {
+			updateBound(oldName, newConstant, cti.lowerBound());
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
 	}
 
 	private void updateTimeIntervalAndWeight(String oldName, Constant newConstant, TimeInterval interval, Weight weight) {
