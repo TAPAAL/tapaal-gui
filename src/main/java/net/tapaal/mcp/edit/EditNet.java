@@ -81,6 +81,7 @@ import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.Workspace;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.observations.Observation;
+import dk.aau.cs.verification.observations.expressions.ObsExpression;
 import pipe.gui.Constants;
 import pipe.gui.canvas.Grid;
 import pipe.gui.petrinet.PetriNetTab;
@@ -2222,7 +2223,7 @@ public final class EditNet {
         // the local place keeps the shared place's invariants, and its tokens if the shared place is gone
         carryOver(object, tokens, marking, shared.getCtiList(), shared.invariant());
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
-        if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedPlace(local, temporary, finalName, onlyHere ? shared.name() : null, c));
+        if (!finalName.equals(temporary) || onlyHere) execute(new NameUnsharedPlace(local, temporary, finalName, onlyHere ? shared : null, c));
         replaced(shared, local);
         TimedArcPetriNet component = c;
         report(() -> "Unshared " + what.replaceFirst("^shared ", "") + " in " + component.name() + ": it is now local " + describe(local)
@@ -2347,35 +2348,46 @@ public final class EditNet {
         private final LocalTimedPlace place;
         private final String temporary;
         private final String name;
-        private final String sharedName;
+        private final SharedPlace shared;
         private final TimedArcPetriNet component;
         private final Map<TAPNQuery, TAPNQuery> before = new LinkedHashMap<>();
+        /** The SMC observations rewritten, with what they watched before: TAPNQuery.copy() shares the SMC settings. */
+        private final Map<Observation, ObsExpression> watched = new IdentityHashMap<>();
 
-        NameUnsharedPlace(LocalTimedPlace place, String temporary, String name, String sharedName, TimedArcPetriNet component) {
+        /** {@code shared} is the shared place that is gone, or null when it stays in other components. */
+        NameUnsharedPlace(LocalTimedPlace place, String temporary, String name, SharedPlace shared, TimedArcPetriNet component) {
             this.place = place;
             this.temporary = temporary;
             this.name = name;
-            this.sharedName = sharedName;
+            this.shared = shared;
             this.component = component;
         }
 
         @Override
         public void redo() {
             place.setName(name);
-            if (sharedName == null) return;
+            if (shared == null) return;
             before.clear();
-            MakePlaceSharedVisitor visitor = new MakePlaceSharedVisitor("", sharedName, component.name(), name);
+            watched.clear();
+            // queries and SMC observations naming the shared place, which is gone, now name this place in its component
+            MakePlaceSharedVisitor visitor = new MakePlaceSharedVisitor("", shared.name(), component.name(), name);
             for (TAPNQuery query : tab.queries()) {
                 TAPNQuery copy = query.copy();
                 BooleanResult changed = new BooleanResult(false);
                 query.getProperty().accept(visitor, changed);
                 if (changed.result()) before.put(query, copy);
+                if (query.getSmcSettings() == null) continue;
+                for (Observation obs : query.getSmcSettings().getObservations()) {
+                    ObsExpression old = obs.getExpression();
+                    if (obs.replacePlace(shared, place, component)) watched.putIfAbsent(obs, old);
+                }
             }
         }
 
         @Override
         public void undo() {
             before.forEach(TAPNQuery::set);
+            watched.forEach(Observation::setExpression);
             place.setName(temporary);
         }
     }

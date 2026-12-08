@@ -7,6 +7,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.verification.observations.Observation;
 import dk.aau.cs.verification.observations.expressions.ObsPlace;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
@@ -18,8 +19,10 @@ import pipe.gui.petrinet.PetriNetTab;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
-/** Sharing a place rewrites the SMC observations that watch it; undoing the share gives them back as they were. */
+/** Sharing or unsharing a place rewrites the SMC observations that watch it; undo gives them back as they were. */
 class ShareUndoObservationTest {
 
     @SuppressWarnings("unchecked")
@@ -49,6 +52,38 @@ class ShareUndoObservationTest {
 
             tab.getUndoManager().redo();
             assertNotEquals(before, observation(query).toXml(), "redo shares it again");
+        });
+    }
+
+    @Test
+    void unsharingTheLastUseOfAPlaceMakesItsObservationsWatchTheLocalPlace() throws Exception {
+        PetriNetTab tab = TestTabs.load("stochastic-consumer-producer.tapn");
+        TestTabs.runOnEdt(() -> {
+            TimedArcPetriNet net = tab.network().getTAPNByName("TAPN1");
+            TAPNQuery query = tab.queries().iterator().next();
+            List<Observation> observations = new ArrayList<>(query.getSmcSettings().getObservations());
+            observations.add(new Observation("stored", new ObsPlace(net, net.getPlaceByName("Store"))));
+            query.getSmcSettings().setObservations(observations);
+            ToolResult shared = call(tab, "editNet", "{\"operations\": [{\"op\": \"share\", \"target\": \"TAPN1.Store\"}]}");
+            assertFalse(shared.isError(), shared.text());
+            assertEquals("stored: Shared.Store", observation(query).toString());
+            TimedPlace sharedStore = tab.network().getSharedPlaceByName("Store");
+
+            // Store is used only in TAPN1, so unsharing it removes the shared place: the observation must follow the local place
+            ToolResult unshared = call(tab, "editNet", "{\"operations\": [{\"op\": \"unshare\", \"target\": \"Store\"}]}");
+            assertFalse(unshared.isError(), unshared.text());
+            assertNull(tab.network().getSharedPlaceByName("Store"));
+            assertEquals("stored: TAPN1.Store", observation(query).toString());
+            assertEquals("<place>TAPN1__Store</place>", observation(query).getExpression().toXml());
+            assertSame(net.getPlaceByName("Store"), ((ObsPlace) observation(query).getExpression()).getPlace());
+
+            tab.getUndoManager().undo();
+            assertEquals("stored: Shared.Store", observation(query).toString());
+            assertSame(sharedStore, ((ObsPlace) observation(query).getExpression()).getPlace());
+
+            tab.getUndoManager().redo();
+            assertEquals("stored: TAPN1.Store", observation(query).toString());
+            assertSame(net.getPlaceByName("Store"), ((ObsPlace) observation(query).getExpression()).getPlace());
         });
     }
 
