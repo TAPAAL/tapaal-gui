@@ -1022,13 +1022,17 @@ public final class EditNet {
         return probe.getNote().getPreferredSize().height;
     }
 
+    /** {@code p} on the layout's grid step (15, or 30 when TAPAAL's grid is at 30), at least {@link #MARGIN} from the edges. */
     private static Point snap(Point p) {
-        return new Point(Math.max(MARGIN, Math.round(p.x / 15f) * 15), Math.max(MARGIN, Math.round(p.y / 15f) * 15));
+        int step = LayeredLayout.step();
+        return new Point(Math.max(MARGIN, Math.round((float) p.x / step) * step), Math.max(MARGIN, Math.round((float) p.y / step) * step));
     }
 
     /** The free grid point nearest to {@code preferred}, trying right and down first on ties. */
     static Point freeSpot(Point preferred, List<Point> occupied) {
-        int half = STEP / 2;
+        // half a step, rounded up to the grid step so the spots stay on the grid (45, or 60 on a 30 grid)
+        int step = LayeredLayout.step();
+        int half = (STEP / 2 + step - 1) / step * step;
         for (int ring = 0; ring < 40; ring++) {
             Point best = null;
             double bestDistance = Double.MAX_VALUE;

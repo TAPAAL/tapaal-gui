@@ -107,7 +107,9 @@ JSON Schema the tools use, and checks each tool's schema at registration.
   [`ReplaceNetCommand`](../src/main/java/net/tapaal/mcp/edit/ReplaceNetCommand.java).
 - Layout: [`LayeredLayout`](../src/main/java/net/tapaal/mcp/edit/LayeredLayout.java) (`improveLayout`),
   [`LayoutWarnings`](../src/main/java/net/tapaal/mcp/edit/LayoutWarnings.java) and
-  [`GridKeepingMove`](../src/main/java/net/tapaal/mcp/edit/GridKeepingMove.java).
+  [`GridKeepingMove`](../src/main/java/net/tapaal/mcp/edit/GridKeepingMove.java). The layout, and editNet's placement of
+  new elements without coordinates, put elements on multiples of `LayeredLayout.step()`: TAPAAL's grid spacing when the
+  grid is at 30, else 15 (whose multiples are also on the 7.5 grid).
 - [`AgentUndo`](../src/main/java/net/tapaal/mcp/edit/AgentUndo.java): the agent's `undo` and `redo`, limited to its own
   steps.
 - New undoable commands for what TAPAAL changes without an undo step:
@@ -401,7 +403,9 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - [`DrawingSurfaceImpl`](../src/main/java/pipe/gui/canvas/DrawingSurfaceImpl.java): an overlay layer for the badges.
 - [`PetriNetTab`](../src/main/java/pipe/gui/petrinet/PetriNetTab.java): quiet tab creation and conversion, in-place net
   replacement, the agent side panel, the opened-by-agent file, the simulation owner, `saveNet` result, change count,
-  `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the tab's chat conversation.
+  `cancelPendingGesture`, and the `openAgentConversation` hook that `saveNet` asks for the tab's chat conversation; the
+  side panels left of the canvas start `SIDE_PANEL_DEFAULT_WIDTH` (260) wide and may be dragged down to
+  `SIDE_PANEL_MIN_WIDTH` (230), taking the width they get (`WidthTrackingView`).
 - [`QueryPane`](../src/main/java/net/tapaal/gui/petrinet/widgets/QueryPane.java): the agent's last result in a query's
   tooltip, and highlight badges and passages.
 
@@ -488,6 +492,9 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.
+- The side panels left of the canvas (components, shared places and transitions, queries, constants) start 260 pixels
+  wide and may be dragged down to 230, taking the width they get instead of being cut off at the right; before, they
+  started as wide as their contents wanted and could not be made narrower.
 - Renaming a local place or transition rewrites only the queries naming it in its own component (and names without a
   component); before, `Other.P` in a query was renamed too, and so was it by the undo
   (`RenamePlaceTCTLVisitor`, `RenameTransitionTCTLVisitor`).

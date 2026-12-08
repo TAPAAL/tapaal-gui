@@ -47,6 +47,7 @@ public final class LayeredLayout {
     static final int LAYER_GAP = 120;
     static final int ROW_GAP = 90;
     static final int MARGIN = 60;
+    /** The step elements are put on when TAPAAL's grid is off or finer; with the grid at 30 they go on that grid. */
     static final int GRID = 15;
     /** Elements closer than this in both x and y overlap. */
     static final int MIN_DISTANCE = 60;
@@ -102,6 +103,8 @@ public final class LayeredLayout {
     private final List<List<Integer>> in = new ArrayList<>();
     /** The notes' boxes, grown by {@link #NOTE_CLEARANCE}: where no element goes and no arc between two passes. */
     private final List<Rectangle> noteAreas = new ArrayList<>();
+    /** The step element positions are multiples of: {@link #step()}, fixed for one layout. */
+    private final int grid = step();
 
     private LayeredLayout(EditTransaction tx, Template template) {
         this.tx = tx;
@@ -269,13 +272,13 @@ public final class LayeredLayout {
             right = Math.max(right, area.x + area.width);
         }
         // the least shift down, and right, that puts every element past every note (in grid steps)
-        int down = Math.max(0, Math.floorDiv(bottom - bounds.y + GRID - 1, GRID) * GRID);
-        int across = Math.max(0, Math.floorDiv(right - bounds.x + GRID - 1, GRID) * GRID);
+        int down = Math.max(0, Math.floorDiv(bottom - bounds.y + grid - 1, grid) * grid);
+        int across = Math.max(0, Math.floorDiv(right - bounds.x + grid - 1, grid) * grid);
         int dx = 0;
         int dy = down;
         search:
-        for (int distance = 0; distance <= Math.min(down, across); distance += GRID) {
-            for (int x = 0; x <= distance; x += GRID) {
+        for (int distance = 0; distance <= Math.min(down, across); distance += grid) {
+            for (int x = 0; x <= distance; x += grid) {
                 if (clearOfNotes(target, bounds, x, distance - x)) {
                     dx = x;
                     dy = distance - x;
@@ -439,7 +442,7 @@ public final class LayeredLayout {
         // next to the note: then the nearest spot is taken, though its arcs pass behind a note.
         int reach = 0;
         for (Rectangle area : noteAreas) reach = Math.max(reach, Math.max(area.y + area.height - y, y - area.y) + 3 * ROW_GAP);
-        for (int k = 0; (k + 1) / 2 * (ROW_GAP / 2) <= reach; k++) {
+        for (int k = 0; (k + 1) / 2 * halfRow() <= reach; k++) {
             int candidate = y + spotOffset(k);
             if (candidate < MARGIN / 2) continue;
             if (free(x, candidate, placed) && clearOfNotes(x, candidate) && arcsClearOfNotes(v, x, candidate, target)) return new Point(x, candidate);
@@ -452,8 +455,13 @@ public final class LayeredLayout {
     }
 
     /** The k-th spot's distance from the first: 0, half a row below, half a row above, a row below, and so on. */
-    private static int spotOffset(int k) {
-        return (k + 1) / 2 * (ROW_GAP / 2) * (k % 2 == 1 ? 1 : -1);
+    private int spotOffset(int k) {
+        return (k + 1) / 2 * halfRow() * (k % 2 == 1 ? 1 : -1);
+    }
+
+    /** Half a row, rounded up to the grid step (45, or 60 on a 30 grid). */
+    private int halfRow() {
+        return (ROW_GAP / 2 + grid - 1) / grid * grid;
     }
 
     private static boolean free(int x, int y, Map<Long, List<Point>> placed) {
@@ -467,8 +475,16 @@ public final class LayeredLayout {
         return true;
     }
 
-    private static int snap(double value) {
-        return (int) Math.round(value / GRID) * GRID;
+    private int snap(double value) {
+        return (int) Math.round(value / grid) * grid;
+    }
+
+    /**
+     * The step element positions are multiples of: TAPAAL's grid spacing when the grid is on and coarser than
+     * {@link #GRID} (30), else {@link #GRID}, whose multiples are also on the finer grid (7.5).
+     */
+    static int step() {
+        return Grid.isEnabled() && Grid.getGridSpacing() > GRID ? Grid.getGridSpacing() : GRID;
     }
 
     // --- applying ---------------------------------------------------------------------------------------------
