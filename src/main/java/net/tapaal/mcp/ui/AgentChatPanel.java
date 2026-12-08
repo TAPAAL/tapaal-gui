@@ -1084,6 +1084,14 @@ final class AgentChatPanel extends JPanel {
         session.answer(question, answer);
     }
 
+    /**
+     * The answer for several picked choices: each label in double quotes (JSON strings), comma-separated, so a label with
+     * a comma in it stays one label: "Red", "Blue, light".
+     */
+    static String multiAnswer(List<String> labels) {
+        return String.join(", ", labels.stream().map(net.tapaal.mcp.json.Json::write).toList());
+    }
+
     /** What a question's card says when the user wrote a message instead of answering it. */
     static final String NOT_ANSWERED = "Not answered: you wrote a message instead.";
 
@@ -1151,7 +1159,7 @@ final class AgentChatPanel extends JPanel {
                         for (int i = 0; i < boxes.size(); i++) {
                             if (boxes.get(i).isSelected()) picked.add(question.choices().get(i).label());
                         }
-                        if (!picked.isEmpty()) answer(String.join(", ", picked));
+                        if (!picked.isEmpty()) answer(multiAnswer(picked));
                     });
                     JPanel line = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 2));
                     line.setOpaque(false);

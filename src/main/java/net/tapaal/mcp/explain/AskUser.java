@@ -58,7 +58,7 @@ public final class AskUser {
                 + "user needs to decide in the question itself, and do not announce or repeat the question in text, before or "
                 + "after the call. The tool answers at once: then end your turn without writing any text, since the user's "
                 + "answer comes as their next message: Answer to \"<question>\": <answer>. With multiSelect the user may pick several choices "
-                + "(given comma-separated); with other (default true) the user may also write an answer of their own. Ask one "
+                + "(given as their labels in double quotes, comma-separated, like \"Red\", \"Blue, light\"); with other (default true) the user may also write an answer of their own. Ask one "
                 + "question per call. Works only in TAPAAL's chat panel; elsewhere ask in text.",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"question\": {\"type\": \"string\", \"description\": \"The question, one or two sentences, at most "

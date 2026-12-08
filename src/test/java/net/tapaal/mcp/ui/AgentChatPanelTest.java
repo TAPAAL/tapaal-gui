@@ -160,16 +160,17 @@ class AgentChatPanelTest {
                 model.answered(q, answer);
             };
             model.addQuestion("Which queries?", List.of(new ChatModel.Choice("Q1", ""), new ChatModel.Choice("Q2", ""),
-                new ChatModel.Choice("Q3", "")), true, false);
+                new ChatModel.Choice("Q3, all", "")), true, false);
             panel.refresh();
             AbstractButton send = named(panel, AbstractButton.class, "sendChoices");
             assertFalse(send.isEnabled(), "nothing picked yet");
             assertTrue(all(panel, JTextComponent.class).stream().noneMatch(t -> "otherAnswer".equals(t.getName())), "other: false");
             named(panel, javax.swing.JCheckBox.class, "choice:Q1").doClick();
-            named(panel, javax.swing.JCheckBox.class, "choice:Q3").doClick();
+            named(panel, javax.swing.JCheckBox.class, "choice:Q3, all").doClick();
             assertTrue(send.isEnabled());
             send.doClick();
-            assertEquals(List.of("Q1, Q3"), answers);
+            // each label quoted, so the comma in "Q3, all" does not split it
+            assertEquals(List.of("\"Q1\", \"Q3, all\""), answers);
 
             model.addQuestion("Name?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true);
             panel.refresh();
@@ -178,7 +179,7 @@ class AgentChatPanelTest {
             assertEquals(1, answers.size(), "an empty answer of the user's own is not sent");
             field.setText("Something else");
             field.postActionEvent();
-            assertEquals(List.of("Q1, Q3", "Something else"), answers);
+            assertEquals(List.of("\"Q1\", \"Q3, all\"", "Something else"), answers);
         });
     }
 

@@ -151,6 +151,8 @@ public final class AcpSession {
     public static final String QUESTION_ENDED = "Not answered: the agent ended.";
     /** The note of an answer kept for the end of a turn when the agent ended first. */
     public static final String ANSWER_NOT_SENT = "Not sent: the agent ended before your answer reached it.";
+    /** The note on an answered question whose answer was waiting for the end of the turn when the user pressed Stop. */
+    public static final String ANSWER_STOPPED = "Not sent: you stopped the agent before your answer reached it.";
     private boolean turnRunning;
     private int nextPermissionKey;
     private boolean refuseChanges = true;
@@ -716,8 +718,14 @@ public final class AcpSession {
         };
     }
 
-    /** Stops the running turn: session/cancel, and every open permission request is answered cancelled. */
+    /**
+     * Stops the running turn: session/cancel, and every open permission request is answered cancelled. Answers waiting
+     * for the end of the turn are not sent (sending one would start the agent again).
+     */
     public void cancel() {
+        for (Question q : answersAfterTurn) model.closed(q, ANSWER_STOPPED);
+        answersAfterTurn.clear();
+        afterTurn = null;
         if (connection == null || sessionId == null) return;
         cancelPermissions();
         if (!turnRunning) return;
@@ -876,6 +884,12 @@ public final class AcpSession {
         if (queuedPrompt != null) {
             String text = queuedPrompt;
             queuedPrompt = null;
+            // answers given before the message was typed go first, in the same prompt
+            if (afterTurn != null) {
+                text = afterTurn + "\n\n" + text;
+                afterTurn = null;
+                answersAfterTurn.clear();
+            }
             sendPrompt(text);
         } else if (!turnRunning) {
             sendAnswersAfterTurn();

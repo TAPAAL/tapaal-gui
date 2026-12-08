@@ -29,6 +29,7 @@ import net.tapaal.mcp.json.Json;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -884,24 +885,63 @@ class AcpSessionTest {
 
     @Test
     void anAnswerGivenWhileTheAgentStillWorksIsSentWhenItsTurnEnds() throws Exception {
-        start("slow-no-permission", true);
+        start("slow", false); // its turn ends when its permission request is answered
         await("ready", () -> model.state() == State.READY);
         on(() -> session.prompt("Ask me"));
-        await("the agent's first words", () -> transcript().contains("Working on it"));
+        await("the permission card", () -> model.openPermissions().size() == 1);
         ChatModel.Question first = on(() -> model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true));
         ChatModel.Question second = on(() -> model.addQuestion("And?", List.of(new ChatModel.Choice("C", ""), new ChatModel.Choice("D", "")), true, false));
         assertTrue(on(() -> session.answer(first, "B")));
-        assertTrue(on(() -> session.answer(second, "C, D")));
+        assertTrue(on(() -> session.answer(second, "\"C\", \"D\"")));
         Thread.sleep(300);
         assertEquals(List.of("Ask me"), promptTexts(), "nothing is sent while the turn runs");
 
         on(() -> {
-            session.cancel();
+            ChatModel.Permission p = model.openPermissions().get(0);
+            session.answer(p, p.options().get(0));
             return null;
         });
         await("the answers were sent", () -> promptTexts().size() == 2);
-        assertEquals("Answer to \"Which?\": B\nAnswer to \"And?\": C, D", promptTexts().get(1), "both, in one message");
+        assertEquals("Answer to \"Which?\": B\nAnswer to \"And?\": \"C\", \"D\"", promptTexts().get(1), "both, in one message");
         assertEquals(1, items(ChatModel.UserMessage.class).size(), "only the user's own message shows: " + on(this::transcript));
+        assertNull(on(first::note));
+    }
+
+    @Test
+    void stoppingTheAgentDropsTheAnswersWaitingForTheEndOfItsTurn() throws Exception {
+        start("slow-no-permission", true); // its turn runs until cancelled
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Ask me"));
+        await("the agent's first words", () -> transcript().contains("Working on it"));
+        ChatModel.Question q = on(() -> model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true));
+        assertTrue(on(() -> session.answer(q, "B")));
+        on(() -> {
+            session.cancel();
+            return null;
+        });
+        awaitTurnEnd();
+        Thread.sleep(300);
+        assertEquals(List.of("Ask me"), promptTexts(), "Stop does not start the agent again with the answer");
+        assertEquals("B", on(q::answer));
+        assertEquals(AcpSession.ANSWER_STOPPED, on(q::note), "the card says the answer was not sent");
+        assertEquals(State.READY, on(model::state));
+    }
+
+    @Test
+    void anAnswerGivenBeforeTheSessionIsReadyGoesBeforeAMessageTypedAfterIt() throws Exception {
+        start("modes-slow", true); // the session is ready only after the agent's late answer to set_mode
+        ChatModel.Question q = on(() -> {
+            assertNotEquals(State.READY, model.state(), "the session must not be ready yet");
+            ChatModel.Question question = model.addQuestion("Which?", List.of(new ChatModel.Choice("A", ""), new ChatModel.Choice("B", "")), false, true);
+            assertTrue(session.answer(question, "A"));
+            assertTrue(session.prompt("And now lay it out"));
+            return question;
+        });
+        await("the prompt", () -> promptTexts().size() == 1);
+        Thread.sleep(300);
+        assertEquals(List.of("Answer to \"Which?\": A\n\nAnd now lay it out"), promptTexts(),
+            "the answer first, then the message, in one prompt");
+        assertNull(on(q::note));
     }
 
     @Test

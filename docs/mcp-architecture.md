@@ -168,7 +168,9 @@ card in the calling conversation's transcript (`ChatModel.Question`, drawn by `A
 tool answers at once and the agent ends its turn: a click goes through `AcpSession.answer`, which sends
 `Answer to "<question>": <answer>` as the user's next message (not added to the transcript, where the card shows the
 answer), or, while a turn runs, keeps it and sends it when the turn
-ends (several answers in one message). When the agent ends, its open questions close ("Not answered: the agent ended.",
+ends (several answers in one message); Stop drops kept answers ("Not sent: you stopped the agent ..."), and a message
+typed while the session is not ready yet is sent after the answers kept before it, in one prompt. Several picked choices
+are sent as their labels in double quotes (`"A", "B, C"`, `AgentChatPanel.multiAnswer`). When the agent ends, its open questions close ("Not answered: the agent ended.",
 so a click cannot reach a new agent that never asked) and kept answers are marked "Not sent"; Reset chat empties the
 transcript. It changes neither the net nor the window,
 so it is one of `ToolCatalog.READS_ONLY`, and it needs no open net. When the user types a message instead, the open
