@@ -426,6 +426,9 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
   and their callers `DeleteSharedPlaceOrTransitionAction`, `PlaceEditorPanel`, `StatisticsPanel`: discrete-inclusion
   lists follow sharing, unsharing and deleting (with undo); uids are handed over; undoing a share restores SMC
   observations.
+- `RenamePlaceTCTLVisitor`, `RenameTransitionTCTLVisitor` (used by `RenameTimedPlaceCommand`,
+  `RenameTimedTransitionCommand`): a rename rewrites the element of its own component in queries, not a same-named
+  element of another component.
 - [`TAPNQuery`](../src/main/java/net/tapaal/gui/petrinet/verification/TAPNQuery.java): uid; a copy gets its own
   inclusion list.
 - [`Transition`](../src/main/java/pipe/gui/petrinet/graphicElements/Transition.java): undoing a rotation turns back by
@@ -485,6 +488,9 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.
+- Renaming a local place or transition rewrites only the queries naming it in its own component (and names without a
+  component); before, `Other.P` in a query was renamed too, and so was it by the undo
+  (`RenamePlaceTCTLVisitor`, `RenameTransitionTCTLVisitor`).
 - Renaming a constant, or changing its value, also updates the color-specific invariants and arc intervals that use it;
   before, they kept the old name and value. The editor's labels show a renamed constant at once, also after undo and
   redo (`PetriNetTab.constantsChanged`); before, undoing a rename left the new name on the canvas.

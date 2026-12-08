@@ -346,6 +346,55 @@ class EditNetTest {
     }
 
     @Test
+    void renamingALocalPlaceLeavesTheSameNamedPlaceOfAnotherComponentInQueries() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "{\"operations\": [{\"op\": \"addPlace\", \"component\": \"Sender\", \"name\": \"Twin\"}, "
+                + "{\"op\": \"addPlace\", \"component\": \"Receiver\", \"name\": \"Twin\"}, "
+                + "{\"op\": \"addPlace\", \"component\": \"Receiver\", \"name\": \"Solo\"}]}");
+            ToolResult added = EditQueriesTest.call(tab, "editQueries", "{\"operations\": ["
+                + "{\"op\": \"add\", \"name\": \"SenderTwin\", \"text\": \"EF Sender.Twin >= 1\"}, "
+                + "{\"op\": \"add\", \"name\": \"ReceiverTwin\", \"text\": \"EF Receiver.Twin >= 1\"}, "
+                + "{\"op\": \"add\", \"name\": \"ReceiverSolo\", \"text\": \"EF Receiver.Solo >= 1\"}]}");
+            assertFalse(added.isError(), added.text());
+            String senderTwin = property(tab, "SenderTwin");
+            String receiverTwin = property(tab, "ReceiverTwin");
+            String receiverSolo = property(tab, "ReceiverSolo");
+
+            // only Sender's place is renamed, so only the query naming it changes
+            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Sender.Twin\", \"name\": \"Solo\"}]}");
+            assertEquals(senderTwin.replace("Sender.Twin", "Sender.Solo"), property(tab, "SenderTwin"));
+            assertEquals(receiverTwin, property(tab, "ReceiverTwin"));
+            assertEquals(receiverSolo, property(tab, "ReceiverSolo"));
+
+            // undo renames Sender's Solo back, not Receiver's Solo
+            tab.getUndoManager().undo();
+            assertEquals(senderTwin, property(tab, "SenderTwin"));
+            assertEquals(receiverTwin, property(tab, "ReceiverTwin"));
+            assertEquals(receiverSolo, property(tab, "ReceiverSolo"));
+        });
+    }
+
+    @Test
+    void renamingALocalTransitionLeavesTheSameNamedTransitionOfAnotherComponentInQueries() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            ok(tab, "{\"operations\": [{\"op\": \"addTransition\", \"component\": \"Receiver\", \"name\": \"Send_0\"}]}");
+            addTransitionQuery(tab, "SenderSend", "Sender", "Send_0");
+            addTransitionQuery(tab, "ReceiverSend", "Receiver", "Send_0");
+            String sender = property(tab, "SenderSend");
+            String receiver = property(tab, "ReceiverSend");
+
+            ok(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Sender.Send_0\", \"name\": \"Start\"}]}");
+            assertEquals(sender.replace("Send_0", "Start"), property(tab, "SenderSend"));
+            assertEquals(receiver, property(tab, "ReceiverSend"));
+            tab.getUndoManager().undo();
+            assertEquals(sender, property(tab, "SenderSend"));
+            assertEquals(receiver, property(tab, "ReceiverSend"));
+        });
+    }
+
+    @Test
     void unsharingATransitionKeepsQueriesThatNameTheSharedTransition() throws Exception {
         PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
         TestTabs.runOnEdt(() -> {

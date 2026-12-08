@@ -2405,7 +2405,7 @@ public final class EditNet {
         String temporary = tab.getNameGenerator().getNewTransitionName(c);
         execute(new UnshareTransitionCommand(shared, t));
         // the transition still has the shared name; rename it first so undoing the deletion can declare the shared transition again
-        // (not RenameTimedTransitionCommand: its query rewrite matches by name only, so it would rename the shared transition in queries)
+        // (not RenameTimedTransitionCommand: its query rewrite also matches names without a component, so it would rename the shared transition in queries)
         execute(new NameUnsharedTransition(t, t.name(), temporary, null, c));
         if (onlyHere) execute(new DeleteSharedTransitionCommand(shared, tab.getSharedPlacesAndTransitionsPanel().sharedTransitionsListModel()));
         String finalName = name != null ? name : onlyHere ? shared.name() : temporary;
