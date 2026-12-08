@@ -16,6 +16,8 @@ public final class ChatFormat {
     private static final Pattern ID = Pattern.compile("(?<![\\w.])([ptsacqn][0-9]+)(?![\\w])");
     private static final Pattern BULLET = Pattern.compile("^\\s*[-*•]\\s+(.*)$");
     private static final Pattern NUMBERED = Pattern.compile("^\\s*[0-9]+[.)]\\s+(.*)$");
+    /** A markdown heading, "# Title" to "###### Title" (closing #s dropped): shown as a bold title line. */
+    private static final Pattern HEADING = Pattern.compile("^\\s{0,3}(#{1,6})\\s+(.*?)(\\s+#+)?\\s*$");
     /** The line under a table's header: cells of dashes, each with an optional colon at either end. */
     private static final Pattern TABLE_RULE = Pattern.compile("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$");
     private static final Pattern BOLD = Pattern.compile("\\*\\*([^*]+)\\*\\*");
@@ -76,6 +78,16 @@ public final class ChatFormat {
                 }
                 i--;
                 out.append("</table>");
+                continue;
+            }
+            Matcher heading = HEADING.matcher(line);
+            if (heading.matches()) {
+                flush(out, paragraph);
+                list = endList(out, list);
+                // a title of its own, bold; one or two #s a little larger, as section titles
+                boolean large = heading.group(1).length() <= 2;
+                out.append("<p style=\"margin-top: 8px\"><b>").append(large ? "<font size=\"+1\">" : "")
+                    .append(inline(heading.group(2), isId)).append(large ? "</font>" : "").append("</b></p>");
                 continue;
             }
             Matcher bullet = BULLET.matcher(line);

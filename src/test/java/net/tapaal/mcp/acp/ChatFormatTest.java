@@ -77,4 +77,15 @@ class ChatFormatTest {
         assertFalse(ChatFormat.toHtml("```\np6\n```", net).contains("<a"), "no links in code blocks");
         assertTrue(ChatFormat.toHtml("p6 &lt; q73", net).contains("&amp;lt;"));
     }
+
+    @Test
+    void headingsAreBoldTitlesWithoutTheirHashes() {
+        String html = ChatFormat.toHtml("Intro\n## How to read the queries\nText\n### Details ###\n- item", NONE);
+        assertFalse(html.contains("#"), html);
+        assertTrue(html.contains("<b><font size=\"+1\">How to read the queries</font></b>"), html);
+        assertTrue(html.contains("<b>Details</b>"), html);
+        assertTrue(html.contains("<p>Intro</p>") && html.contains("<p>Text</p>") && html.contains("<li>item</li>"), html);
+        assertTrue(ChatFormat.toHtml("#1 is not a heading", NONE).contains("#1"), "no space after # is text");
+        assertTrue(ChatFormat.toHtml("```\n## in code\n```", NONE).contains("## in code"), "code keeps its #s");
+    }
 }
