@@ -511,6 +511,10 @@ class GuideToolTest {
         assertTrue(text.contains("no transition can fire now **or after any delay**"), text);
         assertTrue(text.contains("invariant `<= 3` whose only output arc has the interval `[5,10]`"), text);
         assertTrue(text.contains("An invariant on the place (here `<= 10`)"), text);
+        // from trials: confirm a cause before reporting it, several fixes go in askUser, vacuous safety
+        assertTrue(text.contains("**Confirm a cause before you report it**, with a query or the simulator"), text);
+        assertTrue(text.contains("When there is more than one fix, offer them with `askUser`"), text);
+        assertTrue(text.contains("A safety property may hold only because the situation it guards never happens"), text);
     }
 
     @Test

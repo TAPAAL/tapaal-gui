@@ -27,6 +27,10 @@ Before looking for a cause in the net, check the result itself (`getGuide topic=
   "disable discrete inclusion") is no answer. Raise `capacity` after `checkBoundedness`, or set `approximation: none`.
 - The query may not say what the user means:
   - `AG p` satisfied says p holds everywhere; `EF p` says p can happen. Swapping them is the most common mistake.
+  - A safety property may hold only because the situation it guards never happens: `AG (!(Train.DangerZone > 0) or
+    TrafficLight.Red = 1)` is satisfied also when no train ever reaches the danger zone. Check with `EF` that the
+    situation is reachable (`EF Train.DangerZone >= 1`); if it is not, the result says nothing about safety, and
+    tell the user so.
   - A deadlock found in a net that should stop at its end is the end itself: exclude the final marking,
     `AG (!(deadlock) or Flow.Done = 1)`.
   - `editQueries` refuses a query on a place of an inactive component, and a query whose component was made
@@ -66,6 +70,8 @@ stops (section 4).
 
 When the goal is unreachable or a transition never fires, find the first place the intended run cannot pass:
 
+- **Confirm a cause before you report it**, with a query or the simulator, and say which you used. A cause found
+  only by reading the net is a guess: report it as one, or check it first (it usually takes one query).
 - Ask TAPAAL, step by step along the intended path: `EF Shop.Paid >= 1`, then `EF Shop.Packed >= 1`, and so on; the
   first that is not satisfied follows the transition that never fires. In an untimed net a transition's name is a
   proposition, true when it can fire: `EF Shop.Pack` says whether Pack can ever fire.
@@ -143,8 +149,8 @@ what the other holds (read the trace's last steps: which place each waits on), o
   precision of an SMC estimate, or the components that were inactive.
 - Satisfied for `AG p` or not satisfied for `EF p` has no trace: say it holds for every reachable marking (or that
   none reaches p), and, when it helps, what makes it so.
-- Name the cause when the result shows a bug, and suggest a fix. When there are several ways to fix it, or the user
-  did not ask for a change, let the user choose (`askUser`, in TAPAAL's chat panel) before you edit. After a fix,
+- Name the cause when the result shows a bug, and suggest a fix. When there is more than one fix, offer them with
+  `askUser` (in TAPAAL's chat panel), not in text. Do not edit the net before the user agrees. After a fix,
   verify the same query again and report the new result.
 
 ## 9. Common mistakes
@@ -165,7 +171,9 @@ Before you report what is wrong, or explain a result, check that:
 
 - `checkSyntax` reports no problems, and the result is conclusive and from the net as it is now;
 - the query says what the user means (AG or EF, the final marking excluded, active components, colors);
-- you read the trace, or found with queries or the simulator the first step the intended run cannot take;
+- you read the trace, or found with queries or the simulator the first step the intended run cannot take, and
+  confirmed the cause you report with a query or the simulator;
+- a satisfied safety property was checked for the situation it guards being reachable;
 - in a timed net, time-locks and dead tokens were considered as deadlocks;
 - the explanation is in the user's terms, points at the elements with `highlight`, and says what limits the answer;
 - a fix was agreed with the user, and the query verified again after it.
