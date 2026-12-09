@@ -339,6 +339,17 @@ Inside the tools, dialogs TAPAAL would show are
 replaced by text: messengers that collect instead of showing, `NameTransformer.collectingNotices`,
 `PetriNetTab.createNewTabQuietly`, `checkQueriesQuietly` and `convertedCopyQuietly`.
 
+### Tool annotations
+
+`tools/list` gives every tool MCP tool annotations (`ToolCatalog.annotations`). The `ToolCatalog.READS_ONLY` tools
+have `readOnlyHint: true`; the `ToolCatalog.CHANGE_ONLY_TAPAAL` tools have `readOnlyHint: false` and
+`destructiveHint: false`, as every change is an undo step in TAPAAL, no tool writes or saves a file, and closeTab
+refuses a tab with unsaved changes; all have `openWorldHint: false`, as the tools reach only TAPAAL, the engines it
+starts as local processes, and local files the user points to (openNet, importQueries, importTrace, batchVerify).
+`idempotentHint: true` is set only for clearHighlights, setView, selectTab and stopSimulation. Without annotations a
+client must take the spec's defaults (destructive, open-world): Codex then sends every call to its reviewer, which
+costs seconds per call. `ToolAnnotationsTest` fails for a tool in neither set.
+
 ### Simulation mode
 
 `EditTransaction.checkEditable` refuses edits in simulation mode with one of two texts, depending on
@@ -589,7 +600,8 @@ Start from a small existing tool, such as `checkSyntax` in
 5. Never write a file; return text. Read files only with `ReadFile`.
 6. Register it in [`ToolCatalog.build`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java), and mention it in
    `ToolCatalog.instructions()` if the agent needs to know when to use it. The chat's refusal policy allows it by name
-   automatically (`McpServerController.toolNames`).
+   automatically (`McpServerController.toolNames`). Classify it in `ToolCatalog.READS_ONLY` or
+   `ToolCatalog.CHANGE_ONLY_TAPAAL` for its MCP annotations (see Tool annotations).
 7. Test it headless against a fake `Workspace` (see `ReadingToolsTest` or `WorkspaceToolsTest`); tag tests that need an
    engine `engine`.
 

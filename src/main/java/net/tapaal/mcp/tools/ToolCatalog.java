@@ -96,6 +96,43 @@ public final class ToolCatalog {
         "checkSyntax", "exportNet", "getGuide", "getQueryOptions", "getTrace", "getVerificationResults", "getSimulationState",
         "exportTrace", "askUser");
 
+    /**
+     * The tools that change something, but only inside TAPAAL: the open net (every change is an undo step for the user), the
+     * window (tabs, view, highlights, simulation mode) or an engine run. None is destructive: no tool writes a file or
+     * saves, and closeTab refuses a tab with unsaved changes. None is open-world: they reach no network and no service, only
+     * TAPAAL and the engines it starts as local processes (verifyQueries, checkBoundedness, analyzeWorkflow, unfoldNet,
+     * batchVerify). openNet (with a path), importQueries, importTrace and batchVerify read local files the user points to;
+     * that is the user's own environment, not an open world.
+     */
+    public static final java.util.Set<String> CHANGE_ONLY_TAPAAL = java.util.Set.of("editNet", "editQueries", "replaceText",
+        "replaceComponent", "replaceModel", "improveLayout", "setQueryOptions", "importQueries", "undo", "redo", "verifyQueries",
+        "stopVerification", "unfoldNet", "checkBoundedness", "analyzeWorkflow", "batchVerify", "startSimulation",
+        "stopSimulation", "fire", "delay", "randomSteps", "goToStep", "importTrace", "highlight", "clearHighlights", "setView",
+        "openNet", "newNet", "selectTab", "closeTab", "convertNet", "mergeComponents");
+
+    /** Of {@link #CHANGE_ONLY_TAPAAL}, the tools where a second call with the same arguments changes nothing more. */
+    static final java.util.Set<String> IDEMPOTENT = java.util.Set.of("clearHighlights", "setView", "selectTab", "stopSimulation");
+
+    /**
+     * The MCP tool annotations of {@code name} for tools/list: {@link #READS_ONLY} tools read only (askUser shows a
+     * question and changes nothing), {@link #CHANGE_ONLY_TAPAAL} tools neither destroy nor reach an open world. Clients
+     * such as Codex review every call of a tool without them as possibly destructive. Null for a tool in neither set.
+     */
+    public static java.util.Map<String, Object> annotations(String name) {
+        java.util.Map<String, Object> a = new java.util.LinkedHashMap<>();
+        if (READS_ONLY.contains(name)) {
+            a.put("readOnlyHint", true);
+        } else if (CHANGE_ONLY_TAPAAL.contains(name)) {
+            a.put("readOnlyHint", false);
+            a.put("destructiveHint", false);
+            if (IDEMPOTENT.contains(name)) a.put("idempotentHint", true);
+        } else {
+            return null;
+        }
+        a.put("openWorldHint", false);
+        return a;
+    }
+
     /** {@code tool}, refused first when it is one of {@link #NEED_THE_NET_SHOWN} and its net is not shown. */
     private static Tool onScreen(Workspace workspace, Tool tool) {
         if (!NEED_THE_NET_SHOWN.contains(tool.name())) return tool;

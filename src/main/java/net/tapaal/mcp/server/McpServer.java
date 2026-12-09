@@ -43,6 +43,7 @@ import net.tapaal.mcp.json.JsonSchema;
 import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
+import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.ToolRegistry;
@@ -400,13 +401,15 @@ public final class McpServer {
         return result;
     }
 
-    private Map<String, Object> listTools() {
+    Map<String, Object> listTools() {
         List<Object> list = new ArrayList<>();
         for (Tool tool : registry.all()) {
             Map<String, Object> t = new LinkedHashMap<>();
             t.put("name", tool.name());
             t.put("description", tool.description());
             t.put("inputSchema", registry.inputSchema(tool.name()));
+            Map<String, Object> annotations = ToolCatalog.annotations(tool.name());
+            if (annotations != null) t.put("annotations", annotations);
             list.add(t);
         }
         Map<String, Object> result = new LinkedHashMap<>();
