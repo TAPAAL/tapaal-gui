@@ -112,7 +112,7 @@ without an interval are `[0,inf)`.
   `p`, so the game holds whatever the controller does, and the controller has no real task; if `EF p` is not satisfied
   there, no run reaches `p`, so `AF p` cannot hold in the game.
 - **Find what the answer depends on** by changing one thing at a time (a constant, an interval, a transition's owner)
-  and verifying again: `game-harddisk`'s query holds for the deadline 9 and fails for 8.
+  and verifying again: `game-harddisk`'s query holds for the deadline 17 and fails for 16.
 - Report what was verified in the user's words: "the controller can always serve every request in time, whatever the
   requests and the read times are", with the conditions the net assumes (the environment's limits from section 3).
   A satisfied query says the controller **can** win if it follows its strategy, not that the system always works.
@@ -123,7 +123,8 @@ without an interval are `[0,inf)`.
   transitions are urgent, so it acts as soon as it can); the environment decides how long head moves and reads take,
   within their intervals, and when the stream asks for the next block of each track. A request that has waited
   exactly `D` time units may be moved to `Fail` by the environment. The query `Never Fail`,
-  `AG stream_requests.Fail <= 0`, is satisfied for `D` = 9 and not for `D` = 8, as the net's note says.
+  `AG stream_requests.Fail <= 0`, is satisfied for `D` = 17 and not for `D` = 16, as the net's note says, and at 17
+  the controller wins with the disk running: `AG (stream_requests.Fail <= 0 and !(deadlock))` is satisfied too.
 - `untimedGame` (untimed): from the paper "Automatic Synthesis of Transiently Correct Network Updates via Petri
   Games". The controller updates three switches, one at a time, in an order it chooses; the environment injects a
   packet at a moment it chooses, after which no more updates happen, and the packet follows the switches' routes as

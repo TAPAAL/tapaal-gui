@@ -214,11 +214,16 @@ class GameGuideEngineTest {
 
     @Test
     void theExampleGamesQueries() throws Exception {
-        // game-harddisk: Never Fail holds for the deadline D = 9 and fails for D = 8, as the net's note says
+        // game-harddisk: Never Fail holds for the deadline D = 17 and fails for D = 16, as the net's note says; at 17 the
+        // controller wins while the disk keeps running (not by stopping the net)
         load("game-harddisk.tapn");
-        assertTrue(verdict("Never Fail"), "D = 9");
-        call("editNet", "{\"operations\": [{\"op\": \"updateConstant\", \"name\": \"D\", \"value\": 8}]}");
-        assertFalse(verdict("Never Fail"), "D = 8");
+        assertTrue(verdict("Never Fail"), "D = 17");
+        assertTrue(satisfied("AG (stream_requests.Fail <= 0 and !(deadlock))"), "D = 17, never stuck");
+        assertFalse(satisfied("AF deadlock"), "the controller cannot force the net to stop");
+        call("editNet", "{\"operations\": [{\"op\": \"updateConstant\", \"name\": \"D\", \"value\": 16}]}");
+        assertFalse(verdict("Never Fail"), "D = 16");
+        call("setQueryOptions", "{\"query\": \"Never Fail\", \"options\": {\"capacity\": \"10\"}}");
+        assertFalse(verdict("Never Fail"), "D = 16 also with capacity 10: not lost on the token bound");
         // untimedGame: the controller can order the switch updates so that every injected packet reaches p4
         load("untimedGame.tapn");
         assertTrue(verdict("Is p4 visited"));

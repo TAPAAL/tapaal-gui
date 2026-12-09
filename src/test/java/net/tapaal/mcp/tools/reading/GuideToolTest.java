@@ -599,8 +599,8 @@ class GuideToolTest {
         // the example games' queries and constant, as the guide quotes them
         String disk = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/Example nets/game-harddisk.tapn")));
         assertTrue(disk.contains("name=\"Never Fail\"") && disk.contains("query=\"AG stream_requests.Fail &lt;= 0\"")
-            && disk.contains("<constant name=\"D\" value=\"9\"/>"));
-        assertTrue(text.contains("`Never Fail`, `AG stream_requests.Fail <= 0`, is satisfied for `D` = 9 and not for `D` = 8"), text);
+            && disk.contains("<constant name=\"D\" value=\"17\"/>") && disk.contains("set to 16 or lower"));
+        assertTrue(text.contains("`Never Fail`, `AG stream_requests.Fail <= 0`, is satisfied for `D` = 17 and not for `D` = 16"), text);
         String switches = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/Example nets/untimedGame.tapn")));
         assertTrue(switches.contains("name=\"Is p4 visited\"")
             && switches.contains("query=\"AG (!(deadlock) or injection_components.p4_visited &gt;= 1)\""));
