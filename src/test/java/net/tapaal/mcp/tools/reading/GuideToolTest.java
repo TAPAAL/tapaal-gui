@@ -560,7 +560,7 @@ class GuideToolTest {
         assertTrue(text.contains("`headprob` = 7 and `tailprob` = 3"), text);
         // the run rules StochasticGuideEngineTest checks with verifydtapn
         for (String rule : List.of("**A transition samples its delay when it becomes enabled**", "**Enabled transitions race:**",
-                "**A transition that is disabled before its delay ends forgets it**", "**A transition fires one at a time.**",
+                "**A transition that is disabled forgets its delay**", "**A transition fires one at a time.**",
                 "**Weights only break ties:**", "**Invariants do not make a transition fire.**")) {
             assertTrue(text.contains(rule), rule);
         }

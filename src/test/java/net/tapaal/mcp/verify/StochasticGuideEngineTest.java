@@ -241,6 +241,75 @@ class StochasticGuideEngineTest {
         assertEquals(1, probability(verify("by1"), "by1"), 1e-9, "b is ignored: every delay is at most c");
     }
 
+    private static String uniform(double a, double b) {
+        return ", \"distribution\": {\"type\": \"uniform\", \"parameters\": {\"a\": " + a + ", \"b\": " + b + "}}";
+    }
+
+    /** The TAPAAL SMC paper's examples of random runs (arXiv 2606.02007, figure "Examples of stochastic TAPNs"), as the guide gives them. */
+    @Test
+    void thePapersSingleTransitionAndRaceWithAnInvariant() throws Exception {
+        openEmptyStochastic();
+        oneTransition(1, "", "[3,5]", uniform(0, 5));
+        query("fires", "F S.Out = 1", "\"smc.timeBound\": 100, \"smc.precision\": 0.02");
+        assertEquals(0.4, probability(verify("fires"), "fires"), 0.03, "enabled at 3, fires when the delay is at most 2");
+
+        openEmptyStochastic();
+        call("editNet", "{\"operations\": ["
+            + "{\"op\": \"addPlace\", \"component\": \"S\", \"name\": \"P\", \"tokens\": 1, \"invariant\": \"<= 30\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"S\", \"name\": \"InA\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"S\", \"name\": \"InB\"},"
+            + "{\"op\": \"addTransition\", \"component\": \"S\", \"name\": \"A\"" + uniform(0, 30) + "},"
+            + "{\"op\": \"addTransition\", \"component\": \"S\", \"name\": \"B\"" + uniform(0, 30) + "},"
+            + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"S.P\", \"to\": \"S.A\", \"interval\": \"[0,15]\"},"
+            + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"S.P\", \"to\": \"S.B\", \"interval\": \"[10,35]\"},"
+            + "{\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"S.A\", \"to\": \"S.InA\"},"
+            + "{\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"S.B\", \"to\": \"S.InB\"}]}");
+        query("a", "F S.InA = 1", "\"smc.timeBound\": 100, \"smc.precision\": 0.02");
+        query("b", "F S.InB = 1", "\"smc.timeBound\": 100, \"smc.precision\": 0.02");
+        String results = verify("a", "b");
+        // A: delay <= 10 (1/3), or in (10, 15] and before B's date sampled at 10: 1/3 + (5 - 25/60) / 30
+        assertEquals(1.0 / 3 + (5 - 25.0 / 60) / 30, probability(results, "a"), 0.03, "t0 wins about 49%");
+        assertEquals(0.34, probability(results, "b"), 0.03, "t1 wins about 34%; the rest deadlock at the invariant");
+    }
+
+    @Test
+    void thePapersDateCollisionAtomicAndSequentialFiring() throws Exception {
+        openEmptyStochastic();
+        StringBuilder ops = new StringBuilder("{\"op\": \"addPlace\", \"component\": \"S\", \"name\": \"P\", \"tokens\": 4}");
+        String[] weights = {"4", "1", "0", "\"inf\""};
+        for (int i = 0; i < 4; i++) {
+            ops.append(",{\"op\": \"addPlace\", \"component\": \"S\", \"name\": \"O").append(i).append("\"}")
+                .append(",{\"op\": \"addTransition\", \"component\": \"S\", \"name\": \"T").append(i).append("\"")
+                .append(constant(3)).append(", \"weight\": ").append(weights[i]).append("}")
+                .append(",{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"S.P\", \"to\": \"S.T").append(i).append("\"}")
+                .append(",{\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"S.T").append(i).append("\", \"to\": \"S.O").append(i).append("\"}");
+        }
+        call("editNet", "{\"operations\": [" + ops + "]}");
+        query("infFirst", "F (S.O3 = 1 and S.O0 = 0 and S.O1 = 0 and S.O2 = 0)", "\"smc.timeBound\": 100");
+        query("fourBeforeOne", "F (S.O0 = 1 and S.O1 = 0)", "\"smc.timeBound\": 100");
+        query("zeroLast", "F (S.O2 = 1 and S.O0 + S.O1 + S.O3 < 3)", "\"smc.timeBound\": 100");
+        String results = verify("infFirst", "fourBeforeOne", "zeroLast");
+        assertEquals(1, probability(results, "infFirst"), 1e-9, "weight inf fires first");
+        assertAbout(0.8, probability(results, "fourBeforeOne"), "then weight 4 before weight 1 with chance 4/5");
+        assertEquals(0, probability(results, "zeroLast"), 1e-9, "weight 0 fires last");
+
+        openEmptyStochastic();
+        // atomic: A takes the token from P and puts it back; B, enabled before and after, keeps its date
+        race(constant(1) + ", \"weight\": \"inf\"", constant(1));
+        call("editNet", "{\"operations\": [{\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"S.A\", \"to\": \"S.P\"}]}");
+        query("b", "F S.InB = 1", "\"smc.timeBound\": 1");
+        assertEquals(1, probability(verify("b"), "b"), 1e-9, "t1 fires right after t0 at 1");
+
+        openEmptyStochastic();
+        // sequential: A puts the token into InA and a constant 0 Back returns it to P; B samples again every time
+        race(constant(1) + ", \"weight\": \"inf\"", constant(1));
+        call("editNet", "{\"operations\": [{\"op\": \"addTransition\", \"component\": \"S\", \"name\": \"Back\"" + constant(0) + "},"
+            + "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"S.InA\", \"to\": \"S.Back\"},"
+            + "{\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"S.Back\", \"to\": \"S.P\"}]}");
+        query("b", "F S.InB = 1", "\"smc.timeBound\": 20");
+        assertEquals(0, probability(verify("b"), "b"), 1e-9, "t1 is resampled after every firing of t0 and never fires");
+    }
+
     @Test
     void aHypothesisTestAnswersSatisfiedOrNotSatisfied() throws Exception {
         openEmptyStochastic();

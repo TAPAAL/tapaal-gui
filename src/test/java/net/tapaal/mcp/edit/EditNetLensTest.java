@@ -325,8 +325,8 @@ class EditNetLensTest {
             assertTrue(text.contains("a normal distribution needs the parameters mean, stddev; `stddev` is missing."), text);
             text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"distribution\": {\"type\": \"uniform\", \"parameters\": {\"a\": 3, \"b\": 2}}}]}");
             assertTrue(text.contains("the uniform distribution is invalid: it needs 0 <= a <= b."), text);
-            text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"weight\": 0}]}");
-            assertTrue(text.contains("a transition weight must be greater than 0."), text);
+            text = refused(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"Produce\", \"weight\": -1}]}");
+            assertTrue(text.contains("a transition weight must be 0 or more."), text); // 0 is allowed, as in TAPAAL's editor
         });
     }
 

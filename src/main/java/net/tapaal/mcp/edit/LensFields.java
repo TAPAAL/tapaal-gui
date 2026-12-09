@@ -707,11 +707,11 @@ final class LensFields {
         return names.isEmpty() ? "none" : String.join(", ", names);
     }
 
-    /** A transition weight: a number > 0, "inf", or an integer constant's name (as the transition editor). */
+    /** A transition weight: a number >= 0 (0: fires only when no positive weight is due), "inf", or an integer constant's name (as the transition editor). */
     private Probability probability(Object value) throws ToolException {
         if (value instanceof Number n) {
             double d = n.doubleValue();
-            if (!(d > 0) || Double.isNaN(d)) throw new ToolException("a transition weight must be greater than 0.");
+            if (!(d >= 0) || Double.isNaN(d)) throw new ToolException("a transition weight must be 0 or more.");
             return new DoubleProbability(d);
         }
         String text = value.toString().strip();

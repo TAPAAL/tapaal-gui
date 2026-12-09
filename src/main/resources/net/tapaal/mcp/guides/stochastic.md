@@ -17,31 +17,46 @@ syntax in `getGuide topic=queries`.
 
 ## 2. How a stochastic net runs
 
-Each transition has a **distribution** of delays. The rules below are verifydtapn's, as `StochasticGuideEngineTest`
-checks them.
+Each transition has a **distribution** of delays. The rules below are verifydtapn's, illustrated with the small nets of
+the TAPAAL SMC paper (Dubois, Larsen and Srba, arXiv 2606.02007); `StochasticGuideEngineTest` checks each of them. Arcs
+without an interval are `[0,inf)`, weights 1 and firing modes `Random`.
 
 - **A transition samples its delay when it becomes enabled**, that is when every input arc has tokens whose ages are in
-  its interval, and fires when the delay is over, if it is still enabled. With the arc interval `[5,10]` and a constant
-  delay 2 it fires at time 7. With a constant delay 7 it never fires: at 10 the token is too old.
-- **Enabled transitions race:** the one whose delay ends first fires. Exponential delays with rates 1 and 3 from the same
-  place: the second wins 3 times in 4.
-- **A transition that is disabled before its delay ends forgets it** and samples a new delay when it is enabled again.
+  its interval, and fires when the delay is over, if it is still enabled. A token in `p0`, an arc `[3,5]` to `t0` with
+  `uniform(0,5)`: `t0` is enabled at 3 and samples a delay d; it fires at 3 + d when d ≤ 2, and otherwise the token is
+  too old at 5, `t0` is unscheduled and the run ends in a deadlock. So `t0` fires with probability 2/5.
+- **Enabled transitions race:** the one whose delay ends first fires. A token in `p0` with the invariant `<= 30`; `t0`
+  (arc `[0,15]`) and `t1` (arc `[10,35]`), both `uniform(0,30)`. `t0` samples at 0 and fires if its delay is at most
+  10; otherwise `t1` samples at 10 and they race until 15, when `t0` is unscheduled; then `t1` fires if its date comes
+  before 30, and otherwise the invariant stops time and the run deadlocks. `t0` wins about 49% of the runs and `t1`
+  about 34%. With continuous distributions two dates never coincide.
+- **A transition that is disabled forgets its delay** and samples a new one when it is enabled again; one that stays
+  enabled keeps its date, also when another transition fires in between. `t0` (weight `inf`) takes the token from `p0`
+  and puts it back, `t1` takes it to `p1`, both `constant(1)`: at 1 `t0` fires first, and `t1`, still enabled after
+  that firing, fires at once after it. To make the other firing restart `t1`, let `t0` put the token in `p1` and a
+  `constant(0)` transition move it back to `p0`: `t1` is disabled for a moment, samples again after every firing of
+  `t0`, and never fires.
 - **A transition fires one at a time.** With 3 tokens in its input place and a constant delay 1 it fires at times 1, 2
   and 3, not three times at 1: after each firing it samples a new delay. Several servers working in parallel need one
   transition each (or one component each).
 - **Weights only break ties:** when several transitions are due at the same moment, each fires with the chance
-  weight / sum of their weights (weights 1 and 3: 1 in 4 and 3 in 4). Weight `inf` wins over every finite weight. A
-  transition due earlier always fires first, whatever the weights.
-- **Invariants do not make a transition fire.** When the delay a transition sampled runs past an invariant, time cannot
-  go on and the run stops there: with the invariant `<= 3` and a constant delay 5 the transition never fires, and with
-  an exponential delay of rate 0.1 it fires in only 26% of the runs (the chance that the delay is under 3). Model a
-  deadline with a timeout transition that races the work (section 3), not with an invariant.
+  weight / sum of their weights. Weight `inf` wins over every finite weight, and weight 0 fires only when nothing with a
+  positive weight is due. Four tokens in `p0` and four transitions taking one each, all `constant(3)`, weights 4, 1, 0
+  and `inf`: at 3 the `inf` one fires first, then the weight-4 one before the weight-1 one with chance 4/5, and the
+  weight-0 one last. A transition due earlier always fires first, whatever the weights.
+- **Invariants do not make a transition fire.** When a token reaches its place's invariant and no transition is due at
+  that moment, time cannot go on and the run ends in a deadlock (the race above). With the invariant `<= 3` and a
+  constant delay 5 the transition never fires. Model a deadline with a timeout transition that races the work
+  (section 3), not with an invariant.
 - **An urgent transition fires as soon as it is enabled:** making a transition urgent sets its distribution to
   constant 0, and TAPAAL advises a constant 0 distribution instead of urgency in stochastic nets.
 - **A run ends** at the time bound or step bound of the query, or earlier when no transition can fire any more
   (a deadlock or a time-lock). After that, `F p` stays false and `G p` stays as it was.
-- **firingMode** says which tokens a firing takes when several fit: `Random` (the default), `Oldest` or `Youngest`. It
-  matters when the ages of the tokens left behind or moved on matter later.
+- **firingMode** says which of the tokens that fit the arc's interval a firing takes, chosen when it fires: `Random`
+  (the default, uniformly), `Oldest` or `Youngest`. `t0` puts a token into `p0` every 3 time units (`constant(3)`);
+  `t1` takes one through `[3,inf)` with `constant(5)`. At 8 the ages in `p0` are 8, 5 and 2: `Youngest` takes the token
+  of age 5, `Oldest` the one of age 8, `Random` either with chance 1/2. It matters when the ages of the tokens left
+  behind or moved on matter later.
 
 ## 3. Building one
 
@@ -141,6 +156,8 @@ the description asks for, with `distribution` in `editNet` (`addTransition` or `
 - Leaving the default constant 1 distribution on transitions that should be random.
 - An invariant as a deadline: it stops the run instead of making anything fire (section 2).
 - Expecting n tokens to be served in parallel by one transition: it fires one at a time.
+- Expecting a transition to restart its delay when another one takes and returns its token in one firing: it keeps
+  its date (section 2).
 - Weights on transitions that are never due at the same moment: they change nothing.
 - `PF`, `E`, `A` or `[<= 10]` in the query text: the bound is an option (`smc.timeBound`), the text only `F p` or `G p`.
 - A time bound in the wrong unit, or not reported with the answer.
