@@ -476,6 +476,38 @@ class GuideToolTest {
         });
     }
 
+    /** The workflows guide's queries parse, and the tools, topics, example nets and messages it quotes are TAPAAL's. */
+    @Test
+    void theWorkflowsGuidesToolsTopicsExamplesAndMessagesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "workflows")));
+        var tools = ToolCatalog.build().all().stream().map(Tool::name).collect(java.util.stream.Collectors.toSet());
+        var examples = java.util.Arrays.stream(new java.io.File("src/main/resources/Example nets").list())
+            .map(f -> f.replace(".tapn", "")).collect(java.util.stream.Collectors.toSet());
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        int nets = 0;
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (code.matches("(EF|AG|EG|AF) .*")) assertTrue(acceptedBy(code) != null, "no TAPAAL parser takes " + code);
+            else if (code.matches("[a-z]+[A-Z][A-Za-z]*") && !List.of("extraTokens", "minimumDuration", "maximumDuration",
+                "strongSoundness", "runId").contains(code)) assertTrue(tools.contains(code), "not a tool: " + code);
+            else if (code.matches("[a-z]+(-[a-z]+)+")) { assertTrue(examples.contains(code), "not an example net: " + code); nets++; }
+        }
+        assertTrue(nets >= 5, "the guide names the workflow example nets");
+        var topic = java.util.regex.Pattern.compile("topic=(\\w+)").matcher(text);
+        while (topic.find()) assertTrue(GuideTool.TOPICS.containsKey(topic.group(1)), topic.group(1));
+        // the reasons the guide quotes are TAPAAL's own words (WorkflowDialog)
+        for (String reason : List.of(net.tapaal.gui.petrinet.dialog.WorkflowDialog.RESULT_ERROR_NONFINAL_REACHED,
+                net.tapaal.gui.petrinet.dialog.WorkflowDialog.RESULT_ERROR_DEADLOCK,
+                net.tapaal.gui.petrinet.dialog.WorkflowDialog.RESULT_ERROR_NO_TRACE_TO_FINAL,
+                net.tapaal.gui.petrinet.dialog.WorkflowDialog.RESULT_ERROR_CYCLE,
+                net.tapaal.gui.petrinet.dialog.WorkflowDialog.RESULT_ERROR_TIME)) {
+            assertTrue(text.contains("\"" + reason + "\""), "the guide quotes " + reason);
+        }
+        // the shapes WorkflowGuideEngineTest checks with verifydtapn
+        assertTrue(text.contains("the sequence is strongly sound with a minimum of 3 and a maximum of 9"), text);
+        assertTrue(text.contains("**Resources (a clerk, a machine) cannot be in the initial marking.**"), text);
+    }
+
     /** The modelling guide's queries parse, the tools, topics and example nets it names exist. */
     @Test
     void theModellingGuidesQueriesToolsTopicsAndExamplesAreTapaals() throws Exception {
