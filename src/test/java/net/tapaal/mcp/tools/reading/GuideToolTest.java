@@ -476,6 +476,43 @@ class GuideToolTest {
         });
     }
 
+    /** The debugging guide's queries parse, the tools it names exist, and the topics it points to are TAPAAL's. */
+    @Test
+    void theDebuggingGuidesQueriesToolsAndTopicsAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "debugging")));
+        var tools = ToolCatalog.build().all().stream().map(Tool::name).collect(java.util.stream.Collectors.toSet());
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var query = java.util.regex.Pattern.compile("(EF|AG|EG|AF|[AE] [FG]) .*(<=|>=|=|deadlock).*|EF \\w+\\.\\w+");
+        List<String> queries = new java.util.ArrayList<>();
+        java.util.Set<String> named = new java.util.TreeSet<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (query.matcher(code).matches()) {
+                queries.add(code);
+            } else if (code.matches("[a-z]+[A-Z][A-Za-z]*") && !code.equals("tokenChoice")) { // tokenChoice: startSimulation's
+                assertTrue(tools.contains(code), "the guide names a tool TAPAAL does not have: " + code);
+                named.add(code);
+            }
+        }
+        assertTrue(queries.size() >= 8, "the guide gives queries: " + queries);
+        for (String q : queries) assertTrue(acceptedBy(q) != null, "no TAPAAL parser takes the guide's query " + q);
+        for (String t : List.of("getContext", "checkSyntax", "getTrace", "setQueryOptions", "checkBoundedness", "startSimulation",
+                "fire", "getSimulationState", "stopSimulation", "stopVerification", "highlight", "setView", "askUser")) {
+            assertTrue(named.contains(t) || text.contains("`" + t + "`"), "the guide names " + t);
+        }
+        var topic = java.util.regex.Pattern.compile("topic=(\\w+)").matcher(text);
+        int topics = 0;
+        while (topic.find()) {
+            assertTrue(GuideTool.TOPICS.containsKey(topic.group(1)), "the guide points to a topic that is not there: " + topic.group(1));
+            topics++;
+        }
+        assertTrue(topics >= 4, "the guide points to the other guides");
+        // the deadlock examples: a time-lock and a dead token, as TimedDeadlockEngineTest checks with verifydtapn
+        assertTrue(text.contains("no transition can fire now **or after any delay**"), text);
+        assertTrue(text.contains("invariant `<= 3` whose only output arc has the interval `[5,10]`"), text);
+        assertTrue(text.contains("An invariant on the place (here `<= 10`)"), text);
+    }
+
     @Test
     void anUnknownTopicListsTheTopics() {
         ToolException e = assertThrows(ToolException.class, () -> call(Map.of("topic", "colours")));
@@ -489,6 +526,7 @@ class GuideToolTest {
         assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
         assertTrue(instructions.contains("Before you write or verify queries, read getGuide topic=queries."), instructions);
         assertTrue(instructions.contains("Before you build or change a colored net, read getGuide topic=colors."), instructions);
+        assertTrue(instructions.contains("When a net or a result is not what the user expects, or before you explain one, read getGuide topic=debugging."), instructions);
         assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }
