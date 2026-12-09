@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /** getGuide: TAPAAL's guides for agents, read from the resources; it needs no net. */
 class GuideToolTest {
@@ -562,6 +563,56 @@ class GuideToolTest {
         for (String rule : List.of("**A transition samples its delay when it becomes enabled**", "**Enabled transitions race:**",
                 "**A transition that is disabled forgets its delay**", "**A transition fires one at a time.**",
                 "**Weights only break ties:**", "**Invariants do not make a transition fire.**")) {
+            assertTrue(text.contains(rule), rule);
+        }
+    }
+
+    /** The games guide's queries parse, the tools, topics and example nets it names exist, and its rules are TAPAAL's. */
+    @Test
+    void theGamesGuidesQueriesToolsTopicsAndExamplesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "games")));
+        var tools = ToolCatalog.build().all().stream().map(Tool::name).collect(java.util.stream.Collectors.toSet());
+        var examples = java.util.Arrays.stream(new java.io.File("src/main/resources/Example nets").list())
+            .map(f -> f.replace(".tapn", "")).collect(java.util.stream.Collectors.toSet());
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var query = java.util.regex.Pattern.compile("(AG|AF) .*(<=|>=|=|deadlock).*");
+        List<String> queries = new java.util.ArrayList<>();
+        java.util.Set<String> named = new java.util.TreeSet<>(), nets = new java.util.TreeSet<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (query.matcher(code).matches()) queries.add(code);
+            else if (examples.contains(code)) nets.add(code);
+            else if (code.matches("[a-z]+[A-Z][A-Za-z]*") && !List.of("addTransition").contains(code)) {
+                assertTrue(tools.contains(code), "the guide names a tool TAPAAL does not have: " + code);
+                named.add(code);
+            } else if (code.matches("[a-z]+(-[a-z]+)+")) {
+                fail("the guide names an example net TAPAAL does not ship: " + code);
+            }
+        }
+        assertTrue(queries.size() >= 3, "the guide gives game queries: " + queries);
+        for (String q : queries) assertEquals("ctl", acceptedBy(q), "TAPAAL's parser takes " + q);
+        assertTrue(named.containsAll(List.of("newNet", "convertNet", "editNet", "getModel", "editQueries", "getQueryOptions",
+            "startSimulation", "openNet", "unfoldNet")), named.toString());
+        assertEquals(java.util.Set.of("game-harddisk", "untimedGame"), nets);
+        var topic = java.util.regex.Pattern.compile("topic=(\\w+)").matcher(text);
+        while (topic.find()) assertTrue(GuideTool.TOPICS.containsKey(topic.group(1)), topic.group(1));
+        // the example games' queries and constant, as the guide quotes them
+        String disk = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/Example nets/game-harddisk.tapn")));
+        assertTrue(disk.contains("name=\"Never Fail\"") && disk.contains("query=\"AG stream_requests.Fail &lt;= 0\"")
+            && disk.contains("<constant name=\"D\" value=\"9\"/>"));
+        assertTrue(text.contains("`Never Fail`, `AG stream_requests.Fail <= 0`, is satisfied for `D` = 9 and not for `D` = 8"), text);
+        String switches = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/Example nets/untimedGame.tapn")));
+        assertTrue(switches.contains("name=\"Is p4 visited\"")
+            && switches.contains("query=\"AG (!(deadlock) or injection_components.p4_visited &gt;= 1)\""));
+        // TAPAAL's own words for games
+        assertTrue(text.contains("(\"games are verified without a trace\")"), text);
+        assertTrue(text.contains("every transition is controllable at first") && text.contains("`getModel` marks it `uncontrollable`"), text);
+        // the rules GameGuideEngineTest checks with verifydtapn and verifypn
+        for (String rule : List.of("**The environment may move first at any moment.**",
+                "**The environment must move only when the controller can do nothing.**",
+                "**The controller must move when it can and time cannot pass.**",
+                "**An environment that can fire again and again without time passing keeps the controller from ever moving.**",
+                "**A game that stops satisfies `AG` and loses `AF`.**")) {
             assertTrue(text.contains(rule), rule);
         }
     }

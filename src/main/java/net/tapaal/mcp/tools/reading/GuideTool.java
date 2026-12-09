@@ -41,6 +41,8 @@ public final class GuideTool {
             + "minimum and maximum duration, why nets fail them, resources, and reading analyzeWorkflow's answer");
         topics.put("stochastic", "how stochastic nets run and are verified: delay distributions, races, weights, firing modes, "
             + "SMC queries and their bounds, estimates, hypothesis tests and simulations, and reading and reporting probabilities");
+        topics.put("games", "how games are played and verified: controllable and uncontrollable transitions, who moves when, "
+            + "limiting the environment, AG and AF queries, and reading and explaining who wins");
         topics.put("debugging", "how to find why a net or a result is not what the user expects (unreachable goals, transitions that "
             + "never fire, deadlocks and time-locks, unbounded nets), and how to explain nets, results and traces to the user");
         TOPICS = java.util.Collections.unmodifiableMap(topics);
@@ -51,13 +53,13 @@ public final class GuideTool {
         + "tool, when the user asks why something happens or does not happen in the net, what is wrong with it, or what a "
         + "net, a result or a trace means; topic=modelling before you turn a description into a net or add behavior to one; topic=layout before you build a net or change its layout; topic=time before you "
         + "model timing (ages, intervals, invariants, urgency); topic=queries before you write or verify queries; "
-        + "topic=colors before you build or change a colored net; topic=workflows before you build or analyse a workflow net; topic=stochastic before you build or verify a stochastic net.";
+        + "topic=colors before you build or change a colored net; topic=workflows before you build or analyse a workflow net; topic=stochastic before you build or verify a stochastic net; topic=games before you build or verify a game.";
 
     public static Tool tool() {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
         return new Tool("getGuide", ReadingTools.GROUP,
             "Gives one of TAPAAL's guides for agents, as markdown: how TAPAAL users build and draw nets. Without topic, lists the "
-                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, topic queries before you write or verify queries, topic colors before you build or change a colored net, topic modelling before you turn a description into a net, topic workflows before you build or analyse a workflow net, and topic debugging first whenever the user asks why something happens or does not happen, what is wrong, or what a net, a result or a trace means. Needs no open net.",
+                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, topic queries before you write or verify queries, topic colors before you build or change a colored net, topic modelling before you turn a description into a net, topic workflows before you build or analyse a workflow net, topic stochastic before you build or verify a stochastic net, topic games before you build or verify a game, and topic debugging first whenever the user asks why something happens or does not happen, what is wrong, or what a net, a result or a trace means. Needs no open net.",
             "{\"type\": \"object\", \"properties\": {\"topic\": {\"type\": \"string\", \"enum\": [" + topics + "], "
                 + "\"description\": \"The guide to read; leave out to list the topics.\"}}, \"additionalProperties\": false}",
             ThreadMark.ENGINE,

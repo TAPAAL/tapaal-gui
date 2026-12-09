@@ -30,7 +30,7 @@ Start with the simplest kind that can say what matters, and change with `convert
 - **Timed (timed-arc Petri net):** durations, deadlines, timeouts or periods matter (`getGuide topic=time`).
 - **Colored:** tokens carry data or identities: which process, which message, a counter (`getGuide topic=colors`).
 - **Game:** some transitions belong to an environment the controller cannot choose (`controllable: false` on
-  `addTransition` or `update`); a timed or untimed game net.
+  `addTransition` or `update`); a timed or untimed game net (`getGuide topic=games`).
 - **Stochastic:** delays follow probability distributions and the question is "how likely" (SMC queries); a
   stochastic net is timed and not a game (`getGuide topic=stochastic`).
 

@@ -40,7 +40,8 @@ Which queries give a trace, as `getQueryOptions` shows it (`trace` is a choice, 
 | game, timed | `AG` and `AF`, no nesting | verifydtapn |
 
 - `category` is only for untimed nets; `editQueries` refuses it on a timed net. HyperLTL is not for games.
-- Games refuse EF and EG, nested quantifiers and a negation around the whole query.
+- Games refuse EF and EG, nested quantifiers and a negation around the whole query. What a game's `AG` and `AF` mean,
+  who moves when and how to read the answer: `getGuide topic=games`.
 - Timed queries have no until, no X and no LTL.
 
 ## 3. Atomic propositions
