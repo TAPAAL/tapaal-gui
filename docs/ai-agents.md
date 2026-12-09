@@ -290,13 +290,16 @@ non-interference), the rule of thumb to write EF and AG as CTL and more complica
 express them (LTL gives a trace, CTL beyond EF and AG does not), the options for engines, traces and extra tokens, and
 how to read results and traces. Topic `colors` says how to build colored nets: color types, variables and bindings,
 markings, arc expressions, inhibitor arcs (one color and a weight), guards, colors with time, queries and simulation,
-patterns, and the mistakes that parse but mean something else. Topic `debugging` says how to find why a net or a
+patterns, and the mistakes that parse but mean something else. Topic `modelling` says how to turn a description into a net: what places, transitions and tokens stand for, which
+kind of net to start with, the building blocks most models are made of (sequence, choice, fork and join,
+synchronisation, locks, resource pools, bounded buffers, channels, tests for presence and absence, counters,
+monitors), the environment and initial marking, and what shared places and transitions mean. Topic `debugging` says how to find why a net or a
 result is not what the user expects (checking that the result is conclusive and the query means what the user means,
 reading traces, finding the first step an intended run cannot take, deadlocks including time-locks and dead tokens in
 timed nets, unbounded nets and slow runs), and how to explain nets, results and traces to the user with highlights and
 the simulator. The connection instructions tell every agent to read `layout` before it builds a net or changes its
 layout, `time` before it models timing, `queries` before it writes or verifies queries, `colors` before it builds or
-changes a colored net, and `debugging` first whenever the user asks why something happens or does not happen, what is wrong, or what a net,
+changes a colored net, `modelling` before it turns a description into a net, and `debugging` first whenever the user asks why something happens or does not happen, what is wrong, or what a net,
 a result or a trace means.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.

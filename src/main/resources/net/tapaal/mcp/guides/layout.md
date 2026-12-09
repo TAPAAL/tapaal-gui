@@ -59,7 +59,7 @@ The examples are left to right and give (x, y) of the top-left corners.
 
 - Prefer straight arcs. In the example nets about four arcs in five are straight. Bend points are for routing around
   elements, for loops and for arcs going back.
-- Bend points (`bends` in editNet) go on the grid. Use as few as needed; right angles or 45° steps read best.
+- Bend points (`bends` in an editNet `update` of the arc; `addArc` takes none) go on the grid. Use as few as needed; right angles or 45° steps read best.
 - `curvedEnd` and curved points (`curved` in a bend) draw a smooth curve; use them for long arcs going back, as the
   workflow examples and `shortest-path` do.
 - An arc never runs through a place, a transition or a label.

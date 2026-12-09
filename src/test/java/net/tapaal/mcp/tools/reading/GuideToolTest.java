@@ -476,6 +476,39 @@ class GuideToolTest {
         });
     }
 
+    /** The modelling guide's queries parse, the tools, topics and example nets it names exist. */
+    @Test
+    void theModellingGuidesQueriesToolsTopicsAndExamplesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "modelling")));
+        var tools = ToolCatalog.build().all().stream().map(Tool::name).collect(java.util.stream.Collectors.toSet());
+        var examples = java.util.Arrays.stream(new java.io.File("src/main/resources/Example nets").list())
+            .map(f -> f.replace(".tapn", "")).collect(java.util.stream.Collectors.toSet());
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var query = java.util.regex.Pattern.compile("(EF|AG|EG|AF) .*(<=|>=|=|deadlock).*");
+        List<String> queries = new java.util.ArrayList<>();
+        java.util.Set<String> named = new java.util.TreeSet<>(), nets = new java.util.TreeSet<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (query.matcher(code).matches()) queries.add(code);
+            else if (code.matches("[a-z]+[A-Z][A-Za-z]*") && !List.of("sharedName", "addPlace", "addTransition").contains(code)) {
+                assertTrue(tools.contains(code), "the guide names a tool TAPAAL does not have: " + code);
+                named.add(code);
+            } else if (code.matches("[a-z]+(-[a-z]+)+")) {
+                assertTrue(examples.contains(code), "the guide names an example net TAPAAL does not ship: " + code);
+                nets.add(code);
+            }
+        }
+        assertTrue(queries.size() >= 6, "the guide gives queries: " + queries);
+        for (String q : queries) assertTrue(acceptedBy(q) != null, "no TAPAAL parser takes the guide's query " + q);
+        assertTrue(named.containsAll(List.of("convertNet", "newNet", "editNet", "mergeComponents", "checkSyntax", "randomSteps", "askUser")), named.toString());
+        assertTrue(nets.size() >= 3, "the guide points to example nets: " + nets);
+        var topic = java.util.regex.Pattern.compile("topic=(\\w+)").matcher(text);
+        while (topic.find()) assertTrue(GuideTool.TOPICS.containsKey(topic.group(1)), topic.group(1));
+        // the blocks ModellingPatternsEngineTest checks with verifypn
+        assertTrue(text.contains("`AG Mutex.CS_A + Mutex.CS_B <= 1`") && text.contains("`AG Buffer.Items <= 3`"), text);
+        assertTrue(text.contains("A **shared transition** fires in every active component it appears in at the same moment"), text);
+    }
+
     /** The debugging guide's queries parse, the tools it names exist, and the topics it points to are TAPAAL's. */
     @Test
     void theDebuggingGuidesQueriesToolsAndTopicsAreTapaals() throws Exception {
