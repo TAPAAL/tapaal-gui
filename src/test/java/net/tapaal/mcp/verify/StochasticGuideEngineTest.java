@@ -218,7 +218,7 @@ class StochasticGuideEngineTest {
     }
 
     @Test
-    void geometricCountsFailuresCustomGoesInOrderAndTriangularIgnoresB() throws Exception {
+    void geometricCountsFailuresCustomGoesInOrderAndTriangularUsesItsMaximum() throws Exception {
         openEmptyStochastic();
         // geometric p = 1: no failed try, so a delay of 0, before a constant 0.5
         race(", \"distribution\": {\"type\": \"geometric\", \"parameters\": {\"p\": 1}}", constant(0.5));
@@ -235,10 +235,11 @@ class StochasticGuideEngineTest {
         assertEquals(1, probability(results, "twoBy6"), 1e-9, "1, then 5");
 
         openEmptyStochastic();
-        // triangular a = 0, b = 10, c = 1: verifydtapn samples on [0, 1] only (when it honours b, change the guide)
+        // triangular a = 0 (minimum), b = 10 (maximum), c = 1 (peak): P(delay <= 1) = (c - a) / (b - a) = 0.1.
+        // verifydtapn before TAPAAL/verifydtapn#70 ignored b and sampled on [0, 1] only, giving 1.
         oneTransition(1, "", "[0,inf)", ", \"distribution\": {\"type\": \"triangular\", \"parameters\": {\"a\": 0, \"b\": 10, \"c\": 1}}");
         query("by1", "F S.Out = 1", "\"smc.timeBound\": 1");
-        assertEquals(1, probability(verify("by1"), "by1"), 1e-9, "b is ignored: every delay is at most c");
+        assertAbout(0.1, probability(verify("by1"), "by1"), "b is the maximum");
     }
 
     private static String uniform(double a, double b) {

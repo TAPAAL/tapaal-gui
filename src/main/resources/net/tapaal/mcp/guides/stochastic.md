@@ -71,7 +71,7 @@ the description asks for, with `distribution` in `editNet` (`addTransition` or `
 | exponential | rate | arrivals and failures without memory; the mean is 1 / rate |
 | normal | mean, stddev | durations around a mean; negative samples count as 0, so keep stddev well below mean |
 | gamma, erlang | shape, scale | durations made of several phases; the mean is shape × scale |
-| triangular | a, b, c: the minimum, the maximum and the peak | avoid: verifydtapn samples only between a and c (the minimum and the peak), most often near c, and ignores b (the maximum); use uniform or gamma |
+| triangular | a, b, c: the minimum, the maximum and the peak | durations between hard limits with a most likely value; the mean is (a + b + c) / 3 |
 | lognormal | logMean, logStddev | long-tailed durations: the logarithm of the delay is normal |
 | discreteUniform | a, b | a whole number from a to b, every one as likely |
 | geometric | p | the number of failed tries before the first success, each try succeeding with chance p; can be 0; mean (1 − p) / p |
