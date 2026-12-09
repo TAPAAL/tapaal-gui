@@ -520,15 +520,16 @@ class GuideToolTest {
     }
 
     @Test
-    void theInstructionsPointToTheGuideAndKeepTheSplitRule() {
+    void theInstructionsPointToTheGuidesAndKeepTheSplitRule() {
         String instructions = ToolCatalog.instructions();
-        assertTrue(instructions.contains("Before you build a net or change its layout, read getGuide topic=layout."), instructions);
-        assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
-        assertTrue(instructions.contains("Before you write or verify queries, read getGuide topic=queries."), instructions);
-        assertTrue(instructions.contains("Before you build or change a colored net, read getGuide topic=colors."), instructions);
-        assertTrue(instructions.contains("When the user asks why something happens or does not happen in the net, what is wrong with it, or what a net, a result or a "
-            + "trace means, first read getGuide topic=debugging, before any other tool."), instructions);
-        assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
+        assertTrue(instructions.length() <= ToolCatalog.MAX_INSTRUCTIONS,
+            "Claude Code drops what comes after about 4,000 characters: " + instructions.length());
+        // the guides come early, well within what every client keeps
+        assertTrue(instructions.indexOf(GuideTool.WHEN_TO_READ) >= 0 && instructions.indexOf(GuideTool.WHEN_TO_READ) < 600, instructions);
+        for (String topic : GuideTool.TOPICS.keySet()) assertTrue(GuideTool.WHEN_TO_READ.contains("topic=" + topic), topic);
+        assertTrue(GuideTool.WHEN_TO_READ.contains("topic=debugging first, before any other tool, when the user asks why something "
+            + "happens or does not happen in the net, what is wrong with it, or what a net, a result or a trace means"));
+        assertTrue(instructions.contains("Split a net too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }
 }

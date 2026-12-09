@@ -81,7 +81,7 @@ class ChangeTrackerTest {
     private String call(String tool) throws Exception {
         return TestTabs.onEdt(() -> {
             registry.beforeCall().run();
-            String text = registry.get(tool).handler().call(Map.of()).text();
+            String text = registry.get(tool).handler().call(Map.of()).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", ""); // its closing guide pointer: ReadingToolsTest
             registry.afterCall().run();
             return text;
         });

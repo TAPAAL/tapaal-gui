@@ -103,6 +103,7 @@ class ReadingToolsTest {
         assertFalse(result.isError(), "no net open is a state to act on");
         assertTrue(result.text().startsWith("Open tabs: none. No net is open in TAPAAL yet"), result.text());
         assertTrue(result.text().contains("newNet"), result.text());
+        assertTrue(result.text().endsWith(GuideTool.WHEN_TO_READ + "\n"), "every getContext answer says when to read which guide: " + result.text());
     }
 
     @Test
@@ -166,7 +167,7 @@ class ReadingToolsTest {
             Mode: editor
             Shown component: c1 IntroExample
             Selection: p2 Start, t10 T0, a15 (Start -> T0), a27 (P1 -> T3 -> P6)
-            """, call(ws, "getContext", Map.of()).text());
+            """, call(ws, "getContext", Map.of()).text().replace(GuideTool.WHEN_TO_READ + "\n", ""));
     }
 
     @Test
@@ -179,7 +180,7 @@ class ReadingToolsTest {
             Mode: editor
             Shown component: c1 Router
             Selection: none
-            """, call(ws, "getContext", Map.of()).text());
+            """, call(ws, "getContext", Map.of()).text().replace(GuideTool.WHEN_TO_READ + "\n", ""));
     }
 
     @Test

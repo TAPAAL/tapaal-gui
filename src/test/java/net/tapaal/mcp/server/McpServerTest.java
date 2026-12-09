@@ -585,18 +585,18 @@ class McpServerTest {
         McpServer local = new McpServer(0, TOKEN, registry, "");
         try {
             var noArgs = new java.util.LinkedHashMap<String, Object>();
-            String first = local.callTool("getContext", noArgs).text();
+            String first = local.callTool("getContext", noArgs).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertFalse(first.contains("since your last call"), first);
 
             SwingUtilities.invokeAndWait(() -> component.getTransitionByName("T0").setUrgent(true)); // the user
             String t0 = ids.of(component.getTransitionByName("T0"));
-            String second = local.callTool("getContext", noArgs).text();
+            String second = local.callTool("getContext", noArgs).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertTrue(second.endsWith("Selection: none\n"
                 + "Changes by the user since your last call:\n"
                 + "  changed transition " + t0 + " T0: urgent no → yes\n"), second);
 
             assertEquals("done", local.callTool("agentEdit", noArgs).text());
-            String third = local.callTool("getContext", noArgs).text();
+            String third = local.callTool("getContext", noArgs).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertTrue(third.endsWith("Selection: none\nNo changes by the user since your last call.\n"), third);
         } finally {
             local.stop();
@@ -651,12 +651,12 @@ class McpServerTest {
             local.callTool("getContext", noArgs);
 
             assertEquals("stepped", local.callTool("agentSteps", noArgs).text());
-            String afterSteps = local.callTool("getContext", noArgs).text();
+            String afterSteps = local.callTool("getContext", noArgs).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertTrue(afterSteps.endsWith("No changes by the user since your last call.\n"), afterSteps);
 
             assertEquals("waited", local.callTool("agentWaits", noArgs).text());
             String t0 = ids.of(component.getTransitionByName("T0"));
-            String afterWait = local.callTool("getContext", noArgs).text();
+            String afterWait = local.callTool("getContext", noArgs).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertTrue(afterWait.contains("changed transition " + t0 + " T0: urgent no → yes"), afterWait);
         } finally {
             local.stop();

@@ -62,9 +62,9 @@ public final class ReadingTools {
                     } catch (ToolException noNet) {
                         // No net open is a normal state, not a failed call: the agent's first call says what to do.
                         if (!NO_NET.equals(noNet.getMessage())) throw noNet;
-                        return ToolResult.ok(NO_NET_CONTEXT + "\n" + changes.report(ws));
+                        return ToolResult.ok(NO_NET_CONTEXT + "\n" + changes.report(ws) + GuideTool.WHEN_TO_READ + "\n");
                     }
-                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document()), selectedMark(ws)) + changes.report(ws));
+                    return ToolResult.ok(getContext(ctx, ws.ids(ctx.document()), selectedMark(ws)) + changes.report(ws) + GuideTool.WHEN_TO_READ + "\n");
                 }),
             new Tool("getModel", GROUP,
                 "Reads the selected net. format=summary (default) answers with the net type, components with element counts, "

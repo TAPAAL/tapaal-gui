@@ -262,7 +262,7 @@ class AgentUndoTest {
                 registry.afterCall().run();
             }
             registry.beforeCall().run();
-            String context = registry.get("getContext").handler().call(Map.of()).text();
+            String context = registry.get("getContext").handler().call(Map.of()).text().replace(net.tapaal.mcp.tools.reading.GuideTool.WHEN_TO_READ + "\n", "");
             assertTrue(context.endsWith(ChangeTracker.NO_CHANGES + "\n"), context);
         });
     }

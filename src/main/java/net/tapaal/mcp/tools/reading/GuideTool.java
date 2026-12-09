@@ -39,6 +39,13 @@ public final class GuideTool {
         TOPICS = java.util.Collections.unmodifiableMap(topics);
     }
 
+    /** When to read which guide: in the server instructions and at the end of every getContext answer. */
+    public static final String WHEN_TO_READ = "Read TAPAAL's guides with getGuide: topic=debugging first, before any other "
+        + "tool, when the user asks why something happens or does not happen in the net, what is wrong with it, or what a "
+        + "net, a result or a trace means; topic=layout before you build a net or change its layout; topic=time before you "
+        + "model timing (ages, intervals, invariants, urgency); topic=queries before you write or verify queries; "
+        + "topic=colors before you build or change a colored net.";
+
     public static Tool tool() {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
         return new Tool("getGuide", ReadingTools.GROUP,
