@@ -281,8 +281,11 @@ While the endpoint is on, the status bar shows the agent's state as a coloured p
 
 The tool `getGuide` gives the agent TAPAAL's guides, written for agents, as markdown. Topic `layout` says how TAPAAL
 users draw nets: the grid, spacing, common shapes, arcs, labels, and when to split a net into components connected by
-shared places and transitions. The connection instructions tell every agent to read it before it builds a net or
-changes its layout.
+shared places and transitions. Topic `time` says how time works in timed-arc Petri nets: token ages, intervals and
+invariants and which to use when, transport and inhibitor arcs, urgent transitions and their restrictions, common
+timing patterns (deadline, timeout, periodic task, watchdog), and which engine verifies what. The connection
+instructions tell every agent to read `layout` before it builds a net or changes its layout, and `time` before it
+models timing.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
 A new topic needs a file and one line in `GuideTool.TOPICS`.

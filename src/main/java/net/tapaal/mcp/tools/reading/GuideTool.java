@@ -28,6 +28,8 @@ public final class GuideTool {
     static {
         Map<String, String> topics = new LinkedHashMap<>();
         topics.put("layout", "how to draw a net in TAPAAL: the grid, spacing, common shapes, arcs, labels, and when to split it into components");
+        topics.put("time", "how time works in timed-arc Petri nets: ages, intervals, invariants, transport and inhibitor arcs, "
+            + "urgent transitions, timing patterns, and which engine verifies what");
         TOPICS = java.util.Collections.unmodifiableMap(topics);
     }
 
@@ -35,7 +37,7 @@ public final class GuideTool {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
         return new Tool("getGuide", ReadingTools.GROUP,
             "Gives one of TAPAAL's guides for agents, as markdown: how TAPAAL users build and draw nets. Without topic, lists the "
-                + "topics. Read topic layout before you build a net or change its layout. Needs no open net.",
+                + "topics. Read topic layout before you build a net or change its layout, and topic time before you model timing. Needs no open net.",
             "{\"type\": \"object\", \"properties\": {\"topic\": {\"type\": \"string\", \"enum\": [" + topics + "], "
                 + "\"description\": \"The guide to read; leave out to list the topics.\"}}, \"additionalProperties\": false}",
             ThreadMark.ENGINE,

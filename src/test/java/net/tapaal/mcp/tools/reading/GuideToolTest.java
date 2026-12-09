@@ -9,10 +9,19 @@ import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolCatalog;
 import net.tapaal.mcp.tools.ToolException;
+import dk.aau.cs.model.tapn.Constant;
+import dk.aau.cs.model.tapn.ConstantStore;
+import dk.aau.cs.model.tapn.TimeInterval;
+import dk.aau.cs.model.tapn.TimeInvariant;
+import dk.aau.cs.translations.ReductionOption;
+import net.tapaal.gui.petrinet.model.ModelViolation;
+import net.tapaal.gui.petrinet.verification.EngineFeature;
+import net.tapaal.gui.petrinet.verification.EngineSupportOptions;
 import pipe.gui.Constants;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,7 +66,7 @@ class GuideToolTest {
         String list = call(Map.of());
         assertTrue(list.startsWith("TAPAAL's guides (getGuide topic=<topic>):\n"), list);
         GuideTool.TOPICS.forEach((topic, about) -> assertTrue(list.contains("- " + topic + ": " + about + "\n"), list));
-        assertTrue(GuideTool.TOPICS.containsKey("layout"));
+        assertTrue(GuideTool.TOPICS.containsKey("layout") && GuideTool.TOPICS.containsKey("time"));
     }
 
     @Test
@@ -137,6 +146,73 @@ class GuideToolTest {
         return field.getInt(null);
     }
 
+    /** Every interval and invariant written in the time guide's code spans, parsed by TAPAAL's own parsers. */
+    @Test
+    void theTimeGuidesIntervalsAndInvariantsParse() throws Exception {
+        String text = call(Map.of("topic", "time"));
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var intervalLike = java.util.regex.Pattern.compile("[\\[(][^,\\[\\]()]*,[^,\\[\\]()]*[\\])]");
+        var invariantLike = java.util.regex.Pattern.compile("(<=|<)\\s*\\w+");
+        List<String> intervals = new java.util.ArrayList<>(), invariants = new java.util.ArrayList<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (intervalLike.matcher(code).matches()) intervals.add(code);
+            else if (invariantLike.matcher(code).matches()) invariants.add(code);
+        }
+        assertTrue(intervals.size() >= 5 && invariants.size() >= 3, "the guide gives examples: " + intervals + " " + invariants);
+        // the names in the examples are constants, all with the same value, so [a,b] and [d,d] are not empty
+        ConstantStore constants = new ConstantStore();
+        var word = java.util.regex.Pattern.compile("[A-Za-z_]\\w*").matcher(String.join(" ", intervals) + " " + String.join(" ", invariants));
+        while (word.find()) {
+            if (!word.group().equals("inf") && !constants.containsConstantByName(word.group())) constants.add(new Constant(word.group(), 5));
+        }
+        for (String interval : intervals) {
+            try {
+                assertNotNull(TimeInterval.parse(interval, constants), interval);
+            } catch (RuntimeException e) {
+                throw new AssertionError("TAPAAL does not take the interval " + interval + ": " + e.getMessage(), e);
+            }
+        }
+        for (String invariant : invariants) {
+            try {
+                assertNotNull(TimeInvariant.parse(invariant, constants), invariant);
+            } catch (RuntimeException e) {
+                throw new AssertionError("TAPAAL does not take the invariant " + invariant + ": " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /** The time guide's rules on syntax, urgency and engines, as TAPAAL has them. */
+    @Test
+    void theTimeGuidesRulesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "time")));
+        ConstantStore none = new ConstantStore();
+        // the default interval, and inf only as an open upper bound
+        assertTrue(text.contains("`" + TimeInterval.ZERO_INF + "`"), "the default interval");
+        assertThrows(RuntimeException.class, () -> TimeInterval.parse("[0,inf]", none));
+        assertThrows(RuntimeException.class, () -> TimeInterval.parse("(5,5]", none), "an empty interval");
+        // no strict invariant at 0 and no closed one at inf: TAPAAL's parser gives no invariant for them
+        assertEquals(null, TimeInvariant.parse("< 0", none));
+        assertEquals(null, TimeInvariant.parse("<= inf", none));
+        // the problem TAPAAL reports for an urgent transition with a timed incoming arc, as editNet's answers give it
+        String urgent = ModelViolation.UrgentTransitionNeedsUntimedPreset.getErrorMessage().replace("\u221e", "inf");
+        assertTrue(text.contains(urgent), urgent);
+        // the engines and what each does not take
+        String discrete = ReductionOption.VerifyDTAPN.name().toLowerCase(java.util.Locale.ROOT);
+        String continuous = ReductionOption.VerifyTAPN.name().toLowerCase(java.util.Locale.ROOT);
+        assertTrue(text.contains(discrete) && text.contains(continuous), "the engines' names");
+        var dtapn = EngineSupportOptions.fromReductionOption(ReductionOption.VerifyDTAPN);
+        var tapn = EngineSupportOptions.fromReductionOption(ReductionOption.VerifyTAPN);
+        assertFalse(dtapn.supports(EngineFeature.STRICT_NETS), "verifydtapn takes no strict bounds");
+        assertTrue(tapn.supports(EngineFeature.STRICT_NETS));
+        for (EngineFeature feature : List.of(EngineFeature.WEIGHTS, EngineFeature.URGENT_TRANSITIONS, EngineFeature.EG_OR_AF,
+                EngineFeature.FASTEST_TRACE, EngineFeature.DEADLOCK_NET_DEGREE_2_EXP, EngineFeature.DEADLOCK_EG_OR_AF,
+                EngineFeature.DEADLOCK_WITH_INHIB, EngineFeature.DEADLOCK_NET_DEGREE_GREATER_THAN_2)) {
+            assertTrue(dtapn.supports(feature), "verifydtapn takes " + feature);
+            assertFalse(tapn.supports(feature), "verifytapn does not take " + feature);
+        }
+    }
+
     @Test
     void anUnknownTopicListsTheTopics() {
         ToolException e = assertThrows(ToolException.class, () -> call(Map.of("topic", "colours")));
@@ -147,6 +223,7 @@ class GuideToolTest {
     void theInstructionsPointToTheGuideAndKeepTheSplitRule() {
         String instructions = ToolCatalog.instructions();
         assertTrue(instructions.contains("Before you build a net or change its layout, read getGuide topic=layout."), instructions);
+        assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
         assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }
