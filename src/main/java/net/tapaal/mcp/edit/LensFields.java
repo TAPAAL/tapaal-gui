@@ -16,6 +16,9 @@ import dk.aau.cs.model.CPN.Expressions.OrExpression;
 import dk.aau.cs.model.CPN.GuardExpressionParser.GuardExpressionParser;
 import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.Bound;
+import dk.aau.cs.model.tapn.IntWeight;
+import dk.aau.cs.model.tapn.TimedInhibitorArc;
+import dk.aau.cs.model.tapn.Weight;
 import dk.aau.cs.model.tapn.ConstantProbability;
 import dk.aau.cs.model.tapn.DoubleProbability;
 import dk.aau.cs.model.tapn.LocalTimedPlace;
@@ -62,6 +65,7 @@ import net.tapaal.gui.petrinet.undo.Colored.SetTransportArcExpressionsCommand;
 import net.tapaal.gui.petrinet.undo.Command;
 import net.tapaal.gui.petrinet.undo.ToggleTransitionUncontrollableCommand;
 import net.tapaal.mcp.model.NetSummary;
+import net.tapaal.mcp.model.ProblemCollector;
 import net.tapaal.mcp.tools.ToolException;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.graphicElements.Arc;
@@ -254,8 +258,11 @@ final class LensFields {
 
         List<TimedPlaceComponent> objects = placeObjects(place);
         if (newType) {
-            for (TimedPlaceComponent object : objects) resetArcs(object, ct);
-            changes.add("type " + place.getColorType().getName() + " -> " + ct.getName());
+            String oldType = place.getColorType().getName();
+            List<String> rewritten = new ArrayList<>();
+            for (TimedPlaceComponent object : objects) rewritten.addAll(resetArcs(object, ct));
+            changes.add("type " + oldType + " -> " + ct.getName());
+            changes.addAll(rewritten);
         }
         if (marking == null && !newType) return changes;
         if (marking == null) marking = new Marking(new ArrayList<>(), null);
@@ -409,8 +416,14 @@ final class LensFields {
         return e.toString().replaceAll("^\\((.*)\\)$", "$1") + ages;
     }
 
-    /** As PlaceEditorPanel.updateArcsAccordingToColorType: the place's arcs get 1 (or their weight) of the first color. */
-    private void resetArcs(TimedPlaceComponent place, ColorType ct) {
+    /**
+     * As PlaceEditorPanel.updateArcsAccordingToColorType: the place's arcs get 1 (or their weight) of the first color, and
+     * lose their color intervals. Returns what it changed, one entry per arc, so the answer names every arc it rewrote.
+     */
+    private List<String> resetArcs(TimedPlaceComponent place, ColorType ct) {
+        Map<Object, String> before = new LinkedHashMap<>();
+        for (Arc arc : place.getPostset()) before.put(arc, arcState(arc));
+        for (Arc arc : place.getPreset()) before.put(arc, arcState(arc));
         for (Arc arc : place.getPostset()) {
             if (arc instanceof TimedTransportArcComponent transport) {
                 TransportArc t = transport.underlyingTransportArc();
@@ -435,6 +448,81 @@ final class LensFields {
                 execute(new SetArcExpressionCommand(arc, arc.getExpression(), firstColor(ct, 1)));
             }
         }
+        List<String> changes = new ArrayList<>();
+        for (var entry : before.entrySet()) {
+            Arc arc = (Arc) entry.getKey();
+            String now = arcState(arc);
+            if (!now.equals(entry.getValue())) {
+                String was = entry.getValue();
+                String change = was.startsWith("expression ") && now.startsWith("expression ") && !was.contains(", ") && !now.contains(", ")
+                    ? was + " -> " + now.substring("expression ".length()) : was + " -> " + now;
+                changes.add(edit.describe(underlyingArc(arc)) + " " + change + " (its place has a new color type)");
+            }
+        }
+        return changes;
+    }
+
+    /** An arc's expression and color intervals, as resetArcs reports them. */
+    private static String arcState(Arc arc) {
+        Object model = underlyingArc(arc);
+        String text = "expression " + expressionText(model);
+        List<ColoredTimeInterval> ctis = model instanceof TransportArc t ? t.getColorTimeIntervals()
+            : model instanceof TimedInputArc in && !(model instanceof TimedInhibitorArc) ? in.getColorTimeIntervals() : null;
+        if (ctis != null && !ctis.isEmpty()) text += ", color intervals " + intervalsText(ctis);
+        return text;
+    }
+
+    private static Object underlyingArc(Arc arc) {
+        if (arc instanceof TimedTransportArcComponent t) return t.underlyingTransportArc();
+        if (arc instanceof TimedInhibitorArcComponent i) return i.underlyingTimedInhibitorArc();
+        if (arc instanceof TimedInputArcComponent i) return i.underlyingTimedInputArc();
+        return ((TimedOutputArcComponent) arc).underlyingArc();
+    }
+
+    /**
+     * The expression and weight of an inhibitor arc in a colored net, as TAPAAL's arc editor (GuardDialogue) has them: the
+     * expression names one color, or all colors of the place's type (or none: any color), and the weight is how many tokens of
+     * it inhibit the transition; the engines read the weight, and the expression's number is kept equal to it. An expression
+     * like 3'red without a weight gives weight 3. {@code given} is the weight of the operation (null when it has none);
+     * {@code fromInput} says the arc was just an input arc, whose expression it keeps. Returns the changes made.
+     */
+    List<String> coloredInhibitor(Map<?, ?> op, TimedInhibitorArc arc, TimedOutputArcComponent object, Weight given, boolean fromInput)
+        throws ToolException {
+        List<String> changes = new ArrayList<>();
+        ColorType ct = arc.source().getColorType();
+        String text = op.get("expression") == null ? null : op.get("expression").toString().strip();
+        ArcExpression old = arc.getArcExpression();
+        ArcExpression source = text != null ? parse(text, arc.source(), false) : old;
+        String rule = "an inhibitor arc in a colored net names one color, like 1'" + ct.getFirstColor().getColorName() + ", or all colors of its "
+            + "place's type, like 1'" + ct.getName() + ".all; its weight is how many tokens of that color inhibit the transition";
+        String problem = ProblemCollector.inhibitorColorProblem(source);
+        if (problem != null) {
+            if (text != null) throw new ToolException("expression `" + text + "` " + problem + ": " + rule + ".");
+            throw new ToolException("the arc's expression " + old + " " + problem + ", which an inhibitor arc cannot have: give it an expression; " + rule + ".");
+        }
+        int number = source instanceof NumberOfExpression n ? n.getNumber() : 1;
+        if (text != null && number < 1) throw new ToolException("expression `" + text + "`: weight must be at least 1; " + rule + ".");
+        if (given != null && text != null && number != 1 && number != given.value()) {
+            throw new ToolException("expression `" + text + "` and weight " + given.nameForSaving(true) + " disagree: the weight is how many tokens "
+                + "inhibit the transition, and the expression's number is the same; give it once, as weight or in the expression.");
+        }
+        Weight oldWeight = object.getWeight();
+        // 1'blue alone changes the color and keeps the threshold, as the arc dialog's color box does; 3'red sets it to 3
+        boolean numberSetsWeight = source != null && (fromInput || text != null && number != 1);
+        Weight weight = given != null ? given : numberSetsWeight ? new IntWeight(number) : oldWeight;
+        if (!weight.nameForSaving(true).equals(oldWeight.nameForSaving(true))) {
+            tx.record(object.setGuardAndWeight(((TimedInputArcComponent) object).getGuard(), weight));
+            changes.add("weight " + oldWeight.nameForSaving(true) + " -> " + weight.nameForSaving(true));
+        }
+        if (source != null) {
+            NumberOfExpression base = (NumberOfExpression) (text != null ? source : source.deepCopy());
+            ArcExpression now = new NumberOfExpression(weight.value(), new Vector<>(List.of(base.getColor().firstElement())));
+            if (old == null || !old.toString().equals(now.toString())) {
+                execute(new SetArcExpressionCommand(object, old, now));
+                changes.add("expression " + (old == null ? "any color" : old) + " -> " + now);
+            }
+        }
+        return changes;
     }
 
     private static NumberOfExpression firstColor(ColorType ct, int number) {

@@ -288,8 +288,11 @@ how to write and verify queries: which query kinds (CTL, LTL, HyperLTL, SMC, gam
 typical properties written correctly (deadlock freedom, mutual exclusion, reachability, liveness, boundedness,
 non-interference), the rule of thumb to write EF and AG as CTL and more complicated properties in LTL when it can
 express them (LTL gives a trace, CTL beyond EF and AG does not), the options for engines, traces and extra tokens, and
-how to read results and traces. The connection instructions tell every agent to read `layout` before it builds a net
-or changes its layout, `time` before it models timing, and `queries` before it writes or verifies queries.
+how to read results and traces. Topic `colors` says how to build colored nets: color types, variables and bindings,
+markings, arc expressions, inhibitor arcs (one color and a weight), guards, colors with time, queries and simulation,
+patterns, and the mistakes that parse but mean something else. The connection instructions tell every agent to read
+`layout` before it builds a net or changes its layout, `time` before it models timing, `queries` before it writes or
+verifies queries, and `colors` before it builds or changes a colored net.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
 A new topic needs a file and one line in `GuideTool.TOPICS`.

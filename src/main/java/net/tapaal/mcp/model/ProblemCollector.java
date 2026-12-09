@@ -21,7 +21,13 @@ import dk.aau.cs.TCTL.visitors.VerifyPlaceNamesVisitor;
 import dk.aau.cs.TCTL.visitors.VerifyTransitionNamesVisitor;
 import dk.aau.cs.model.CPN.ArcExpressionParser.ArcExpressionParser;
 import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.CPN.Expressions.AllExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
+import dk.aau.cs.model.CPN.Expressions.ColorExpression;
+import dk.aau.cs.model.CPN.Expressions.NumberOfExpression;
+import dk.aau.cs.model.CPN.Expressions.TupleExpression;
+import dk.aau.cs.model.CPN.Expressions.UserOperatorExpression;
+import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.CPN.GuardExpressionParser.GuardExpressionParser;
 import dk.aau.cs.model.tapn.Bound;
 import dk.aau.cs.model.tapn.NetworkMarking;
@@ -214,9 +220,11 @@ public final class ProblemCollector {
             checkWeight(a.getWeight(), ids.of(a), c.name());
             checkSharedEndpoints(a.source(), a.destination(), ids.of(a), c.name());
             checkExpression(a.getArcExpression(), a.source().getColorType(), false, ids.of(a), c.name());
+            checkColoredWeight(a.getWeight(), ids.of(a), c.name());
         }
         for (TimedOutputArc a : c.outputArcs()) {
             checkWeight(a.getWeight(), ids.of(a), c.name());
+            checkColoredWeight(a.getWeight(), ids.of(a), c.name());
             checkSharedEndpoints(a.destination(), a.source(), ids.of(a), c.name());
             checkExpression(a.getExpression(), a.destination().getColorType(), false, ids.of(a), c.name());
         }
@@ -224,10 +232,17 @@ public final class ProblemCollector {
             checkWeight(a.getWeight(), ids.of(a), c.name());
             checkSharedEndpoints(a.source(), a.destination(), ids.of(a), c.name());
             checkExpression(a.getArcExpression(), a.source().getColorType(), false, ids.of(a), c.name());
+            String notOneColor = lens.isColored() ? inhibitorColorProblem(a.getArcExpression()) : null;
+            if (notOneColor != null) {
+                problems.add(Problem.error("inhibitor arc expression " + a.getArcExpression() + " " + notOneColor + "; an inhibitor arc of a colored net "
+                    + "names one color, or all colors of its place's type, and its weight is how many tokens of it inhibit (verifypn refuses it otherwise)",
+                    ids.of(a), null, c.name()));
+            }
         }
         for (TransportArc a : c.transportArcs()) {
             checkInterval(a.interval(), ids.of(a), c.name());
             checkWeight(a.getWeight(), ids.of(a), c.name());
+            checkColoredWeight(a.getWeight(), ids.of(a), c.name());
             checkSharedEndpoints(a.source(), a.transition(), ids.of(a), c.name());
             checkSharedEndpoints(a.destination(), a.transition(), ids.of(a), c.name());
             if (lens.isTimed() && a.transition().isUrgent() && hasInvariant(a.destination())) {
@@ -257,6 +272,30 @@ public final class ProblemCollector {
 
     private void checkConstant(Bound bound, String uid, String name, String component) {
         if (bound instanceof ConstantBound cb) checkConstantName(cb.name(), uid, name, component);
+    }
+
+    /** In a colored net only inhibitor arcs have a weight: the engines and the simulator count the tokens of the other arcs by their expressions. */
+    private void checkColoredWeight(Weight weight, String uid, String component) {
+        if (doc.lens().isColored() && weight.value() != 1) {
+            problems.add(Problem.warning("weight " + weight.nameForSaving(true) + " is ignored in a colored net, which counts tokens by the "
+                + "arc's expression (like 2'red); set the weight to 1 and put the number in the expression", uid, null, component));
+        }
+    }
+
+    /**
+     * Why a colored inhibitor arc's expression is not one color, or all colors of its place's type (n'Type.all), as verifypn
+     * and TAPAAL's arc editor have it; null when it is, or when the arc has no expression (any color).
+     */
+    public static String inhibitorColorProblem(ArcExpression expression) {
+        if (expression == null) return null;
+        if (!(expression instanceof NumberOfExpression n) || n.getColor().size() != 1) return "names more than one color";
+        ColorExpression color = n.getColor().firstElement();
+        Set<Variable> variables = new HashSet<>();
+        color.getVariables(variables);
+        if (!variables.isEmpty()) return "uses a variable";
+        if (color instanceof AllExpression || color instanceof UserOperatorExpression) return null;
+        if (color instanceof TupleExpression t && t.getColors().stream().allMatch(part -> part instanceof UserOperatorExpression)) return null;
+        return "is not a single color";
     }
 
     private void checkWeight(Weight weight, String uid, String component) {

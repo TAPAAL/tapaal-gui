@@ -319,8 +319,13 @@ class ArcKindTest {
             assertEquals(outExpression, output(net, "no", "voted_no").getExpression().toString());
             assertEquals(drawn.replaceAll("Timed\\w+ArcComponent", "X"), drawing(tab).replaceAll("Timed\\w+ArcComponent", "X"));
 
-            ok(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"inhibitor\"}]");
-            assertEquals(inExpression, String.valueOf(input(net, "voting", "no").getArcExpression()));
+            // an inhibitor arc of a colored net names one color, not a variable, as TAPAAL's arc editor and the engines have it
+            assertEquals("1'v", inExpression);
+            ToolResult refused = call(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"inhibitor\"}]");
+            assertTrue(refused.isError() && refused.text().contains("the arc's expression 1'v uses a variable, which an inhibitor arc cannot have"),
+                refused.text());
+            ok(tab, "[{\"op\": \"update\", \"target\": \"" + a + "\", \"kind\": \"inhibitor\", \"expression\": \"1'Voters1\"}]");
+            assertEquals("1'Voters1", String.valueOf(input(net, "voting", "no").getArcExpression()));
         });
     }
 }

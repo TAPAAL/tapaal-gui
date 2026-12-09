@@ -66,7 +66,8 @@ class GuideToolTest {
         String list = call(Map.of());
         assertTrue(list.startsWith("TAPAAL's guides (getGuide topic=<topic>):\n"), list);
         GuideTool.TOPICS.forEach((topic, about) -> assertTrue(list.contains("- " + topic + ": " + about + "\n"), list));
-        assertTrue(GuideTool.TOPICS.containsKey("layout") && GuideTool.TOPICS.containsKey("time") && GuideTool.TOPICS.containsKey("queries"));
+        assertTrue(GuideTool.TOPICS.containsKey("layout") && GuideTool.TOPICS.containsKey("time") && GuideTool.TOPICS.containsKey("queries")
+            && GuideTool.TOPICS.containsKey("colors"));
     }
 
     @Test
@@ -331,6 +332,135 @@ class GuideToolTest {
         assertTrue(eg.matches("(?s).*\\ntrace: \\w+ \\(none \\| some.*"), eg);
     }
 
+    /** A timed colored net with the guide's declarations (and Id, i from its patterns), a component Network and its places. */
+    private static pipe.gui.petrinet.PetriNetTab colorsNet() throws Exception {
+        pipe.gui.petrinet.PetriNetTab tab = net.tapaal.mcp.edit.TestTabs.load("cpn-packet.tapn");
+        callOn(tab, "editNet", "{\"operations\": ["
+            + "{\"op\": \"addColorType\", \"name\": \"Col\", \"colors\": [\"red\", \"green\", \"blue\"]},"
+            + "{\"op\": \"addColorType\", \"name\": \"Num\", \"range\": [1, 4]},"
+            + "{\"op\": \"addColorType\", \"name\": \"Pair\", \"product\": [\"Col\", \"Num\"]},"
+            + "{\"op\": \"addColorType\", \"name\": \"Id\", \"range\": [1, 5]},"
+            + "{\"op\": \"addVariable\", \"name\": \"x\", \"type\": \"Col\"},"
+            + "{\"op\": \"addVariable\", \"name\": \"y\", \"type\": \"Col\"},"
+            + "{\"op\": \"addVariable\", \"name\": \"n\", \"type\": \"Num\"},"
+            + "{\"op\": \"addVariable\", \"name\": \"i\", \"type\": \"Id\"},"
+            + "{\"op\": \"addComponent\", \"name\": \"Network\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"Network\", \"name\": \"Queue\", \"type\": \"Col\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"Network\", \"name\": \"Store\", \"type\": \"Pair\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"Network\", \"name\": \"Count\", \"type\": \"Num\"},"
+            + "{\"op\": \"addTransition\", \"component\": \"Network\", \"name\": \"Step\"}]}");
+        return tab;
+    }
+
+    /** Whether {@code text} parses as an arc expression (or "in -> out" of a transport arc) for one of the net's color types. */
+    private static boolean parsesAsExpression(String text, dk.aau.cs.model.tapn.TimedArcPetriNetNetwork network) {
+        for (dk.aau.cs.model.CPN.ColorType type : network.colorTypes()) {
+            try {
+                if (text.contains("->")) {
+                    String[] sides = text.split("->");
+                    dk.aau.cs.model.CPN.ArcExpressionParser.ArcExpressionParser.parseNumberOfExpression(sides[0].strip(), type, network);
+                    dk.aau.cs.model.CPN.ArcExpressionParser.ArcExpressionParser.parseNumberOfExpression(sides[1].strip(), type, network);
+                } else {
+                    dk.aau.cs.model.CPN.ArcExpressionParser.ArcExpressionParser.parse(text.replaceAll("@\\d+", ""), type, network);
+                }
+                return true;
+            } catch (Throwable refused) {
+                // the next type
+            }
+        }
+        return false;
+    }
+
+    private static boolean guardIsValid(String text, dk.aau.cs.model.tapn.TimedArcPetriNetNetwork network) {
+        try {
+            dk.aau.cs.model.CPN.GuardExpressionParser.GuardExpressionParser.parse(text, network).validateAndInferColorType();
+            return true;
+        } catch (Throwable refused) {
+            return false;
+        }
+    }
+
+    @Test
+    void theColorsGuidesExamplesParse() throws Exception {
+        String text = flat(call(Map.of("topic", "colors")));
+        pipe.gui.petrinet.PetriNetTab tab = colorsNet();
+        var network = tab.network();
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var quoted = java.util.regex.Pattern.compile("\"([^\"]*'[^\"]*)\"");
+        var guard = java.util.regex.Pattern.compile("(not|!)?\\(?[a-z][\\w+]* ?(==|!=|<=|>=|=|<|>) ?[\\w(].*");
+        List<String> expressions = new java.util.ArrayList<>(), guards = new java.util.ArrayList<>(), wrong = new java.util.ArrayList<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            boolean isWrong = text.substring(Math.max(0, span.start() - 8), span.start()).contains("Wrong:")
+                || text.substring(span.end(), Math.min(text.length(), span.end() + 12)).contains("is refused");
+            if (code.contains("...") || code.contains("number'") || code.endsWith("'") || code.startsWith("EF ")) continue;
+            List<String> candidates = new java.util.ArrayList<>();
+            var inner = quoted.matcher(code);
+            while (inner.find()) candidates.add(inner.group(1));
+            if (candidates.isEmpty() && !code.contains(":")) candidates.add(code);
+            for (String c : candidates) {
+                if (c.contains("'")) (isWrong ? wrong : expressions).add(c);
+                else if (guard.matcher(c).matches()) (isWrong ? wrong : guards).add(c);
+                else if (isWrong) wrong.add(c);
+            }
+        }
+        assertTrue(expressions.size() >= 25 && guards.size() >= 8 && wrong.size() >= 3, "the guide gives examples: " + expressions + " " + guards + " " + wrong);
+        for (String e : expressions) assertTrue(parsesAsExpression(e, network), "no color type takes the guide's expression " + e);
+        for (String g : guards) assertTrue(guardIsValid(g, network), "TAPAAL refuses the guide's guard " + g);
+        for (String w : wrong) {
+            if (w.contains("'")) continue; // a wrong use of a valid expression (an inhibitor arc's 3'red), checked by the rules test
+            assertFalse(guardIsValid(w, network) || parsesAsExpression(w, network), "TAPAAL takes the guide's wrong example " + w);
+        }
+        // its queries, and its markings with ages
+        callOn(tab, "editQueries", "{\"operations\": [{\"op\": \"add\", \"text\": \"EF Network.Queue.red >= 2\"}, "
+            + "{\"op\": \"add\", \"text\": \"EF Network.Store.(red, 3) >= 1\"}, {\"op\": \"add\", \"text\": \"EF Network.Queue >= 2\"}]}");
+        assertTrue(text.contains("`EF Network.Queue.red >= 2`, `EF Network.Store.(red, 3) >= 1`") && text.contains("`EF Network.Queue >= 2`"));
+        callOn(tab, "editNet", "{\"operations\": [{\"op\": \"update\", \"target\": \"Queue\", \"marking\": \"1'red@2 + 2'red + 1'blue\"}, "
+            + "{\"op\": \"update\", \"target\": \"Store\", \"marking\": \"1'(red, Num.all)\"}, {\"op\": \"update\", \"target\": \"Count\", \"marking\": \"3'2\"}]}");
+    }
+
+    /** The colors guide's rules, as editNet has them. */
+    @Test
+    void theColorsGuidesRulesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "colors")));
+        pipe.gui.petrinet.PetriNetTab tab = colorsNet();
+        // no weight on other arcs, a bare variable is no expression
+        assertTrue(refusal(tab, "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Queue\", \"to\": \"Step\", \"weight\": 2}")
+            .contains(net.tapaal.mcp.edit.EditNet.COLORED_WEIGHT));
+        assertTrue(text.contains("so `editNet` refuses `weight` on input, output and transport arcs"));
+        assertTrue(refusal(tab, "{\"op\": \"addArc\", \"kind\": \"input\", \"from\": \"Queue\", \"to\": \"Step\", \"expression\": \"x\"}")
+            .contains("is not valid for place Queue"));
+        // an inhibitor arc's 2'red is weight 2 and color red; an arc without an expression gets the first color
+        String added = callOn(tab, "editNet", "{\"operations\": [{\"op\": \"addArc\", \"kind\": \"inhibitor\", \"from\": \"Queue\", "
+            + "\"to\": \"Step\", \"expression\": \"2'red\"}, {\"op\": \"addArc\", \"kind\": \"output\", \"from\": \"Step\", \"to\": \"Count\"}]}");
+        assertTrue(added.contains("weight 2 expression 2'red"), added);
+        assertTrue(text.contains("`expression: \"2'red\"`: the transition is blocked while the place has 2 or more red tokens. `editNet` keeps this as weight 2"));
+        assertTrue(callOn(tab, "getComponent", "{\"component\": \"Network\"}").contains("Step -> Count  expr 1'1"));
+        assertTrue(text.contains("An arc added without one gets `1'` and the first color of the place's type"));
+        // a variable cannot take a color's name, nor range over a product
+        assertTrue(refusal(tab, "{\"op\": \"addVariable\", \"name\": \"red\", \"type\": \"Col\"}").contains("already the name of a color"));
+        assertTrue(text.contains("`addVariable` refuses the variable `red`"));
+        assertTrue(refusal(tab, "{\"op\": \"addVariable\", \"name\": \"p\", \"type\": \"Pair\"}").contains("product"));
+        assertTrue(text.contains("It cannot range over a product"));
+        // ranges may overlap
+        callOn(tab, "editNet", "{\"operations\": [{\"op\": \"addColorType\", \"name\": \"High\", \"range\": [3, 6]}]}");
+        // ++ and -- wrap around (the engines step in the declared order)
+        var num = tab.network().getColorTypeByName("Num");
+        assertEquals("1", num.successorTo(num.getColorByName("4"), 1).getColorName());
+        assertTrue(text.contains("`1--` is 4 in `Num`"));
+    }
+
+    /** The refusal of one editNet operation on {@code tab}. */
+    @SuppressWarnings("unchecked")
+    private static String refusal(pipe.gui.petrinet.PetriNetTab tab, String operation) throws Exception {
+        Map<String, Object> args = (Map<String, Object>) net.tapaal.mcp.json.Json.parse("{\"operations\": [" + operation + "]}");
+        return net.tapaal.mcp.edit.TestTabs.onEdt(() -> {
+            var result = ToolCatalog.build(net.tapaal.mcp.edit.TestTabs.workspace(tab)).get("editNet").handler().call(args);
+            assertTrue(result.isError(), result.text());
+            return result.text();
+        });
+    }
+
     private static String options(pipe.gui.petrinet.PetriNetTab tab, String query) throws Exception {
         return callOn(tab, "getQueryOptions", "{\"query\": \"" + query + "\"}");
     }
@@ -358,6 +488,7 @@ class GuideToolTest {
         assertTrue(instructions.contains("Before you build a net or change its layout, read getGuide topic=layout."), instructions);
         assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
         assertTrue(instructions.contains("Before you write or verify queries, read getGuide topic=queries."), instructions);
+        assertTrue(instructions.contains("Before you build or change a colored net, read getGuide topic=colors."), instructions);
         assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }

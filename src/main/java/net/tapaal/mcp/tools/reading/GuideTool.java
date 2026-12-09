@@ -32,6 +32,8 @@ public final class GuideTool {
             + "urgent transitions, timing patterns, and which engine verifies what");
         topics.put("queries", "how to write and verify queries: query kinds per net type, syntax, typical properties, "
             + "which engine and query kind to choose, which give traces, extra tokens, and reading results and traces");
+        topics.put("colors", "how to build colored nets: color types, variables, markings, arc expressions, inhibitor arcs, guards, "
+            + "bindings, patterns and common mistakes");
         TOPICS = java.util.Collections.unmodifiableMap(topics);
     }
 
@@ -39,7 +41,7 @@ public final class GuideTool {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
         return new Tool("getGuide", ReadingTools.GROUP,
             "Gives one of TAPAAL's guides for agents, as markdown: how TAPAAL users build and draw nets. Without topic, lists the "
-                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, and topic queries before you write or verify queries. Needs no open net.",
+                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, topic queries before you write or verify queries, and topic colors before you build or change a colored net. Needs no open net.",
             "{\"type\": \"object\", \"properties\": {\"topic\": {\"type\": \"string\", \"enum\": [" + topics + "], "
                 + "\"description\": \"The guide to read; leave out to list the topics.\"}}, \"additionalProperties\": false}",
             ThreadMark.ENGINE,

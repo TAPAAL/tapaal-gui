@@ -240,7 +240,8 @@ class EditNetLensTest {
         PetriNetTab tab = TestTabs.load("cpn-packet.tapn");
         TestTabs.runOnEdt(() -> {
             String text = oneStep(tab, "{\"operations\": [{\"op\": \"update\", \"target\": \"P3\", \"type\": \"packetType\", \"marking\": \"1'web\"}]}");
-            assertTrue(text.contains("P3: type dot -> packetType, marking empty -> 1'web."), text);
+            assertTrue(text.contains("P3: type dot -> packetType, output arc a20 (External -> P3) expression 1'dot -> 1'ssh "
+                + "(its place has a new color type), marking empty -> 1'web."), "it names the arc it rewrote: " + text);
             String summary = summary(tab);
             assertTrue(summary.contains("External -> P3  expr 1'ssh"), summary);
         });

@@ -199,7 +199,9 @@ public final class EditNet {
         + "updateColorType {name, newName?, colors|range|product?, position?}, deleteColorType {name}, addVariable {name, type}, "
         + "updateVariable {name, newName?, type?, position?}, deleteVariable {name} (deletes are refused while used); places take type "
         + "(color type) and marking like \"2'red + 1'blue\" (\"1'red@2\" gives an age, a whole number), transitions guard like \"x = red "
-        + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"). "
+        + "and y != blue\" (\"\" removes it), arcs expression like \"1'x + 2'red\" (transport: \"1'x -> 1'x\"); an arc's number of tokens is in its expression, so only "
+        + "inhibitor arcs take weight: their expression names one color (\"3'red\", which gives weight 3) or all colors (\"1'Type.all\"), "
+        + "and the weight is how many tokens of it inhibit. getGuide topic colors explains colored nets. "
         + "Timed colored nets also take per-color time constraints that override invariant/interval for those colors, each "
         + "call replacing the whole list ([] clears it): places colorInvariants [{color, invariant}], input and transport "
         + "arcs colorIntervals [{color, interval}]; color as getModel shows it, like \"red\" or \"(red, 2)\" for a product type. "
@@ -831,6 +833,9 @@ public final class EditNet {
         }
     }
 
+    public static final String COLORED_WEIGHT = "in a colored net an arc's number of tokens is in its expression, like \"2'red\" or \"2'dot\"; "
+        + "only inhibitor arcs have a weight, as in TAPAAL's arc editor (the engines would ignore it here).";
+
     private Weight weight(Map<?, ?> op) throws ToolException {
         Object value = op.get("weight");
         if (value instanceof Number n) {
@@ -1246,6 +1251,8 @@ public final class EditNet {
         }
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
         Weight weight = op.get("weight") == null ? null : weight(op);
+        boolean coloredInhibitor = tab.lens.isColored() && kind.equals("inhibitor");
+        if (tab.lens.isColored() && weight != null && !coloredInhibitor) throw new ToolException(COLORED_WEIGHT);
 
         Node from = node(fromRef, kind.equals("output") ? ElementResolver.Kind.TRANSITION : ElementResolver.Kind.PLACE);
         Node to = node(transport ? viaRef : toRef, kind.equals("output") ? ElementResolver.Kind.PLACE : ElementResolver.Kind.TRANSITION);
@@ -1272,14 +1279,21 @@ public final class EditNet {
             throw new ToolException(violation(result, sourceName, target));
         }
         arc = result.result;
-        if (interval != null || weight != null) {
+        if (interval != null || (weight != null && !coloredInhibitor)) {
             TimeInterval newInterval = interval != null ? interval : arc instanceof TimedInputArcComponent in ? in.getGuard() : null;
-            tx.record(arc.setGuardAndWeight(newInterval, weight != null ? weight : arc.getWeight()));
+            tx.record(arc.setGuardAndWeight(newInterval, weight != null && !coloredInhibitor ? weight : arc.getWeight()));
         }
         Object model = underlying(arc);
         newArcLabels.put(model, c);
         newArcOrder.add(model);
-        String expression = lensFields.arcExpression(op, model, arc);
+        String expression;
+        if (coloredInhibitor) {
+            expression = lensFields.coloredInhibitor(op, (TimedInhibitorArc) model, arc, weight, false).stream()
+                .anyMatch(change -> change.startsWith("expression ")) ? "set" : null;
+            weight = arc.getWeight().nameForSaving(true).equals("1") ? null : arc.getWeight();
+        } else {
+            expression = lensFields.arcExpression(op, model, arc);
+        }
         String colorIntervals = lensFields.colorIntervals(op, model, arc);
         defineAs(op, model, c, null);
         String details = (interval != null ? " " + interval : "") + (weight != null ? " weight " + weight.nameForSaving(true) : "")
@@ -1654,9 +1668,25 @@ public final class EditNet {
         }
         TimeInterval interval = op.get("interval") == null ? null : interval(string(op, "interval"));
         Weight weight = op.get("weight") == null ? null : weight(op);
+        boolean coloredInhibitor = tab.lens.isColored() && arc instanceof TimedInhibitorArc;
+        if (tab.lens.isColored() && weight != null && !coloredInhibitor) throw new ToolException(COLORED_WEIGHT);
         TimedOutputArcComponent object = arcObject(arc, ((TAPNElement) arc).model());
-        String expression = lensFields.arcExpression(op, arc, object);
-        if (expression != null) changes.add(expression);
+        if (coloredInhibitor) {
+            // an older arc whose expression is not one color can still be moved and relabelled
+            if (weight != null || op.get("expression") != null || arc != element) {
+                changes.addAll(lensFields.coloredInhibitor(op, (TimedInhibitorArc) arc, object, weight, arc != element));
+            }
+            weight = null;
+        } else {
+            String expression = lensFields.arcExpression(op, arc, object);
+            if (expression != null) changes.add(expression);
+            if (tab.lens.isColored() && arc != element && !object.getWeight().nameForSaving(true).equals("1")) {
+                // an inhibitor arc's weight, which a colored net's other arcs do not have
+                String old = object.getWeight().nameForSaving(true);
+                tx.record(object.setGuardAndWeight(object instanceof TimedInputArcComponent in ? in.getGuard() : null, new IntWeight(1)));
+                changes.add("weight " + old + " -> 1 (in a colored net only inhibitor arcs have a weight; this arc counts its tokens by its expression)");
+            }
+        }
         String colorIntervals = lensFields.colorIntervals(op, arc, object);
         if (colorIntervals != null) changes.add(colorIntervals);
         TimeInterval oldInterval = object instanceof TimedInputArcComponent in ? in.getGuard() : null;
@@ -1847,8 +1877,13 @@ public final class EditNet {
         TimedInputArcComponent in = input.result;
         TimedOutputArcComponent out = output.result;
         in.underlyingTimedInputArc().setUid(uid);
-        tx.record(in.setGuardAndWeight(arc.interval(), arc.getWeight()));
-        tx.record(out.setGuardAndWeight(null, arc.getWeight()));
+        // in a colored net only inhibitor arcs have a weight: both halves count their tokens by their expressions
+        Weight halves = tab.lens.isColored() ? new IntWeight(1) : arc.getWeight();
+        if (!halves.nameForSaving(true).equals(arc.getWeight().nameForSaving(true))) {
+            changes.add("weight " + arc.getWeight().nameForSaving(true) + " -> 1 on both arcs (in a colored net only inhibitor arcs have a weight)");
+        }
+        tx.record(in.setGuardAndWeight(arc.interval(), halves));
+        tx.record(out.setGuardAndWeight(null, halves));
         if (!colorIntervals.isEmpty()) execute(new SetColoredArcIntervalsCommand(in, in.getCtiList(), colorIntervals));
         if (tab.lens.isColored()) {
             execute(new SetArcExpressionCommand(in, in.getExpression(), arc.getInputExpression().deepCopy()));
