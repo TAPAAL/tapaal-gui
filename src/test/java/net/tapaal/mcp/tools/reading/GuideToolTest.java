@@ -508,6 +508,68 @@ class GuideToolTest {
         assertTrue(text.contains("**Resources (a clerk, a machine) cannot be in the initial marking.**"), text);
     }
 
+    /** The stochastic guide's queries, tools, topics, example nets and numbers are TAPAAL's. */
+    @Test
+    void theStochasticGuidesQueriesToolsTopicsExamplesAndNumbersAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "stochastic")));
+        var keysField = net.tapaal.mcp.edit.QueryOptionsTools.class.getDeclaredField("ALL_KEYS");
+        keysField.setAccessible(true);
+        @SuppressWarnings("unchecked") List<String> optionKeys = (List<String>) keysField.get(null);
+        var tools = ToolCatalog.build().all().stream().map(Tool::name).collect(java.util.stream.Collectors.toSet());
+        var examples = java.util.Arrays.stream(new java.io.File("src/main/resources/Example nets").list())
+            .map(f -> f.replace(".tapn", "")).collect(java.util.stream.Collectors.toSet());
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        List<String> queries = new java.util.ArrayList<>();
+        java.util.Set<String> named = new java.util.TreeSet<>(), nets = new java.util.TreeSet<>();
+        while (span.find()) {
+            String code = span.group(1).strip();
+            if (code.matches("[FG] \\w+\\.\\w+ .*")) queries.add(code);
+            else if (code.matches("[a-z]+[A-Z][A-Za-z]*") && !List.of("addTransition", "addConstant", "notSatisfied").contains(code)) {
+                assertTrue(tools.contains(code), "the guide names a tool TAPAAL does not have: " + code);
+                named.add(code);
+            } else if (code.matches("[a-z]+(-[a-z]+)+")) {
+                assertTrue(examples.contains(code), "the guide names an example net TAPAAL does not ship: " + code);
+                nets.add(code);
+            } else if (code.startsWith("smc.")) {
+                assertTrue(optionKeys.contains(code), "not a query option: " + code);
+            }
+        }
+        assertTrue(queries.size() >= 3, "the guide gives SMC queries: " + queries);
+        for (String q : queries) assertEquals("smc", acceptedBy(q), "the SMC parser takes " + q);
+        assertTrue(named.containsAll(List.of("newNet", "convertNet", "editNet", "editQueries", "setQueryOptions", "verifyQueries",
+            "getTrace", "startSimulation")), named.toString());
+        assertTrue(nets.containsAll(List.of("stochastic-consumer-producer", "fair-coin-from-unfair", "euler-number")), nets.toString());
+        assertTrue(text.contains("`fireflies`") && examples.contains("fireflies"), "fireflies, a name without a hyphen");
+        var topic = java.util.regex.Pattern.compile("topic=(\\w+)").matcher(text);
+        while (topic.find()) assertTrue(GuideTool.TOPICS.containsKey(topic.group(1)), topic.group(1));
+        // TAPAAL's defaults for a new SMC query and a new transition
+        var smc = dk.aau.cs.verification.SMCSettings.Default();
+        assertTrue(text.contains("an estimate with precision " + trim(smc.estimationIntervalWidth) + " and confidence "
+            + trim(smc.confidence) + ", a time bound of " + smc.timeBound + " and no step bound"), text);
+        assertEquals(Integer.MAX_VALUE, smc.stepBound);
+        assertEquals(1.0, ((dk.aau.cs.model.tapn.SMCConstantDistribution) dk.aau.cs.model.tapn.SMCDistribution.defaultDistribution()).value);
+        assertTrue(text.contains("**A new transition has the distribution constant 1**"), text);
+        assertEquals(0.0, ((dk.aau.cs.model.tapn.SMCConstantDistribution) dk.aau.cs.model.tapn.SMCDistribution.urgent()).value);
+        // the number of runs: ln(2 / (1 - confidence)) / (2 * precision^2), rounded up as verifydtapn does (738 and 18,445)
+        assertEquals(738, (int) Math.ceil(Math.log(2 / (1 - 0.95)) / (2 * 0.05 * 0.05)));
+        assertEquals(18445, (int) Math.ceil(Math.log(2 / (1 - 0.95)) / (2 * 0.01 * 0.01)));
+        assertTrue(text.contains("738 for precision 0.05 and confidence 0.95, 18,445 for precision 0.01"), text);
+        // the example nets' weights
+        String coin = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of("src/main/resources/Example nets/fair-coin-from-unfair.tapn")));
+        assertTrue(coin.contains("<constant name=\"headprob\" value=\"7\"/>") && coin.contains("<constant name=\"tailprob\" value=\"3\"/>"));
+        assertTrue(text.contains("`headprob` = 7 and `tailprob` = 3"), text);
+        // the run rules StochasticGuideEngineTest checks with verifydtapn
+        for (String rule : List.of("**A transition samples its delay when it becomes enabled**", "**Enabled transitions race:**",
+                "**A transition that is disabled before its delay ends forgets it**", "**A transition fires one at a time.**",
+                "**Weights only break ties:**", "**Invariants do not make a transition fire.**")) {
+            assertTrue(text.contains(rule), rule);
+        }
+    }
+
+    private static String trim(float f) {
+        return new java.math.BigDecimal(Float.toString(f)).stripTrailingZeros().toPlainString();
+    }
+
     /** The modelling guide's queries parse, the tools, topics and example nets it names exist. */
     @Test
     void theModellingGuidesQueriesToolsTopicsAndExamplesAreTapaals() throws Exception {

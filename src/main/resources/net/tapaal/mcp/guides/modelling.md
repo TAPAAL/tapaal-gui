@@ -32,7 +32,7 @@ Start with the simplest kind that can say what matters, and change with `convert
 - **Game:** some transitions belong to an environment the controller cannot choose (`controllable: false` on
   `addTransition` or `update`); a timed or untimed game net.
 - **Stochastic:** delays follow probability distributions and the question is "how likely" (SMC queries); a
-  stochastic net is timed and not a game.
+  stochastic net is timed and not a game (`getGuide topic=stochastic`).
 
 `newNet` creates an empty net with the flags `timed` (default true: give `timed: false` for an untimed net), `game`,
 `colored` and `stochastic`; `convertNet` opens a copy of the user's net as another kind in a new tab.

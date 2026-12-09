@@ -93,7 +93,8 @@ LTL (untimed, `category: "LTL"`) starts with `A` (every run) or `E` (some run), 
 - `A (Job.Waiting >= 1 U Job.Done >= 1)`: waiting holds until the job is done.
 
 SMC (stochastic nets): `F p` or `G p` only, like `F Store.Waste >= 5` or `G Buffer.Items <= 10`. No `PF`, `E`, `A` or
-time bounds in the text: set `smc.timeBound` and `smc.stepBound` with `setQueryOptions`.
+time bounds in the text: set `smc.timeBound` and `smc.stepBound` with `setQueryOptions`. Choosing the bound, the
+kind of SMC query and reading the estimate: `getGuide topic=stochastic`.
 
 ## 6. HyperLTL
 

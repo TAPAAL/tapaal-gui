@@ -39,6 +39,8 @@ public final class GuideTool {
             + "and components with shared places and transitions");
         topics.put("workflows", "how to build and analyse workflow nets: what TAPAAL accepts as one, soundness, strong soundness, "
             + "minimum and maximum duration, why nets fail them, resources, and reading analyzeWorkflow's answer");
+        topics.put("stochastic", "how stochastic nets run and are verified: delay distributions, races, weights, firing modes, "
+            + "SMC queries and their bounds, estimates, hypothesis tests and simulations, and reading and reporting probabilities");
         topics.put("debugging", "how to find why a net or a result is not what the user expects (unreachable goals, transitions that "
             + "never fire, deadlocks and time-locks, unbounded nets), and how to explain nets, results and traces to the user");
         TOPICS = java.util.Collections.unmodifiableMap(topics);
@@ -49,7 +51,7 @@ public final class GuideTool {
         + "tool, when the user asks why something happens or does not happen in the net, what is wrong with it, or what a "
         + "net, a result or a trace means; topic=modelling before you turn a description into a net or add behavior to one; topic=layout before you build a net or change its layout; topic=time before you "
         + "model timing (ages, intervals, invariants, urgency); topic=queries before you write or verify queries; "
-        + "topic=colors before you build or change a colored net; topic=workflows before you build or analyse a workflow net.";
+        + "topic=colors before you build or change a colored net; topic=workflows before you build or analyse a workflow net; topic=stochastic before you build or verify a stochastic net.";
 
     public static Tool tool() {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));

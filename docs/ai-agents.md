@@ -296,14 +296,17 @@ synchronisation, locks, resource pools, bounded buffers, channels, tests for pre
 monitors), the environment and initial marking, and what shared places and transitions mean. Topic `workflows` says how to build and analyse workflow nets: the shape TAPAAL accepts (one input and one output
 place, one initial token, resources created by the first transition and taken back by the last), soundness and
 strong soundness and why nets fail them, minimum and maximum duration, and reading `analyzeWorkflow`'s answer and
-traces. Topic `debugging` says how to find why a net or a
+traces. Topic `stochastic` says how stochastic nets run (a delay sampled when a transition becomes enabled, races,
+weights that break ties, firing one at a time, invariants that stop a run rather than force a firing), which
+distribution fits which description, how to bound and set up SMC queries (estimate, hypothesis test, simulation), and
+how to read and report a probability, including checking a 0 with `EF` on a timed copy. Topic `debugging` says how to find why a net or a
 result is not what the user expects (checking that the result is conclusive and the query means what the user means,
 reading traces, finding the first step an intended run cannot take, deadlocks including time-locks and dead tokens in
 timed nets, unbounded nets and slow runs), and how to explain nets, results and traces to the user with highlights and
 the simulator. The connection instructions tell every agent to read `layout` before it builds a net or changes its
 layout, `time` before it models timing, `queries` before it writes or verifies queries, `colors` before it builds or
 changes a colored net, `modelling` before it turns a description into a net, `workflows` before it builds or analyses a workflow
-net, and `debugging` first whenever the user asks why something happens or does not happen, what is wrong, or what a net,
+net, `stochastic` before it builds or verifies a stochastic net, and `debugging` first whenever the user asks why something happens or does not happen, what is wrong, or what a net,
 a result or a trace means.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
