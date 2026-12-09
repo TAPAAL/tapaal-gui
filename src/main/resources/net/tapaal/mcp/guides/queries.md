@@ -14,7 +14,9 @@ The rule of TAPAAL's author, for untimed nets:
 - **More complicated properties, for example with until: prefer LTL whenever LTL can express the property.** LTL
   verification gives a trace; CTL verification of anything other than a plain EF or AG does not.
 - Use CTL beyond EF and AG only for what LTL cannot say: nested path quantifiers such as `AG (EF Comp.Done >= 1)`
-  ("from every reachable marking, Done can still be reached"), or EX/AX.
+  ("from every reachable marking, Done can still be reached"), or EX/AX. When the user asks whether something
+  happens again, they usually mean it will, not that it can: that is LTL `A G F Comp.Done >= 1`, which also gives a
+  trace when it fails (often a starvation: the modelling guide, section 5). Ask when it is unclear.
 
 Which queries give a trace, as `getQueryOptions` shows it (`trace` is a choice, or fixed with the reason):
 

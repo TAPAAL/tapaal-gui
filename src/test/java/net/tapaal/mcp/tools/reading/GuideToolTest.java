@@ -484,7 +484,7 @@ class GuideToolTest {
         var examples = java.util.Arrays.stream(new java.io.File("src/main/resources/Example nets").list())
             .map(f -> f.replace(".tapn", "")).collect(java.util.stream.Collectors.toSet());
         var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
-        var query = java.util.regex.Pattern.compile("(EF|AG|EG|AF) .*(<=|>=|=|deadlock).*");
+        var query = java.util.regex.Pattern.compile("(EF|AG|EG|AF|[AE] [FG]) .*(<=|>=|=|deadlock).*");
         List<String> queries = new java.util.ArrayList<>();
         java.util.Set<String> named = new java.util.TreeSet<>(), nets = new java.util.TreeSet<>();
         while (span.find()) {
@@ -507,6 +507,13 @@ class GuideToolTest {
         // the blocks ModellingPatternsEngineTest checks with verifypn
         assertTrue(text.contains("`AG Mutex.CS_A + Mutex.CS_B <= 1`") && text.contains("`AG Buffer.Items <= 3`"), text);
         assertTrue(text.contains("A **shared transition** fires in every active component it appears in at the same moment"), text);
+        // "will happen again" is LTL with a trace, "can" is CTL without: ModellingPatternsEngineTest's starvation trace
+        assertTrue(text.contains("\"It will happen again\" is LTL, not CTL: `A G F Shop.Working1 = 1`"), text);
+        assertTrue(text.contains("Read `getGuide topic=queries` before you write the queries"), text);
+        for (String op : List.of("F", "G", "X", "U", "A", "E")) {
+            assertEquals(null, acceptedBy("A G F " + op + ".P = 1"), "an LTL query cannot name a component " + op);
+            assertTrue(text.contains("`" + op + "`"), "the guide warns about the name " + op);
+        }
     }
 
     /** The debugging guide's queries parse, the tools it names exist, and the topics it points to are TAPAAL's. */

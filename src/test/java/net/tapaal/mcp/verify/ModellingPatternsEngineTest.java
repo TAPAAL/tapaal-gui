@@ -1,6 +1,7 @@
 package net.tapaal.mcp.verify;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Tag;
@@ -127,5 +128,41 @@ class ModellingPatternsEngineTest {
         call("editQueries", "{\"operations\": [{\"op\": \"add\", \"name\": \"delivered\", \"text\": \"EF Receiver.Got = 1\"}]}");
         String results = verify("delivered");
         assertTrue(results.contains("\"delivered\": satisfied"), "the message crosses the shared place: " + results);
+    }
+
+    /**
+     * Two machines and one technician: CTL AG (EF Working1) ("machine 1 can always still work again") holds, while LTL
+     * A G F Working1 ("it will always work again") fails with a trace in which machine 2 gets the technician forever.
+     */
+    @Test
+    void canAlwaysAgainHoldsButWillAlwaysAgainFailsWithAStarvationTrace() throws Exception {
+        openEmptyUntimed();
+        StringBuilder ops = new StringBuilder("{\"op\": \"addComponent\", \"name\": \"Shop\"},"
+            + "{\"op\": \"addPlace\", \"component\": \"Shop\", \"name\": \"Technician\", \"tokens\": 1}");
+        for (String m : List.of("1", "2")) {
+            ops.append(",{\"op\": \"addPlace\", \"component\": \"Shop\", \"name\": \"Working").append(m).append("\", \"tokens\": 1}");
+            for (String p : List.of("Broken", "Repairing")) ops.append(",{\"op\": \"addPlace\", \"component\": \"Shop\", \"name\": \"").append(p).append(m).append("\"}");
+            for (String t : List.of("Breakdown", "StartRepair", "EndRepair")) ops.append(",{\"op\": \"addTransition\", \"component\": \"Shop\", \"name\": \"").append(t).append(m).append("\"}");
+            String[][] arcs = {{"input", "Working", "Breakdown"}, {"output", "Breakdown", "Broken"}, {"input", "Broken", "StartRepair"},
+                {"input", "Technician", "StartRepair"}, {"output", "StartRepair", "Repairing"}, {"input", "Repairing", "EndRepair"},
+                {"output", "EndRepair", "Working"}, {"output", "EndRepair", "Technician"}};
+            for (String[] a : arcs) {
+                String from = a[1].equals("Technician") ? "Shop.Technician" : "Shop." + a[1] + m;
+                String to = a[2].equals("Technician") ? "Shop.Technician" : "Shop." + a[2] + m;
+                ops.append(",{\"op\": \"addArc\", \"kind\": \"").append(a[0]).append("\", \"from\": \"").append(from).append("\", \"to\": \"").append(to).append("\"}");
+            }
+        }
+        call("editNet", "{\"operations\": [" + ops + "]}");
+        call("editQueries", "{\"operations\": ["
+            + "{\"op\": \"add\", \"name\": \"can\", \"text\": \"AG (EF Shop.Working1 = 1)\"},"
+            + "{\"op\": \"add\", \"name\": \"will\", \"category\": \"LTL\", \"text\": \"A G F Shop.Working1 = 1\"},"
+            + "{\"op\": \"add\", \"name\": \"response\", \"category\": \"LTL\", \"text\": \"A G (!(Shop.Broken1 = 1) or F (Shop.Working1 = 1))\"}]}");
+        call("setQueryOptions", "{\"query\": \"will\", \"options\": {\"trace\": \"some\"}}");
+        String results = verify("can", "will", "response");
+        assertTrue(results.contains("\"can\": satisfied"), results);
+        assertTrue(results.contains("\"will\": not satisfied"), "machine 2 can keep the technician busy forever: " + results);
+        assertTrue(results.contains("\"response\": not satisfied"), results);
+        String trace = call("getTrace", "{\"query\": \"will\"}");
+        assertTrue(trace.contains("loops back"), "the counterexample is an infinite run: " + trace);
     }
 }

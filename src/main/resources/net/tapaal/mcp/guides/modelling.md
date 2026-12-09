@@ -9,8 +9,8 @@ time, colors and queries have their own guides (`topic=time`, `topic=colors`, `t
 
 Read the description for four things, and write them down before you add any element:
 
-- **Who acts:** the processes, users, machines or roles. Each becomes a component (section 6), or, when there are
-  many alike ones, n tokens in one start place (section 3, "Many alike processes").
+- **Who acts:** the processes, users, machines or roles. Each becomes a component (section 6); for many alike ones
+  see section 3, "Many alike processes".
 - **States:** where each actor can be (idle, waiting, working, done). Each state is a place. A process is in a state
   when the place holds its token.
 - **Actions:** what moves an actor from one state to another (start, send, receive, release). Each action is a
@@ -79,8 +79,13 @@ them.
 - **Counting:** a place whose tokens count events (`Served`); a weighted arc takes or adds several at once
   (`weight: 3`; in a colored net the count is in the arc expression, like `3'dot`). A counter that only grows makes the net unbounded: bound it with a complementary place, like the
   bounded buffer, or count in a colored range type.
-- **Many alike processes:** instead of copying a process n times, put n tokens in its start place; each token is
-  one instance (`philosophers` uses colors to tell them apart). Copy a component only when the instances differ.
+- **Many alike processes:** choose by what the queries must tell apart:
+  - the queries do not name single instances ("at most 2 machines in repair"): one copy of the process with n tokens
+    in its start place, each token one instance;
+  - they do ("machine 1 is repaired again"), and there are two or three instances: one component per instance,
+    drawn alike, with shared places for what they share (a technician, a lock);
+  - they do, and there are more, or the instances only differ by an id: a colored net with one color per instance
+    (`philosophers`; `getGuide topic=colors`, "Identities").
 - **Monitor:** places that only record that something happened (`Error`, `Missed`, `Collision`) make a property a
   simple query: `AG Monitor.Error = 0`. They must not change the behavior, and must stay bounded: mark a monitor once (an output arc from a transition
   that fires once, or with a 1-token flag place as input), not on every repetition.
@@ -105,6 +110,12 @@ Build the net so the properties the user cares about are simple queries:
   `AG Mutex.CS_A + Mutex.CS_B <= 1`, "the order was delivered" is `EF Shop.Delivered = 1`.
 - A property about an event is easier with a monitor place (section 3) than with a combination of states.
 - Keep the net bounded where you can (complementary places, a fixed number of actors): every answer is then exact.
+- "It will happen again" is LTL, not CTL: `A G F Shop.Working1 = 1` says every run comes back to Working1 again and
+  again, and `A G (!(Shop.Broken1 = 1) or F (Shop.Working1 = 1))` that every breakdown is followed by work again. When
+  they fail, the trace shows why. CTL `AG (EF Shop.Working1 = 1)` says only that it can still happen, and gives no
+  trace. Nets have no fairness, so "will" often fails by starvation: with two machines and one technician, the
+  trace shows machine 2 getting the technician forever while machine 1 waits. Report that, and ask the user whether
+  the model should prevent it (a queue or turns) or whether "can" is what they meant.
 - After building, verify a simple reachability query for every important state (`EF Shop.Delivered >= 1`): a place
   that can never be marked is usually a modelling mistake (`getGuide topic=debugging`).
 
@@ -138,9 +149,11 @@ different parts, becomes several components. What sharing means:
 2. Build one actor at a time with `editNet` (one call per actor), each in its component, drawn as the layout guide
    says.
 3. Connect the actors with shared places and transitions.
-4. Run `checkSyntax`, then check that each important state is reachable and that nothing deadlocks unexpectedly,
-   by queries (`EF`, `AG !(deadlock)`) or a few `randomSteps` in the simulator.
-5. Add the user's properties as queries and verify them; explain the results (`getGuide topic=debugging`).
+4. Fix the problems each `editNet` answer ends with (`checkSyntax` checks the whole net again at the end), then
+   check that each important state is reachable and that nothing deadlocks unexpectedly, by queries (`EF`,
+   `AG !(deadlock)`) or a few `randomSteps` in the simulator.
+5. Read `getGuide topic=queries` before you write the queries (no `->`; LTL for "will happen again", section 5),
+   then add the user's properties as queries and verify them; explain the results (`getGuide topic=debugging`).
 
 ## 8. Common mistakes
 
@@ -148,7 +161,8 @@ different parts, becomes several components. What sharing means:
 - A flag place that gets two tokens: a place meant as yes/no (`Open`) must never receive a second token; pair it
   with its opposite (`Open` and `Closed`, exactly one token between them).
 - An unbounded net by accident: a transition without inputs, or a cycle that puts back more than it takes.
-- Copying a process n times where n tokens in one copy would do.
+- Copying a process n times where n tokens in one copy would do (section 3, "Many alike processes").
+- Naming a component or place like an LTL operator (`F`, `G`, `X`, `U`, `A`, `E`): an LTL query cannot name it.
 - A choice where parallel work was meant, or the other way round: a choice takes one token for one transition, a
   fork puts tokens in several places.
 - A self-loop in a timed net that should not restart the token's age (use a transport arc).
