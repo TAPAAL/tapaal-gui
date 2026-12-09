@@ -20,12 +20,15 @@ public enum AgentSetup {
         }
     },
     CODEX("Codex CLI", "codex",
-        "Run these commands in a terminal. Codex reads the token from TAPAAL_TOKEN, so set it in the shell you start "
-            + "codex from (for example in your shell profile):") {
+        "Add this server to ~/.codex/config.toml, replacing any [mcp_servers.tapaal] entry there (or first run: codex mcp "
+            + "remove tapaal), then start codex; /mcp shows whether it connected:") {
         @Override
         public String snippet(int port, String token) {
-            return "export TAPAAL_TOKEN=\"" + token + "\"\n"
-                + "codex mcp add tapaal --url " + url(port) + " --bearer-token-env-var TAPAAL_TOKEN";
+            // The token is in the header itself, not in an environment variable (--bearer-token-env-var), which the
+            // shell TAPAAL opens a terminal in and the agent in TAPAAL's chat panel would not have.
+            return "[mcp_servers.tapaal]\n"
+                + "url = \"" + url(port) + "\"\n"
+                + "http_headers = { Authorization = \"Bearer " + token + "\" }";
         }
     },
     GEMINI_CLI("Gemini CLI", "gemini",

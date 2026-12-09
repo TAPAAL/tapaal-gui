@@ -159,6 +159,9 @@ public final class AcpConnection {
     public static AcpConnection start(List<String> command, File folder, Handler handler, java.util.Collection<String> secrets)
         throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command).directory(folder);
+        // codex-acp skips a handed-over MCP server whose name the user's Codex config already has ("tapaal", from the
+        // Connect dialog's setup), leaving that entry, which lacks this conversation's path; this makes it use ours.
+        builder.environment().put("DISABLE_MCP_CONFIG_FILTERING", "true");
         AcpConnection connection = new AcpConnection(builder.start(), handler);
         for (String secret : secrets) connection.addSecret(secret);
         connection.startReaders();

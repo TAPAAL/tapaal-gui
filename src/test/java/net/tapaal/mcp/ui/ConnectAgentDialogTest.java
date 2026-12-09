@@ -29,8 +29,10 @@ class ConnectAgentDialogTest {
     @Test
     void everyAgentGetsItsOwnSetupWithTheUrlAndToken() throws Exception {
         assertEquals(ConnectAgentDialog.claudeCommand(7347, "abc"), AgentSetup.CLAUDE_CODE.snippet(7347, "abc"));
-        assertEquals("export TAPAAL_TOKEN=\"abc\"\n"
-            + "codex mcp add tapaal --url http://127.0.0.1:7347/mcp --bearer-token-env-var TAPAAL_TOKEN",
+        // The token is in the header, not in an environment variable that the agent's shell may lack.
+        assertEquals("[mcp_servers.tapaal]\n"
+            + "url = \"http://127.0.0.1:7347/mcp\"\n"
+            + "http_headers = { Authorization = \"Bearer abc\" }",
             AgentSetup.CODEX.snippet(7347, "abc"));
         assertTrue(AgentSetup.GEMINI_CLI.snippet(7347, "abc").contains("\"httpUrl\": \"http://127.0.0.1:7347/mcp\""));
         assertTrue(AgentSetup.CURSOR.snippet(7347, "abc").contains("\"mcpServers\""));

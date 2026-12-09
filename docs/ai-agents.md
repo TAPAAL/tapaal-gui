@@ -83,7 +83,7 @@ snippet with the current port and token. Press **Copy** and use it as described:
 | Agent | What the dialog asks you to do |
 |---|---|
 | Claude Code | Run the command once in a terminal. It connects Claude Code in every folder (`--scope user`). |
-| Codex CLI | Run the two commands. Codex reads the token from the `TAPAAL_TOKEN` environment variable, so set it in the shell you start `codex` from, for example in your shell profile. |
+| Codex CLI | Add the server to `~/.codex/config.toml`, replacing any `[mcp_servers.tapaal]` entry there (or run `codex mcp remove tapaal` first). `/mcp` in Codex shows whether it connected. |
 | Gemini CLI | Add the server to `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in a project). `/mcp` in Gemini shows whether it connected. |
 | Cursor | Add the server to `mcpServers` in `~/.cursor/mcp.json` (or `.cursor/mcp.json` in a project), then restart Cursor. |
 | VS Code | Add the server to `.vscode/mcp.json` in your workspace (or run *MCP: Open User Configuration*), then start it from the file or the MCP servers view. |
