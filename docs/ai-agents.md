@@ -283,9 +283,13 @@ The tool `getGuide` gives the agent TAPAAL's guides, written for agents, as mark
 users draw nets: the grid, spacing, common shapes, arcs, labels, and when to split a net into components connected by
 shared places and transitions. Topic `time` says how time works in timed-arc Petri nets: token ages, intervals and
 invariants and which to use when, transport and inhibitor arcs, urgent transitions and their restrictions, common
-timing patterns (deadline, timeout, periodic task, watchdog), and which engine verifies what. The connection
-instructions tell every agent to read `layout` before it builds a net or changes its layout, and `time` before it
-models timing.
+timing patterns (deadline, timeout, periodic task, watchdog), and which engine verifies what. Topic `queries` says
+how to write and verify queries: which query kinds (CTL, LTL, HyperLTL, SMC, games) fit which nets, their syntax,
+typical properties written correctly (deadlock freedom, mutual exclusion, reachability, liveness, boundedness,
+non-interference), the rule of thumb to write EF and AG as CTL and more complicated properties in LTL when it can
+express them (LTL gives a trace, CTL beyond EF and AG does not), the options for engines, traces and extra tokens, and
+how to read results and traces. The connection instructions tell every agent to read `layout` before it builds a net
+or changes its layout, `time` before it models timing, and `queries` before it writes or verifies queries.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
 A new topic needs a file and one line in `GuideTool.TOPICS`.

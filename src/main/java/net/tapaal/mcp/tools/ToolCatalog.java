@@ -198,7 +198,7 @@ public final class ToolCatalog {
             + "and no other element (check with getComponent format layout). Split a net that is too large for one screen, or made of "
             + "logically different parts, into several components connected by shared places and/or shared transitions "
             + "(share). Before you build a net or change its layout, read getGuide topic=layout. Before you model timing (ages, "
-            + "intervals, invariants, urgency), read getGuide topic=time. Editing answers end with layout warnings where a label "
+            + "intervals, invariants, urgency), read getGuide topic=time. Before you write or verify queries, read getGuide topic=queries. Editing answers end with layout warnings where a label "
             + "(a name, or an arc's weight, interval or expression) or an element is outside the canvas (left of or above its "
             + "edge, so not shown), a label overlaps an arc, an element or another label, or an annotation note is partly "
             + "outside the canvas or covers an element or a name label; fix them. improveLayout gives a first arrangement to refine. While TAPAAL shows a dialog (the user may be "

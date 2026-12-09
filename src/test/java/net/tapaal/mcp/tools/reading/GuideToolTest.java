@@ -66,7 +66,7 @@ class GuideToolTest {
         String list = call(Map.of());
         assertTrue(list.startsWith("TAPAAL's guides (getGuide topic=<topic>):\n"), list);
         GuideTool.TOPICS.forEach((topic, about) -> assertTrue(list.contains("- " + topic + ": " + about + "\n"), list));
-        assertTrue(GuideTool.TOPICS.containsKey("layout") && GuideTool.TOPICS.containsKey("time"));
+        assertTrue(GuideTool.TOPICS.containsKey("layout") && GuideTool.TOPICS.containsKey("time") && GuideTool.TOPICS.containsKey("queries"));
     }
 
     @Test
@@ -213,6 +213,139 @@ class GuideToolTest {
         }
     }
 
+    /**
+     * Every query and proposition written in the queries guide's code spans, parsed by TAPAAL's own query parsers; the
+     * examples marked "Wrong:" are refused by all of them (or, in HyperLTL, by TAPAAL's check of the quantifiers).
+     */
+    @Test
+    void theQueriesGuidesExamplesParse() throws Exception {
+        String text = flat(call(Map.of("topic", "queries")));
+        var span = java.util.regex.Pattern.compile("`([^`]+)`").matcher(text);
+        var hyper = java.util.regex.Pattern.compile("[AE] T\\d+ \\(.*");
+        var query = java.util.regex.Pattern.compile("(EF|AG|EG|AF|EX|AX|[AEFG]) .+");
+        var proposition = java.util.regex.Pattern.compile(".*\\w\\)? (<=|>=|!=|==|<|>|=) \\w.*");
+        List<String> right = new java.util.ArrayList<>(), wrong = new java.util.ArrayList<>(), props = new java.util.ArrayList<>();
+        int hyperCount = 0;
+        while (span.find()) {
+            String code = span.group(1).strip();
+            boolean isWrong = text.substring(Math.max(0, span.start() - 8), span.start()).contains("Wrong:");
+            if (hyper.matcher(code).matches() || query.matcher(code).matches()) {
+                if (hyper.matcher(code).matches()) hyperCount++;
+                (isWrong ? wrong : right).add(code);
+            } else if (proposition.matcher(code).matches()) {
+                props.add(code);
+            }
+        }
+        assertTrue(right.size() >= 20 && wrong.size() >= 2 && props.size() >= 4 && hyperCount >= 3,
+            "the guide gives examples: " + right + " " + wrong + " " + props);
+        for (String q : right) assertTrue(acceptedBy(q) != null, "no TAPAAL parser takes the guide's query " + q);
+        for (String q : wrong) assertEquals(null, acceptedBy(q), "TAPAAL takes the guide's wrong example " + q);
+        for (String p : props) {
+            assertTrue(acceptedBy("EF " + (p.startsWith("!") || p.startsWith("not") ? p : "(" + p + ")")) != null,
+                "no TAPAAL parser takes the guide's proposition " + p);
+        }
+    }
+
+    /** The parser that takes {@code query} ("ctl", "timed", "ltl", "hyper", "smc"), HyperLTL with TAPAAL's quantifier check, or null. */
+    private static String acceptedBy(String query) {
+        if (query.matches("[AE] T\\d+ \\(.*")) {
+            try {
+                var parsed = dk.aau.cs.TCTL.HyperLTLParsing.TAPAALHyperLTLQueryParser.parse(query);
+                return new dk.aau.cs.TCTL.visitors.HyperLTLTraceNameVisitor().getTraceContext(parsed).getResult() ? "hyper" : null;
+            } catch (Throwable e) {
+                return null;
+            }
+        }
+        Map<String, java.util.concurrent.Callable<Object>> parsers = new java.util.LinkedHashMap<>();
+        parsers.put("ctl", () -> dk.aau.cs.TCTL.CTLParsing.TAPAALCTLQueryParser.parse(query));
+        parsers.put("timed", () -> dk.aau.cs.TCTL.Parsing.TAPAALQueryParser.parse(query));
+        parsers.put("ltl", () -> dk.aau.cs.TCTL.LTLParsing.TAPAALLTLQueryParser.parse(query));
+        parsers.put("smc", () -> dk.aau.cs.TCTL.SMCParsing.TAPAALSMCQueryParser.parse(query));
+        for (var parser : parsers.entrySet()) {
+            try {
+                if (parser.getValue().call() != null) return parser.getKey();
+            } catch (Throwable refused) {
+                // the next parser
+            }
+        }
+        return null;
+    }
+
+    /** The queries guide's rules on syntax, engines, traces and extra tokens, as TAPAAL has them. */
+    @Test
+    void theQueriesGuidesRulesAreTapaals() throws Exception {
+        String text = flat(call(Map.of("topic", "queries")));
+        // no implication in any query kind
+        assertEquals(null, acceptedBy("EF (Sender.Buf >= 1 -> Sender.Ack = 1)"));
+        assertEquals(null, acceptedBy("A G (Sender.Buf >= 1 -> F Sender.Ack = 1)"));
+        assertEquals(null, acceptedBy("A T1 (A T2 (G (T1.Sender.Buf = 1 -> T2.Sender.Buf = 1)))"));
+        // a negation needs parentheses in CTL and timed queries
+        assertThrows(Throwable.class, () -> dk.aau.cs.TCTL.CTLParsing.TAPAALCTLQueryParser.parse("EF !deadlock"));
+        assertThrows(Throwable.class, () -> dk.aau.cs.TCTL.Parsing.TAPAALQueryParser.parse("EF !deadlock"));
+        // LTL reads deadlock as a transition's name
+        assertFalse(new dk.aau.cs.TCTL.visitors.HasDeadlockVisitor().hasDeadLock(
+            dk.aau.cs.TCTL.LTLParsing.TAPAALLTLQueryParser.parse("A G !(deadlock)")));
+        // HyperLTL: A and E do not alternate
+        var mixed = new dk.aau.cs.TCTL.visitors.HyperLTLTraceNameVisitor().getTraceContext(
+            dk.aau.cs.TCTL.HyperLTLParsing.TAPAALHyperLTLQueryParser.parse("A T1 (E T2 (G (T1.Low.Out = T2.Low.Out)))"));
+        assertTrue(!mixed.getResult() && mixed.hasAlternatingQuantifiers());
+        // engines: verifypn for untimed nets and untimed games, verifydtapn for SMC and timed games, verifytapn neither
+        String pn = ReductionOption.VerifyPN.name().toLowerCase(java.util.Locale.ROOT);
+        String dtapn = ReductionOption.VerifyDTAPN.name().toLowerCase(java.util.Locale.ROOT);
+        assertTrue(text.contains("| untimed | CTL (default), LTL, HyperLTL: `category` in `editQueries` | " + pn + ", the only one |"));
+        assertTrue(text.contains("| stochastic | SMC: `F` or `G` and a proposition | " + dtapn + ", the only one |"));
+        assertTrue(text.contains("| game, timed | `AG` and `AF`, no nesting | " + dtapn + " |"));
+        var verifypn = EngineSupportOptions.fromReductionOption(ReductionOption.VerifyPN);
+        var verifydtapn = EngineSupportOptions.fromReductionOption(ReductionOption.VerifyDTAPN);
+        var verifytapn = EngineSupportOptions.fromReductionOption(ReductionOption.VerifyTAPN);
+        assertTrue(verifypn.supports(EngineFeature.GAMES) && verifydtapn.supports(EngineFeature.GAMES) && !verifytapn.supports(EngineFeature.GAMES));
+        assertTrue(verifydtapn.supports(EngineFeature.SMC) && !verifytapn.supports(EngineFeature.SMC) && !verifypn.supports(EngineFeature.SMC));
+        assertFalse(verifytapn.supports(EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET), "verifytapn gives traces on the unfolded net");
+        assertTrue(verifypn.supports(EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET) && verifydtapn.supports(EngineFeature.UNFOLDED_TRACE_IN_ORIGINAL_NET));
+        // a new query's extra tokens
+        assertNear(text, "A new query gets", constant("net.tapaal.mcp.edit.NewQuery", "DEFAULT_CAPACITY"));
+        // which queries offer a trace, as getQueryOptions shows it
+        String reason = "only for EF and AG queries without nested quantifiers, and LTL queries";
+        assertTrue(text.contains("(\"" + reason + "\")"), "the guide quotes the reason");
+        pipe.gui.petrinet.PetriNetTab untimed = net.tapaal.mcp.edit.TestTabs.load("two-phase-locking.tapn");
+        String added = callOn(untimed, "editQueries", "{\"operations\": ["
+            + "{\"op\": \"add\", \"as\": \"ef\", \"text\": \"EF comp1.haveA = 1\"}, "
+            + "{\"op\": \"add\", \"as\": \"nested\", \"text\": \"AG (EF comp1.haveA = 1)\"}, "
+            + "{\"op\": \"add\", \"as\": \"until\", \"text\": \"E (comp1.haveA = 0 U comp1.haveA = 1)\"}, "
+            + "{\"op\": \"add\", \"as\": \"ltl\", \"category\": \"LTL\", \"text\": \"E (comp1.haveA = 0 U comp1.haveA = 1)\"}, "
+            + "{\"op\": \"add\", \"as\": \"hyper\", \"category\": \"HyperLTL\", \"text\": \"A T1 (A T2 (G (T1.comp1.haveA = T2.comp1.haveA)))\"}]}");
+        var ids = java.util.regex.Pattern.compile("Added query (q\\d+) ").matcher(added);
+        List<String> uids = new java.util.ArrayList<>();
+        while (ids.find()) uids.add(ids.group(1));
+        assertEquals(5, uids.size(), added);
+        assertTrue(options(untimed, uids.get(0)).contains("trace: none (none | some)"), "EF offers a trace");
+        assertTrue(options(untimed, uids.get(1)).contains("trace: none (fixed: " + reason + ")"), "nested CTL gives none");
+        assertTrue(options(untimed, uids.get(2)).contains("trace: none (fixed: " + reason + ")"), "CTL until gives none");
+        assertTrue(options(untimed, uids.get(3)).contains("trace: none (none | some)"), "LTL until offers a trace");
+        assertTrue(options(untimed, uids.get(4)).contains("trace: none (none | some)"), "HyperLTL offers a trace");
+        assertTrue(options(untimed, uids.get(4)).contains("search: dfs (fixed: HyperLTL queries use depth first search)"));
+        assertTrue(options(untimed, uids.get(0)).contains("capacity: 4 "), "a new query's extra tokens");
+        // a timed EG query offers a trace too
+        pipe.gui.petrinet.PetriNetTab timed = net.tapaal.mcp.edit.TestTabs.load("producer-consumer.tapn");
+        String eg = options(timed, "Avoid Garbage");
+        assertTrue(eg.matches("(?s).*\\ntrace: \\w+ \\(none \\| some.*"), eg);
+    }
+
+    private static String options(pipe.gui.petrinet.PetriNetTab tab, String query) throws Exception {
+        return callOn(tab, "getQueryOptions", "{\"query\": \"" + query + "\"}");
+    }
+
+    /** The answer of the tool {@code name} on {@code tab}; fails when it is an error. */
+    @SuppressWarnings("unchecked")
+    private static String callOn(pipe.gui.petrinet.PetriNetTab tab, String name, String json) throws Exception {
+        Map<String, Object> args = (Map<String, Object>) net.tapaal.mcp.json.Json.parse(json);
+        return net.tapaal.mcp.edit.TestTabs.onEdt(() -> {
+            var result = ToolCatalog.build(net.tapaal.mcp.edit.TestTabs.workspace(tab)).get(name).handler().call(args);
+            assertFalse(result.isError(), result.text());
+            return result.text();
+        });
+    }
+
     @Test
     void anUnknownTopicListsTheTopics() {
         ToolException e = assertThrows(ToolException.class, () -> call(Map.of("topic", "colours")));
@@ -224,6 +357,7 @@ class GuideToolTest {
         String instructions = ToolCatalog.instructions();
         assertTrue(instructions.contains("Before you build a net or change its layout, read getGuide topic=layout."), instructions);
         assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
+        assertTrue(instructions.contains("Before you write or verify queries, read getGuide topic=queries."), instructions);
         assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }
