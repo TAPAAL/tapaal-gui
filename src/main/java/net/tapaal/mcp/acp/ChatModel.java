@@ -176,6 +176,7 @@ public final class ChatModel {
         private final boolean other;
         private String answer;
         private String note;
+        private boolean sent;
 
         Question(String question, List<Choice> choices, boolean multiSelect, boolean other) {
             this.question = question;
@@ -207,6 +208,11 @@ public final class ChatModel {
          */
         public String note() {
             return note;
+        }
+
+        /** Whether the answer reached the agent: it then shows as the user's message, not on the card. */
+        public boolean sent() {
+            return sent;
         }
 
         /** Whether the question still takes an answer. */
@@ -366,7 +372,7 @@ public final class ChatModel {
                 if (out.length() > 0) out.append('\n');
                 out.append("(Question) ").append(text);
                 for (Choice c : q.choices) out.append("\n  - ").append(shown(c.label()));
-                if (q.answer != null) out.append("\nAnswer: ").append(shown(q.answer));
+                if (q.answer != null && !q.sent) out.append("\nAnswer: ").append(shown(q.answer));
                 if (q.note != null) out.append("\n(").append(q.note).append(')');
                 out.append('\n');
             } else if (item instanceof Note || item instanceof AuthRequest) {
@@ -441,6 +447,27 @@ public final class ChatModel {
     public void answered(Question q, String answer) {
         q.answer = answer;
         q.touch();
+        changed();
+    }
+
+    /**
+     * The answers reached the agent: each shows as the user's message, where it was sent in the conversation (after
+     * what the agent wrote after asking), and leaves the card. The messages go before {@code before} when it is given (a
+     * message typed meanwhile, sent after them in the same prompt), else last.
+     */
+    public void sent(List<Question> questions, Item before) {
+        int at = before == null ? -1 : items.indexOf(before);
+        for (Question q : questions) {
+            if (q.answer == null || q.sent) continue;
+            q.sent = true;
+            q.touch();
+            UserMessage m = new UserMessage("tapaal-prompt-" + (++prompts), q.answer);
+            if (at < 0) {
+                items.add(m);
+            } else {
+                items.add(at++, m);
+            }
+        }
         changed();
     }
 

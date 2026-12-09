@@ -139,6 +139,12 @@ class AgentChatPanelTest {
             assertTrue(all(panel, AbstractButton.class).stream().noneMatch(b -> b.getName() != null && b.getName().startsWith("choice:")),
                 "the buttons are gone once answered");
             assertTrue(q.answer() != null);
+            model.sent(List.of(q), null);
+            panel.refresh();
+            assertTrue(all(panel, JLabel.class).stream().noneMatch(l -> "Answered: Left to right".equals(l.getText())),
+                "once sent, the answer leaves the card");
+            assertTrue(all(panel, javax.swing.JEditorPane.class).stream().anyMatch(t -> t.getText().contains("Left to right")),
+                "and shows as the user's message");
 
             // a question closed with a note (its agent ended) shows the note and no buttons
             ChatModel.Question ended = model.addQuestion("Still there?", List.of(new ChatModel.Choice("Yes", ""), new ChatModel.Choice("No", "")), false, true);

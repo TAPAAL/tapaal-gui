@@ -67,6 +67,11 @@ class ChatModelTest {
         assertEquals("Top down", q.answer());
         assertTrue(model.openQuestions().isEmpty());
         assertEquals("(Question) Which •••• layout?\n  - Left to right\n  - Top down\nAnswer: Top down\n", model.asText());
+        model.sent(List.of(q), null);
+        assertTrue(q.sent());
+        assertEquals("(Question) Which •••• layout?\n  - Left to right\n  - Top down\n\nYou:\nTop down\n", model.asText(),
+            "once sent, the answer is the user's message");
+        model.clear();
         ChatModel.Question closed = model.addQuestion("Again?", List.of(new ChatModel.Choice("Y", ""), new ChatModel.Choice("N", "")), false, false);
         model.closed(closed, "Not answered: the agent ended.");
         assertFalse(closed.open());

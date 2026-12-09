@@ -143,6 +143,8 @@ public final class AcpSession {
     private List<AuthMethod> authMethods = List.of();
     private String sessionId;
     private String queuedPrompt;
+    /** The transcript's message for {@link #queuedPrompt}, once shown: answers sent with it go before it. */
+    private ChatModel.UserMessage queuedMessage;
     /** Answers to questions given while a turn ran: sent as the user's next message when the turn ends. */
     private String afterTurn;
     /** The questions whose answers {@link #afterTurn} holds. */
@@ -488,7 +490,7 @@ public final class AcpSession {
             replayed.clear();
             // A turn cut off when the conversation was left: its tool calls never finish.
             model.stopUnfinishedToolCalls();
-            if (queuedPrompt != null) model.addUserMessage(queuedPrompt); // typed meanwhile: after the history
+            if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt); // typed meanwhile: after the history
             String unasked = modes(result instanceof Map<?, ?> m ? m.get("modes") : null);
             if (unasked != null) {
                 switchToAsking(unasked, true, this::sessionReady);
@@ -528,7 +530,7 @@ public final class AcpSession {
                 + "for 30 days unless cleanupPeriodDays is raised); a new one starts."
             : "The conversation saved with " + load.savedWith() + " can't be reopened (" + reason + "); a new one starts.",
             mayHaveExpired ? reason : null);
-        if (queuedPrompt != null) model.addUserMessage(queuedPrompt); // a message typed meanwhile goes to the new one
+        if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt); // a message typed meanwhile goes to the new one
         newSession();
     }
 
@@ -613,7 +615,7 @@ public final class AcpSession {
             queuedPrompt = text;
             // While a conversation is being reopened, the message is shown after its history (or after the note that
             // it could not be reopened).
-            if (pendingLoad == null) model.addUserMessage(text);
+            if (pendingLoad == null) queuedMessage = model.addUserMessage(text);
             return true;
         }
         model.addUserMessage(text);
@@ -654,10 +656,10 @@ public final class AcpSession {
     }
 
     /**
-     * The user's answer to a question the agent asked with askUser: shown on its card, and sent to the agent as the
-     * user's next message ({@link #answerMessage}), which the transcript does not show again (the card shows the
-     * answer); while a turn runs (the agent usually still ends the turn in which it
-     * asked), it is sent when the turn ends.
+     * The user's answer to a question the agent asked with askUser: sent to the agent as the user's next message
+     * ({@link #answerMessage}), and shown as the user's message once sent ({@link ChatModel#sent}), so it follows
+     * whatever the agent wrote after asking; until then it shows on the card. While a turn runs (the agent usually
+     * still ends the turn in which it asked), it is sent when the turn ends.
      *
      * @param answer what the user chose or wrote, as shown on the card
      * @return whether it was taken: false for a question already answered, or when the agent cannot be reached
@@ -671,10 +673,12 @@ public final class AcpSession {
             answersAfterTurn.add(question);
             return true;
         }
-        return sendUnshown(message);
+        if (!sendUnshown(message)) return false;
+        model.sent(List.of(question), null);
+        return true;
     }
 
-    /** Sends a message as the user's, without adding it to the transcript; false when it cannot be sent now. */
+    /** Sends a message as the user's, without adding it to the transcript as it is; false when it cannot be sent now. */
     private boolean sendUnshown(String text) {
         if (turnRunning || connection == null || closing || !ready || sessionId == null) return false;
         sendPrompt(text);
@@ -692,7 +696,11 @@ public final class AcpSession {
         afterTurn = null;
         List<Question> answered = new ArrayList<>(answersAfterTurn);
         answersAfterTurn.clear();
-        if (!sendUnshown(message)) for (Question q : answered) model.closed(q, ANSWER_NOT_SENT);
+        if (sendUnshown(message)) {
+            model.sent(answered, null);
+        } else {
+            for (Question q : answered) model.closed(q, ANSWER_NOT_SENT);
+        }
     }
 
     /**
@@ -770,6 +778,7 @@ public final class AcpSession {
         if (turnRunning) cancel();
         turnRunning = false;
         queuedPrompt = null;
+        queuedMessage = null;
         afterTurn = null;
         answersAfterTurn.clear();
         pendingLoad = null;
@@ -794,6 +803,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        queuedMessage = null;
         endQuestions();
         pendingLoad = null;
         permissionRequests.clear();
@@ -888,8 +898,10 @@ public final class AcpSession {
             if (afterTurn != null) {
                 text = afterTurn + "\n\n" + text;
                 afterTurn = null;
+                model.sent(new ArrayList<>(answersAfterTurn), queuedMessage);
                 answersAfterTurn.clear();
             }
+            queuedMessage = null;
             sendPrompt(text);
         } else if (!turnRunning) {
             sendAnswersAfterTurn();
@@ -1121,6 +1133,7 @@ public final class AcpSession {
         resetSession();
         turnRunning = false;
         queuedPrompt = null;
+        queuedMessage = null;
         endQuestions();
         pendingLoad = null;
         model.setState(State.ERROR);

@@ -135,11 +135,14 @@ class AcpSessionTest {
     }
 
     private <T extends Item> List<T> items(Class<T> type) throws Exception {
-        return on(() -> {
-            List<T> found = new ArrayList<>();
-            for (Item i : model.items()) if (type.isInstance(i)) found.add(type.cast(i));
-            return found;
-        });
+        return on(() -> itemsHere(type));
+    }
+
+    /** {@link #items}, for code already on the events thread (inside {@link #on} or {@link #await}). */
+    private <T extends Item> List<T> itemsHere(Class<T> type) {
+        List<T> found = new ArrayList<>();
+        for (Item i : model.items()) if (type.isInstance(i)) found.add(type.cast(i));
+        return found;
     }
 
     /** The messages the fake agent received, parsed. */
@@ -876,7 +879,10 @@ class AcpSessionTest {
         await("the answer was sent", () -> promptTexts().size() == 1);
         assertEquals(List.of("Answer to \"Which layout?\": Top down"), promptTexts());
         assertEquals("Top down", on(q::answer));
-        assertTrue(items(ChatModel.UserMessage.class).isEmpty(), "the card shows the answer; no message repeats it: " + on(this::transcript));
+        await("the answer shows as the user's message", () -> itemsHere(ChatModel.UserMessage.class).size() == 1);
+        assertEquals("Top down", on(() -> model.text(itemsHere(ChatModel.UserMessage.class).get(0))), "the answer, not the message to the agent");
+        assertTrue(on(q::sent), "the card no longer shows it");
+        assertTrue(on(() -> model.items().indexOf(q) < model.items().indexOf(itemsHere(ChatModel.UserMessage.class).get(0))));
         assertTrue(on(() -> model.openQuestions().isEmpty()));
         awaitTurnEnd();
         assertFalse(on(() -> session.answer(q, "Left to right")), "a question is answered once");
@@ -903,7 +909,12 @@ class AcpSessionTest {
         });
         await("the answers were sent", () -> promptTexts().size() == 2);
         assertEquals("Answer to \"Which?\": B\nAnswer to \"And?\": \"C\", \"D\"", promptTexts().get(1), "both, in one message");
-        assertEquals(1, items(ChatModel.UserMessage.class).size(), "only the user's own message shows: " + on(this::transcript));
+        await("the answers show as the user's messages", () -> itemsHere(ChatModel.UserMessage.class).size() == 3);
+        List<ChatModel.UserMessage> messages = items(ChatModel.UserMessage.class);
+        assertEquals(List.of("Ask me", "B", "\"C\", \"D\""), on(() -> messages.stream().map(model::text).toList()));
+        // after the rest of the turn in which they were given (its permission card), as they were sent
+        assertTrue(on(() -> model.items().indexOf(messages.get(1)) > model.items().indexOf(itemsHere(ChatModel.Permission.class).get(0))),
+            on(this::transcript));
         assertNull(on(first::note));
     }
 
@@ -942,6 +953,8 @@ class AcpSessionTest {
         assertEquals(List.of("Answer to \"Which?\": A\n\nAnd now lay it out"), promptTexts(),
             "the answer first, then the message, in one prompt");
         assertNull(on(q::note));
+        assertEquals(List.of("A", "And now lay it out"), on(() -> itemsHere(ChatModel.UserMessage.class).stream().map(model::text).toList()),
+            "shown in the order sent");
     }
 
     @Test

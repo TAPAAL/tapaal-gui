@@ -721,7 +721,10 @@ final class AgentChatPanel extends JPanel {
             freshLookups();
         }
         List<Item> items = model.items();
-        if (items.size() < views.size() || !views.isEmpty() && views.get(0).item != items.get(0)) {
+        // Drawn again when an item was removed or put before others (an answer sent before a message typed meanwhile).
+        boolean same = items.size() >= views.size();
+        for (int i = 0; same && i < views.size(); i++) same = views.get(i).item == items.get(i);
+        if (!same) {
             transcript.removeAll();
             views.clear();
         }
@@ -1122,7 +1125,8 @@ final class AgentChatPanel extends JPanel {
             text.setText(model.text(question));
             content.removeAll();
             if (!question.open()) {
-                if (question.answer() != null) {
+                // Once sent, the answer shows as the user's message after the agent's words; until then, here.
+                if (question.answer() != null && !question.sent()) {
                     JLabel label = new JLabel("Answered: " + model.redact(question.answer()));
                     label.putClientProperty("html.disable", Boolean.TRUE);
                     content.add(left(label));
