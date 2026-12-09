@@ -89,7 +89,9 @@ the description asks for, with `distribution` in `editNet` (`addTransition` or `
   the queue. Bound the queue (a place of free slots, `getGuide topic=modelling`), or the runs grow without end and
   slow down.
 - Keep arc intervals `[0,inf)` unless the window is part of the description: an interval delays when the transition
-  becomes enabled, and the distribution's delay starts only then.
+  becomes enabled, and the distribution's delay starts only then. It does not shift a distribution: the interval
+  counts the token's age, so a token that has waited in a queue already fits it and the delay starts at once. Shift
+  only a token that is new when the transition can take it, such as a server's own token put back when it fires.
 
 ## 4. Queries
 
