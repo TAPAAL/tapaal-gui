@@ -814,9 +814,18 @@ public final class EditNet {
         if (!bound.matches("[0-9]+") && !bound.equals("inf") && !constants().containsConstantByName(bound)) {
             checkConstants(text.strip(), "invariant");
         }
+        // TimeInvariant.parse gives null for these two, which TAPAAL's place editor never offers and its loader refuses
+        if (m.group(1).equals("<") && bound.equals("0")) {
+            throw new ToolException("`" + text + "` is not an invariant: no age is below 0. Use `<= c` (c ≥ 0), `< c` (c ≥ 1), "
+                + "or `< inf` for none.");
+        }
+        if (m.group(1).equals("<=") && bound.equals("inf")) {
+            throw new ToolException("`" + text + "` is not an invariant: inf is never reached. Use `< inf` for none.");
+        }
         try {
             TimeInvariant invariant = TimeInvariant.parse(m.group(1) + " " + bound, constants());
-            return invariant == null ? TimeInvariant.LESS_THAN_INFINITY : invariant;
+            if (invariant == null) throw new IllegalArgumentException();
+            return invariant;
         } catch (RuntimeException e) {
             throw new ToolException("`" + text + "` is not a valid invariant; write it like \"<= 5\", \"< 3\", \"< inf\" or \"<= k\" with a constant k.");
         }

@@ -50,7 +50,7 @@ A place's `invariant` is an upper bound on the age of every token in it.
   the bound, time cannot pass until a transition takes it away.
 - So every place with an invariant needs a transition that can take its tokens before the bound. If none can, time
   stops there for good (the simulator's `delay` is refused and says how much time can pass).
-- There is no strict invariant at 0 and no closed one at inf; `editNet` reads both as `< inf`, no invariant.
+- There is no strict invariant at 0 and no closed one at inf; `editNet` refuses both.
 - Timed colored nets also take per-color invariants (`colorInvariants`).
 
 ## 4. Interval or invariant
