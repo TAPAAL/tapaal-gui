@@ -526,7 +526,8 @@ class GuideToolTest {
         assertTrue(instructions.contains("Before you model timing (ages, intervals, invariants, urgency), read getGuide topic=time."), instructions);
         assertTrue(instructions.contains("Before you write or verify queries, read getGuide topic=queries."), instructions);
         assertTrue(instructions.contains("Before you build or change a colored net, read getGuide topic=colors."), instructions);
-        assertTrue(instructions.contains("When a net or a result is not what the user expects, or before you explain one, read getGuide topic=debugging."), instructions);
+        assertTrue(instructions.contains("When the user asks why something happens or does not happen in the net, what is wrong with it, or what a net, a result or a "
+            + "trace means, first read getGuide topic=debugging, before any other tool."), instructions);
         assertTrue(instructions.contains("Split a net that is too large for one screen, or made of logically different parts"));
         assertTrue(instructions.contains("connected by shared places and/or shared transitions (share)"));
     }

@@ -296,7 +296,8 @@ reading traces, finding the first step an intended run cannot take, deadlocks in
 timed nets, unbounded nets and slow runs), and how to explain nets, results and traces to the user with highlights and
 the simulator. The connection instructions tell every agent to read `layout` before it builds a net or changes its
 layout, `time` before it models timing, `queries` before it writes or verifies queries, `colors` before it builds or
-changes a colored net, and `debugging` when a net or a result surprises it or before it explains one.
+changes a colored net, and `debugging` first whenever the user asks why something happens or does not happen, what is wrong, or what a net,
+a result or a trace means.
 
 The guides are plain files in TAPAAL's sources, `src/main/resources/net/tapaal/mcp/guides/<topic>.md` (UTF-8), packaged in TAPAAL's jar. To change what agents are told, edit the file and rebuild TAPAAL; no Java changes.
 A new topic needs a file and one line in `GuideTool.TOPICS`.

@@ -43,7 +43,7 @@ public final class GuideTool {
         String topics = TOPICS.keySet().stream().map(t -> "\"" + t + "\"").collect(Collectors.joining(", "));
         return new Tool("getGuide", ReadingTools.GROUP,
             "Gives one of TAPAAL's guides for agents, as markdown: how TAPAAL users build and draw nets. Without topic, lists the "
-                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, topic queries before you write or verify queries, topic colors before you build or change a colored net, and topic debugging when a net or result surprises you or before you explain one. Needs no open net.",
+                + "topics. Read topic layout before you build a net or change its layout, topic time before you model timing, topic queries before you write or verify queries, topic colors before you build or change a colored net, and topic debugging first whenever the user asks why something happens or does not happen, what is wrong, or what a net, a result or a trace means. Needs no open net.",
             "{\"type\": \"object\", \"properties\": {\"topic\": {\"type\": \"string\", \"enum\": [" + topics + "], "
                 + "\"description\": \"The guide to read; leave out to list the topics.\"}}, \"additionalProperties\": false}",
             ThreadMark.ENGINE,
