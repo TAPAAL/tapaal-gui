@@ -46,15 +46,16 @@ final class ConvertNet {
                 + "Stochastic queries become SMC queries and back. A stochastic net must be timed and not a game. The new "
                 + "tab is not saved; only the user can save it. Not an undo step: to take a conversion back, close the new tab with closeTab, which you may do only while nothing in "
                 + "the copy has changed since convertNet made it. In TAPAAL's chat panel the new tab gets a conversation of its own, you keep working on your net, "
-                + "and closeTab is not available.",
+                + "and closeTab is not available; give handover, the task its conversation starts on (e.g. adding queries).",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"timed\": {\"type\": \"boolean\", \"description\": \"Time semantics (timed-arc Petri net).\"}, "
                 + "\"game\": {\"type\": \"boolean\", \"description\": \"Game semantics (controllable and uncontrollable transitions).\"}, "
                 + "\"colored\": {\"type\": \"boolean\", \"description\": \"Colored tokens.\"}, "
-                + "\"stochastic\": {\"type\": \"boolean\", \"description\": \"Stochastic semantics (delay distributions).\"}"
+                + "\"stochastic\": {\"type\": \"boolean\", \"description\": \"Stochastic semantics (delay distributions).\"}, "
+                + WorkspaceTools.HANDOVER_PROPERTY
                 + "}, \"additionalProperties\": false}",
             ThreadMark.EDT,
-            args -> ToolResult.ok(convert(ws, args)));
+            args -> ToolResult.ok(WorkspaceTools.handingOver(args, () -> convert(ws, args))));
     }
 
     static String convert(Workspace ws, Map<String, Object> args) throws ToolException {

@@ -31,6 +31,23 @@ public final class ConversationTabs {
     /** The answer to a call of a conversation that has ended (a late or queued call after its tab closed). */
     public static final String ENDED = "This conversation has ended. The user can chat about a net in its own tab.";
 
+    /**
+     * Starts the conversation of {@code tab}, a net just opened by the chat conversation of the tab titled {@code from},
+     * on the task {@code text}; false when it could not. Set by the chat.
+     */
+    public static volatile HandOver handOver = (tab, from, text) -> false;
+
+    /** See {@link #handOver}. */
+    @FunctionalInterface
+    public interface HandOver {
+        boolean start(pipe.gui.petrinet.PetriNetTab tab, String from, String text);
+    }
+
+    /** Starts the conversation of {@code tab} on the task {@code text}, handed over by the conversation of {@code from}. */
+    public static boolean handOver(pipe.gui.petrinet.PetriNetTab tab, String from, String text) {
+        return handOver.start(tab, from, text);
+    }
+
     /** Starts tracking the conversation {@code key}, with no tab. */
     public static void register(String key) {
         ENTRIES.putIfAbsent(key, new Entry());

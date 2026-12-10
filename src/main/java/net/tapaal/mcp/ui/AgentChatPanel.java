@@ -711,6 +711,15 @@ final class AgentChatPanel extends JPanel {
     }
 
     /**
+     * Starts this conversation on a task handed over by another tab's conversation (which opened this net): sent as the
+     * first message, as if the user had typed it. Whether it was sent or queued until the agent is ready.
+     */
+    boolean handOver(String text) {
+        startIfNeeded(true);
+        return session.prompt(text);
+    }
+
+    /**
      * The stop symbol: a ring with a filled square inside, as tall as the text, in the label colour, red under the
      * mouse. Drawn, so that it looks the same in every look and takes little room.
      */

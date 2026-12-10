@@ -108,7 +108,7 @@ public final class ToolCatalog {
         "replaceComponent", "replaceModel", "improveLayout", "setQueryOptions", "importQueries", "undo", "redo", "verifyQueries",
         "stopVerification", "unfoldNet", "checkBoundedness", "analyzeWorkflow", "batchVerify", "startSimulation",
         "stopSimulation", "fire", "delay", "randomSteps", "goToStep", "importTrace", "highlight", "clearHighlights", "setView",
-        "openNet", "newNet", "selectTab", "closeTab", "convertNet", "mergeComponents");
+        "openNet", "newNet", "selectTab", "closeTab", "convertNet", "mergeComponents", "handOver");
 
     /** Of {@link #CHANGE_ONLY_TAPAAL}, the tools where a second call with the same arguments changes nothing more. */
     static final java.util.Set<String> IDEMPOTENT = java.util.Set.of("clearHighlights", "setView", "selectTab", "stopSimulation");

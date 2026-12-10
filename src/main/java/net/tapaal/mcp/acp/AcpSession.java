@@ -938,7 +938,10 @@ public final class AcpSession {
         + "/exit do not exist there. To leave, the user presses Close (or Escape, or types exit); Reset chat starts "
         + "over. TAPAAL's tools (the tapaal MCP server) act on the nets open in TAPAAL. Name elements by their names, "
         + "not by ids, which the user does not see; an element's name in bold (**Start**) is shown as a link that "
-        + "selects the element in the net.";
+        + "selects the element in the net. Each net tab has its own conversation, and you work only on your own net: a "
+        + "net you open, create, convert or merge opens in a new tab with a conversation of its own. To have work done "
+        + "on it (e.g. building a new net), give that tool handover, the whole task stated so that it stands alone (or call "
+        + "handOver with the tab afterwards).";
 
     private void resetSession() {
         sessionId = null;

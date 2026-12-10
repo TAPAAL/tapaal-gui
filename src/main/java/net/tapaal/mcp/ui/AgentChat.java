@@ -122,6 +122,7 @@ public final class AgentChat {
             PetriNetTab.openAgentConversation = instance::conversationToSave;
             PetriNetTab.agentConversationNotSaved = instance::conversationNotSaved;
             net.tapaal.mcp.explain.AskUser.chat = instance::ask;
+            ConversationTabs.handOver = instance::handOver;
         }
         return instance;
     }
@@ -240,6 +241,24 @@ public final class AgentChat {
         if (c == null || c.ending) return false;
         c.model.addQuestion(question, choices, multiSelect, other);
         return true;
+    }
+
+    /**
+     * The conversation of {@code tab}, a net the conversation of the tab titled {@code from} just opened, starts on the task
+     * {@code text}: its agent starts and gets the task as its first message, shown as handed over. False when the tab's
+     * conversation has begun already or its agent could not start.
+     */
+    boolean handOver(PetriNetTab tab, String from, String text) {
+        Conversation c = conversationOf(tab);
+        if (c == null) {
+            c = create();
+            ConversationTabs.adopt(c.key, tab);
+        } else if (c.session.isAlive() || chatted(c)) {
+            return false;
+        }
+        boolean started = c.panel.handOver("Handed over from the conversation of " + from + ":\n\n" + text);
+        updateBusy();
+        return started;
     }
 
     /** The conversation of {@code tab}, or null. */

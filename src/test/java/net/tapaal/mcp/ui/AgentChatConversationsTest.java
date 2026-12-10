@@ -612,4 +612,50 @@ class AgentChatConversationsTest {
             Preferences.getInstance().setAgentAcpCommand(AgentSetup.OTHER.name(), other);
         }
     }
+
+    /** The user's case: the agent made a new net for a task; the new tab's conversation starts on it at once. */
+    @Test
+    void aNetOpenedWithAHandoverStartsItsConversationOnTheTask() throws Exception {
+        Preferences prefs = Preferences.getInstance();
+        String chosen = prefs.getAgentClient();
+        String command = prefs.getAgentAcpCommand(AgentSetup.CLAUDE_CODE.name());
+        McpServerController endpoint = McpServerController.getInstance();
+        boolean endpointWasOn = endpoint.isRunning();
+        try {
+            if (!endpointWasOn) endpoint.start(0, "conversations-test-token", new ToolRegistry(), "");
+            prefs.setAgentClient(AgentSetup.CLAUDE_CODE.name());
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), "claude-test-acp");
+            handOverToTheNewTab();
+        } finally {
+            prefs.setAgentClient(chosen);
+            prefs.setAgentAcpCommand(AgentSetup.CLAUDE_CODE.name(), command);
+            if (!endpointWasOn) endpoint.stop();
+        }
+    }
+
+    private void handOverToTheNewTab() throws Exception {
+        PetriNetTab mine = TestTabs.load("intro-example.tapn");
+        PetriNetTab made = TestTabs.load("alternating-bit-protocol.tapn");
+        List<String> agent = fake("normal");
+        chat = chat((cmd, folder, handler, secrets) -> AcpConnection.start(agent, folder, handler, secrets));
+        select(mine);
+        TestTabs.runOnEdt(chat::show);
+        AgentChat.Conversation first = TestTabs.onEdt(chat::current);
+        select(made); // as newNet in a call of the first conversation: the new tab is selected
+        assertTrue(TestTabs.onEdt(() -> chat.handOver(made, "intro-example.tapn", "Build the colored net.")));
+        AgentChat.Conversation second = TestTabs.onEdt(() -> chat.conversationOf(made));
+        assertNotSame(first, second);
+        assertSame(second, TestTabs.onEdt(chat::current), "the chat shows the new tab's conversation");
+        await("the agent got the task", () -> !second.model.items().isEmpty() && second.session.sessionId() != null
+            && !second.session.isTurnRunning() && second.model.state() == ChatModel.State.READY);
+        TestTabs.runOnEdt(() -> {
+            ChatModel.Item message = second.model.items().get(0);
+            assertTrue(message instanceof ChatModel.UserMessage, second.model.items().toString());
+            assertEquals("Handed over from the conversation of intro-example.tapn:\n\nBuild the colored net.", second.model.text(message));
+            assertFalse(first.session.isAlive(), "the first conversation is not touched");
+            assertFalse(chat.handOver(made, "intro-example.tapn", "again"), "a conversation that has begun is not handed a task");
+        });
+        String received = Files.readString(logs.get(logs.size() - 1));
+        assertTrue(received.contains("Handed over from the conversation of intro-example.tapn:"), "the agent got it as the first message");
+    }
 }

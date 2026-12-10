@@ -42,6 +42,37 @@ public final class WorkspaceTools {
     public static final String GROUP = "workspace";
     static final String EXAMPLES = "Example nets/";
 
+    /**
+     * The handover property of the tools that open a net in a new tab (openNet, newNet, convertNet, mergeComponents):
+     * in TAPAAL's chat, where each tab has its own conversation, the task its conversation starts with.
+     */
+    static final String HANDOVER_PROPERTY = "\"handover\": {\"type\": \"string\", \"description\": \"Only in TAPAAL's chat, where "
+        + "each net tab has its own conversation and you cannot work on the new tab: the task for the new tab's conversation, "
+        + "which starts on it at once and knows nothing else of yours. Write it to stand alone: what to build or do and "
+        + "everything it needs (the design, names, queries, expected results). Elsewhere it is ignored and you work on the "
+        + "new net yourself.\"}";
+    /** The tabs chat conversations opened, each with the tab of the conversation that opened it (for handOver). */
+    private static final Map<PetriNetTab, PetriNetTab> OPENED_BY = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    /** The handover of the call being made, for {@link #open}; set by {@link #handingOver}. */
+    private static final ThreadLocal<String> HANDOVER = new ThreadLocal<>();
+
+    /** Runs {@code call} (a tool that opens a net in a new tab) with its handover argument, for {@link #open}. */
+    static String handingOver(Map<String, Object> args, java.util.concurrent.Callable<String> call) throws ToolException {
+        Object handover = args.get("handover");
+        if (handover != null && !(handover instanceof String)) throw new ToolException("handover must be text.");
+        String before = HANDOVER.get();
+        HANDOVER.set(handover == null || ((String) handover).isBlank() ? null : ((String) handover).strip());
+        try {
+            return call.call();
+        } catch (ToolException | RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        } finally {
+            HANDOVER.set(before);
+        }
+    }
+
     private WorkspaceTools() {}
 
     public static List<Tool> all(Workspace ws) {
@@ -53,7 +84,8 @@ public final class WorkspaceTools {
                     + "the net type and the getModel summary without elements.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"example\": {\"type\": \"string\", \"description\": \"Name of a shipped example net, with or without .tapn.\"}, "
-                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a .tapn, .xml or .pnml file.\"}"
+                    + "\"path\": {\"type\": \"string\", \"description\": \"Absolute path of a .tapn, .xml or .pnml file.\"}, "
+                    + HANDOVER_PROPERTY
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
                 args -> {
@@ -62,21 +94,24 @@ public final class WorkspaceTools {
                     if ((example == null) == (path == null)) {
                         throw new ToolException("Give either example (the name of a shipped example net) or path (an absolute file path).");
                     }
-                    return ToolResult.ok(example != null ? openExample(ws, example) : openFile(ws, path));
+                    return ToolResult.ok(handingOver(args, () -> example != null ? openExample(ws, example) : openFile(ws, path)));
                 }),
             new Tool("newNet", GROUP,
                 "Creates an empty net with one component in a new tab and selects it, like TAPAAL's File > New. The type "
-                    + "flags are those of the New dialog; stochastic needs timed and no game. Not an undo step.",
+                    + "flags are those of the New dialog; stochastic needs timed and no game. Not an undo step. In TAPAAL's chat "
+                    + "the new tab gets a conversation of its own and you keep working on your net: give handover, the task "
+                    + "its conversation starts on (e.g. building the net), or the new net stays empty.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"name\": {\"type\": \"string\", \"description\": \"Tab name; .tapn is added. Default: New Petri net N.\"}, "
                     + "\"timed\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Time semantics (timed-arc Petri net).\"}, "
                     + "\"game\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Game semantics (controllable and uncontrollable transitions).\"}, "
                     + "\"colored\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Colored tokens.\"}, "
-                    + "\"stochastic\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Stochastic semantics (delay distributions).\"}"
+                    + "\"stochastic\": {\"type\": \"boolean\", \"default\": false, \"description\": \"Stochastic semantics (delay distributions).\"}, "
+                    + HANDOVER_PROPERTY
                     + "}, \"additionalProperties\": false}",
                 ThreadMark.EDT,
-                args -> ToolResult.ok(newNet(ws, (String) args.get("name"), flag(args, "timed", true), flag(args, "game", false),
-                    flag(args, "colored", false), flag(args, "stochastic", false)))),
+                args -> ToolResult.ok(handingOver(args, () -> newNet(ws, (String) args.get("name"), flag(args, "timed", true),
+                    flag(args, "game", false), flag(args, "colored", false), flag(args, "stochastic", false))))),
             new Tool("selectTab", GROUP,
                 "Selects an open tab, as clicking it in TAPAAL's tab bar does, so the following calls act on its net. Give the "
                     + "tab's title as getContext lists it under \"Open tabs\" (.tapn may be left out). Not an undo step. Answers "
@@ -97,7 +132,18 @@ public final class WorkspaceTools {
                 ThreadMark.EDT,
                 args -> ToolResult.ok(closeTab(ws, (String) args.get("tab")))),
             ConvertNet.tool(ws),
-            MergeComponents.tool(ws)
+            MergeComponents.tool(ws),
+            new Tool("handOver", GROUP,
+                "Only in TAPAAL's chat: starts the conversation of a tab you opened (openNet, newNet, convertNet, "
+                    + "mergeComponents) on a task, when you did not give handover then. Each net tab has its own conversation "
+                    + "and you cannot work on that tab; its conversation starts on the task at once and knows nothing else "
+                    + "of yours, so state the whole task and everything it needs. Refused once that conversation has begun.",
+                "{\"type\": \"object\", \"properties\": {"
+                    + "\"tab\": {\"type\": \"string\", \"description\": \"Title of the tab you opened.\"}, "
+                    + "\"task\": {\"type\": \"string\", \"description\": \"The task, stated so that it stands alone.\"}"
+                    + "}, \"required\": [\"tab\", \"task\"], \"additionalProperties\": false}",
+                ThreadMark.EDT,
+                args -> ToolResult.ok(handOver(ws, (String) args.get("tab"), (String) args.get("task"))))
         );
     }
 
@@ -287,6 +333,29 @@ public final class WorkspaceTools {
         return answer(ws, tab, already ? "This tab was already selected." : "Selected this tab.", List.of());
     }
 
+    static String handOver(Workspace ws, String title, String task) throws ToolException {
+        PetriNetTab own = ws.ownTab();
+        if (own == null) {
+            throw new ToolException("handOver is only for TAPAAL's chat, where each tab has its own conversation; you work on "
+                + "every open net yourself (selectTab).");
+        }
+        if (title == null || title.isBlank()) throw new ToolException("Give tab, the title of the tab you opened.");
+        if (task == null || task.isBlank()) throw new ToolException("Give task, what that tab's conversation should do.");
+        PetriNetTab tab = tabTitled(ws, title);
+        if (tab == own) throw new ToolException(own.getTabTitle() + " is your own net; work on it yourself.");
+        if (OPENED_BY.get(tab) != own) {
+            throw new ToolException("You did not open " + tab.getTabTitle() + "; only a tab you opened can be handed a task. "
+                + "Ask the user to give it in that tab's chat.");
+        }
+        if (!net.tapaal.mcp.ui.ConversationTabs.handOver(tab, own.getTabTitle(), task.strip())) {
+            throw new ToolException("The conversation of " + tab.getTabTitle() + " has begun already (or could not start), so it "
+                + "takes no handover; give the user the task to paste into that tab's chat.");
+        }
+        return tab.getTabTitle() + "'s own conversation has started on your task and does that work there. You keep working "
+            + "on " + own.getTabTitle() + " and cannot follow or change what it does; tell the user the work goes on in "
+            + tab.getTabTitle() + "'s chat.";
+    }
+
     static String closeTab(Workspace ws, String title) throws ToolException {
         refuseInAChatConversation(ws);
         PetriNetTab tab = title == null || title.isBlank() ? ws.selectedTab() : tabTitled(ws, title);
@@ -336,14 +405,29 @@ public final class WorkspaceTools {
      */
     public static String open(Workspace ws, PetriNetTab tab, boolean sidePanelsAsPreferred) throws ToolException {
         PetriNetTab own = ws.ownTab();
+        String handover = HANDOVER.get();
         ws.open(tab, sidePanelsAsPreferred);
+        if (own != null) OPENED_BY.put(tab, own);
         if (own == null && net.tapaal.mcp.ui.ConversationTabs.isRegistered(OnEdt.conversation())
             && net.tapaal.mcp.ui.ConversationTabs.holdsSavedConversation(tab)) {
             // the chat's conversation of no net: the net reopens the conversation saved with it, in its own tab
             return tab.getTabTitle() + " was opened in a new tab, which is now shown with the conversation saved with it; "
                 + "the user continues there.";
         }
-        return own == null ? null : ownConversation(tab, own, true);
+        if (own == null) {
+            return handover == null ? null : "(No handover was needed: you work on the new net yourself.)";
+        }
+        if (handover == null) {
+            return ownConversation(tab, own, true) + " Its conversation has not started, and nothing of yours reaches it: to have "
+                + "work done there, call handOver with this tab and the whole task.";
+        }
+        if (!net.tapaal.mcp.ui.ConversationTabs.handOver(tab, own.getTabTitle(), handover)) {
+            return ownConversation(tab, own, true) + " TAPAAL could not start its conversation with your handover; give the user "
+                + "the task to paste into that tab's chat.";
+        }
+        return tab.getTabTitle() + " was opened in a new tab, which is now shown; its own conversation has started on your "
+            + "handover and does that work there. You keep working on " + own.getTabTitle() + " and cannot follow or change "
+            + "what it does; tell the user the work goes on in " + tab.getTabTitle() + "'s chat.";
     }
 
     /** That {@code tab} opened with a conversation of its own, shown or not, while the calling one keeps {@code own}. */

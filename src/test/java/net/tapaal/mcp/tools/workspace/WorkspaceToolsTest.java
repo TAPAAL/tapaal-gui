@@ -41,6 +41,13 @@ class WorkspaceToolsTest {
     static final class TabsWorkspace implements Workspace {
         final List<PetriNetTab> tabs = new ArrayList<>();
         int selected = -1;
+        /** The net of the chat conversation making the calls, or null for calls from no chat conversation. */
+        PetriNetTab own;
+
+        @Override
+        public PetriNetTab ownTab() {
+            return own;
+        }
 
         PetriNetTab tab() {
             return tabs.get(selected);
@@ -453,5 +460,45 @@ class WorkspaceToolsTest {
         ws.select(ws.tabs.get(0)); // the user selects the example again
         String after = call("getContext", Map.of());
         assertTrue(after.contains(ChangeTracker.CHANGES) && after.contains("selected tab changed from New Petri net 1.tapn to intro-example.tapn"), after);
+    }
+
+    @Test
+    void aChatConversationHandsTheNewNetOverToItsConversation() throws Exception {
+        call("openNet", Map.of("example", "intro-example"));
+        ws.own = ws.tab(); // the calls come from intro-example's chat conversation
+        List<String> handed = new ArrayList<>();
+        var before = net.tapaal.mcp.ui.ConversationTabs.handOver;
+        try {
+            net.tapaal.mcp.ui.ConversationTabs.handOver = (tab, from, text) -> handed.add(tab.getTabTitle() + " | " + from + " | " + text);
+            String answer = call("newNet", Map.of("name", "scalable", "timed", false, "colored", true,
+                "handover", " Build the colored net: ... "));
+            assertEquals(List.of("scalable.tapn | intro-example.tapn | Build the colored net: ..."), handed);
+            assertTrue(answer.contains("scalable.tapn was opened in a new tab, which is now shown; its own conversation has started "
+                + "on your handover and does that work there. You keep working on intro-example.tapn"), answer);
+
+            String without = call("newNet", Map.of("name", "plain"));
+            assertTrue(without.contains("Its conversation has not started, and nothing of yours reaches it: to have work done "
+                + "there, call handOver with this tab and the whole task."), without);
+            assertEquals(1, handed.size(), "no handover, nothing started");
+            // the agent forgot handover (or knew the tools from before it existed): handOver afterwards
+            String later = call("handOver", Map.of("tab", "plain", "task", "Build it now"));
+            assertEquals("plain.tapn | intro-example.tapn | Build it now", handed.get(1));
+            assertTrue(later.startsWith("plain.tapn's own conversation has started on your task"), later);
+            assertTrue(refusal("handOver", Map.of("tab", "intro-example", "task", "x")).contains("is your own net"));
+
+            net.tapaal.mcp.ui.ConversationTabs.handOver = (tab, from, text) -> false;
+            String failed = call("convertNet", Map.of("timed", false, "handover", "Add the queries"));
+            assertTrue(failed.contains("TAPAAL could not start its conversation with your handover; give the user the task"), failed);
+
+            net.tapaal.mcp.ui.ConversationTabs.handOver = (tab, from, text) -> false;
+            assertTrue(refusal("handOver", Map.of("tab", "plain", "task", "again")).contains("has begun already"));
+            ws.own = null; // a terminal agent or another MCP client: it works on the new net itself
+            assertTrue(refusal("handOver", Map.of("tab", "plain", "task", "x")).contains("only for TAPAAL's chat"));
+            String elsewhere = call("newNet", Map.of("name", "mine", "handover", "Build it"));
+            assertTrue(elsewhere.contains("(No handover was needed: you work on the new net yourself.)"), elsewhere);
+            assertTrue(refusal("newNet", Map.of("name", "bad", "handover", 3)).contains("handover must be text"));
+        } finally {
+            net.tapaal.mcp.ui.ConversationTabs.handOver = before;
+        }
     }
 }

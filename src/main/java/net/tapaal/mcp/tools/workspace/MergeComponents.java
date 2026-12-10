@@ -34,14 +34,15 @@ final class MergeComponents {
                 + "TAPAAL, the composed net has no queries. The new tab is not saved; only the user can save it. Not an undo "
                 + "step: to take it back, close the new tab with closeTab, which you may do only while nothing in it has "
                 + "changed since mergeComponents made it. In TAPAAL's chat panel the new tab gets a conversation of its own, you keep working on your net, "
-                + "and closeTab is not available.",
+                + "and closeTab is not available; give handover, the task its conversation starts on (e.g. adding queries).",
             "{\"type\": \"object\", \"properties\": {"
                 + "\"inlineConstants\": {\"type\": \"boolean\", \"default\": true, \"description\": \"Replace the constants by "
                 + "their values in the composed net; false keeps the constants. TAPAAL asks this when the net has constants "
-                + "(Yes is its default); without constants it does not matter.\"}"
+                + "(Yes is its default); without constants it does not matter.\"}, "
+                + WorkspaceTools.HANDOVER_PROPERTY
                 + "}, \"additionalProperties\": false}",
             ThreadMark.EDT,
-            args -> ToolResult.ok(merge(ws, args)));
+            args -> ToolResult.ok(WorkspaceTools.handingOver(args, () -> merge(ws, args))));
     }
 
     static String merge(Workspace ws, Map<String, Object> args) throws ToolException {
