@@ -2,6 +2,7 @@ package net.tapaal.gui.petrinet.undo;
 
 import net.tapaal.gui.petrinet.editor.SharedPlacesAndTransitionsPanel.SharedPlacesListModel;
 import dk.aau.cs.model.tapn.SharedPlace;
+import dk.aau.cs.verification.SMCSettings;
 import dk.aau.cs.verification.observations.Observation;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 
@@ -16,8 +17,11 @@ public class DeleteSharedPlaceCommand implements Command {
 	private final SharedPlacesListModel listModel;
 	private final Supplier<Iterable<TAPNQuery>> queries;
 	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
-	/** The SMC observation lists the delete changed, as they were before. */
-	private final Map<List<Observation>, List<Observation>> observationsBefore = new IdentityHashMap<>();
+	/**
+	 * The observations the delete removed, by the SMC settings they were in, each with its place in the list. Undo puts
+	 * them back in the list the settings hold then, which the query dialog may have replaced in between.
+	 */
+	private final Map<SMCSettings, List<Map.Entry<Integer, Observation>>> removedObservations = new IdentityHashMap<>();
 
 	/**
 	 * {@code queries} gives the queries of the tab: their lists of inclusion places lose the deleted place, and their
@@ -40,25 +44,35 @@ public class DeleteSharedPlaceCommand implements Command {
 	public void undo() {
 		listModel.addElement(place);
 		inclusion.restore();
-		observationsBefore.forEach((list, before) -> {
-			list.clear();
-			list.addAll(before);
+		removedObservations.forEach((settings, removed) -> {
+			List<Observation> list = settings.getObservations();
+			if (list == null) {
+				list = new ArrayList<>();
+				settings.setObservations(list);
+			}
+			for (Map.Entry<Integer, Observation> entry : removed) { // in increasing places, so each goes back where it was
+				if (list.stream().noneMatch(o -> o == entry.getValue())) list.add(Math.min(entry.getKey(), list.size()), entry.getValue());
+			}
 		});
-		observationsBefore.clear();
+		removedObservations.clear();
 	}
 
 	private void removeObservations() {
-		observationsBefore.clear();
+		removedObservations.clear();
 		Iterable<TAPNQuery> current = InclusionPlacesChange.current(queries);
 		if (current == null) return;
 		for (TAPNQuery query : current) {
-			if (query.getSmcSettings() == null) continue;
-			List<Observation> observations = query.getSmcSettings().getObservations();
-			if (observations == null || observationsBefore.containsKey(observations)) continue;
-			List<Observation> before = new ArrayList<>(observations);
-			if (observations.removeIf(o -> o.getExpression() != null && o.getExpression().containsPlace(place))) {
-				observationsBefore.put(observations, before);
+			SMCSettings settings = query.getSmcSettings();
+			if (settings == null || settings.getObservations() == null || removedObservations.containsKey(settings)) continue;
+			List<Observation> observations = settings.getObservations();
+			List<Map.Entry<Integer, Observation>> removed = new ArrayList<>();
+			for (int i = 0; i < observations.size(); i++) {
+				Observation o = observations.get(i);
+				if (o.getExpression() != null && o.getExpression().containsPlace(place)) removed.add(Map.entry(i, o));
 			}
+			if (removed.isEmpty()) continue;
+			observations.removeIf(o -> removed.stream().anyMatch(e -> e.getValue() == o));
+			removedObservations.put(settings, removed);
 		}
 	}
 }

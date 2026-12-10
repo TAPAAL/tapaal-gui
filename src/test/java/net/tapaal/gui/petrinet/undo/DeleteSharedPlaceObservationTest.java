@@ -66,6 +66,12 @@ class DeleteSharedPlaceObservationTest {
             assertEquals(count, query.getSmcSettings().getObservations().size());
             tab.getUndoManager().redo();
             assertFalse(watches(query, "stored"), "redo removes it again");
+
+            // the query dialog gives the query a new list of observations; undo puts the observation in that one
+            query.getSmcSettings().setObservations(new ArrayList<>(query.getSmcSettings().getObservations()));
+            tab.getUndoManager().undo();
+            assertTrue(watches(query, "stored"), "undo gives the observation back, also after the list was replaced");
+            assertEquals(count, query.getSmcSettings().getObservations().size());
         });
     }
 }
