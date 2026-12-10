@@ -2,7 +2,7 @@ package dk.aau.cs.verification.VerifyTAPN;
 
 import dk.aau.cs.util.TempFiles;
 
-public class ExportedVerifyTAPNModel {
+public class ExportedVerifyTAPNModel implements AutoCloseable {
 	private final String queryFile;
 	private final String modelFile;
 
@@ -20,7 +20,8 @@ public class ExportedVerifyTAPNModel {
 	}
 
 	/** Deletes the model and query files, once the engine is done with them. */
-	public void deleteFiles() {
+	@Override
+	public void close() {
 		TempFiles.delete(modelFile, queryFile);
 	}
 }

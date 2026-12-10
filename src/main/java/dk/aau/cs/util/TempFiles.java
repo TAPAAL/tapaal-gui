@@ -26,6 +26,24 @@ public final class TempFiles {
         }
     }
 
+    /** Deletes the files at these paths when closed: for try-with-resources around an engine run. */
+    public static Deleting deleting(String... paths) {
+        return new Deleting(paths);
+    }
+
+    public static final class Deleting implements AutoCloseable {
+        private final String[] paths;
+
+        private Deleting(String[] paths) {
+            this.paths = paths;
+        }
+
+        @Override
+        public void close() {
+            delete(paths);
+        }
+    }
+
     /** Deletes these files; a null file is skipped. */
     public static void delete(File... files) {
         for (File file : files) {

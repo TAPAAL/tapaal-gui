@@ -270,10 +270,8 @@ public class Verifyta implements ModelChecker {
 			messenger.displayErrorMessage("There was an error exporting the model");
 		}
 
-		try {
+		try (exportedModel) {
 			return verify(options, model.value1(), exportedModel, query);
-		} finally {
-			if (exportedModel != null) exportedModel.deleteFiles();
 		}
 	}
 

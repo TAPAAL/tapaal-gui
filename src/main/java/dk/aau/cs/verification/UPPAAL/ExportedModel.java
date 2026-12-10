@@ -3,7 +3,7 @@ package dk.aau.cs.verification.UPPAAL;
 import dk.aau.cs.translations.TranslationNamingScheme;
 import dk.aau.cs.util.TempFiles;
 
-public class ExportedModel {
+public class ExportedModel implements AutoCloseable {
 
 	private final String queryFile;
 	private final String modelFile;
@@ -29,7 +29,8 @@ public class ExportedModel {
 	}
 
 	/** Deletes the model and query files, once the engine is done with them. */
-	public void deleteFiles() {
+	@Override
+	public void close() {
 		TempFiles.delete(modelFile, queryFile);
 	}
 }

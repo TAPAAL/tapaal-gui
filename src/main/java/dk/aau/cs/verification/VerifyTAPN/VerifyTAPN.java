@@ -241,14 +241,9 @@ public class VerifyTAPN implements ModelChecker {
             return null;
         }
        
-		// the unfolded net and queries the engine writes, read below for a trace
-		String unfoldedModel = options.unfoldedModelPath();
-		String unfoldedQueries = options.unfoldedQueriesPath();
-		try {
+		// also the unfolded net and queries the engine writes, read for a trace
+		try (exportedModel; TempFiles.Deleting unfolded = TempFiles.deleting(options.unfoldedModelPath(), options.unfoldedQueriesPath())) {
 			return verify(options, model, exportedModel, query, dataLayerQuery, lens);
-		} finally {
-			if (exportedModel != null) exportedModel.deleteFiles();
-			TempFiles.delete(unfoldedModel, unfoldedQueries);
 		}
 	}
 
@@ -267,10 +262,8 @@ public class VerifyTAPN implements ModelChecker {
             messenger.displayErrorMessage("There was an error exporting the model");
         }
 
-        try {
+        try (exportedModel) {
             return verifyManually(options, model, exportedModel, query);
-        } finally {
-            if (exportedModel != null) exportedModel.deleteFiles();
         }
     }
 
