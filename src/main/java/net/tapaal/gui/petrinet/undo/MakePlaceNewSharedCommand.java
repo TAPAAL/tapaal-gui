@@ -1,9 +1,7 @@
 package net.tapaal.gui.petrinet.undo;
 
 import java.util.Hashtable;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
@@ -22,8 +20,6 @@ import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.util.Require;
-import dk.aau.cs.verification.observations.Observation;
-import dk.aau.cs.verification.observations.expressions.ObsExpression;
 
 public class MakePlaceNewSharedCommand implements Command {
 	private final String newSharedName;
@@ -38,7 +34,7 @@ public class MakePlaceNewSharedCommand implements Command {
 	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
 	 * so the query copies kept for undo do not hold the old observations.
 	 */
-	private final Map<Observation, ObsExpression> oldObservations = new IdentityHashMap<>();
+	private final ObservationsChange observations = new ObservationsChange();
 	private final SharedPlacesAndTransitionsPanel sharedPanel;
 	private SharedPlace sharedPlace;
 	private final boolean multiShare;
@@ -137,12 +133,8 @@ public class MakePlaceNewSharedCommand implements Command {
 			BooleanResult isQueryAffected = new BooleanResult(false);
 			query.getProperty().accept(visitor, isQueryAffected);
 
-			for (Observation obs : query.getSmcSettings().getObservations()) {
-				ObsExpression watched = obs.getExpression() == null ? null : obs.getExpression().deepCopy(); // replacePlace may change it in place
-				if (obs.replacePlace(toReplace, replacement, tapn)) {
-					isQueryAffected.setResult(true);
-					oldObservations.putIfAbsent(obs, watched);
-				}
+			if (observations.replacePlace(query, toReplace, replacement, tapn)) {
+				isQueryAffected.setResult(true);
 			}
 			
 			if (isQueryAffected.result()) {
@@ -158,7 +150,6 @@ public class MakePlaceNewSharedCommand implements Command {
 		}
 		
 		newQueryToOldQueryMapping.clear();
-		oldObservations.forEach(Observation::setExpression);
-		oldObservations.clear();
+		observations.restore();
 	}
 }
