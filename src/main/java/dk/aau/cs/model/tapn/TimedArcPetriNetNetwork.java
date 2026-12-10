@@ -959,6 +959,16 @@ public class TimedArcPetriNetNetwork {
         return null;
     }
 
+    /** The color of the variable's type with this name. The name alone is ambiguous when two types share
+     *  color names, as integer ranges 1..20 and 1..3 do; then the first type would win. */
+    public Color getColorOfVariable(Variable variable, String name) {
+        if (variable != null && variable.getColorType() != null) {
+            Color color = variable.getColorType().getColorByName(name);
+            if (color != null) return color;
+        }
+        return getColorByName(name);
+    }
+
     public Color getProductColorByConstituents(Vector<Color> constituents) {
         for (ColorType ct : colorTypes) {
             if (ct.isProductColorType()) {

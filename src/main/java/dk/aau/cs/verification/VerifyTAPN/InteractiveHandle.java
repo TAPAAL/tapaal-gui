@@ -329,7 +329,7 @@ public class InteractiveHandle {
                     var colorName = colorElement.getTextContent();
 
                     var variable = network.getVariableById(variableId);
-                    var color = network.getColorByName(colorName);
+                    var color = network.getColorOfVariable(variable, colorName);
 
                     singleBinding.put(variable, color);
                 }
