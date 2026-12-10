@@ -225,9 +225,11 @@ public final class SimulatingTools {
      * trace (all of a HyperLTL query's traces). In TAPAAL's chat the new tab has a conversation of its own, and the
      * calling one keeps its net. Refused when the unfolded net is not kept (an older run) or too large to draw.
      */
-    /** Where traceNet is set: the query's options, or a check's own options. */
-    private static String traceNetWhere(QueryOutcome outcome) {
-        return net.tapaal.mcp.edit.CheckQueries.isCheckName(outcome.queryUid()) ? "in the check's options" : "set with setQueryOptions";
+    /** How to verify again so that the trace plays in the original net: a query's options, or a check's own options. */
+    private static String againOnOriginal(QueryOutcome outcome) {
+        return net.tapaal.mcp.edit.CheckQueries.isCheckName(outcome.queryUid())
+            ? "verify the check again with traceNet original in its options (checks of verifyQueries)"
+            : "set traceNet to original with setQueryOptions and verify " + outcome.queryUid() + " again";
     }
 
     private static String showOnUnfoldedNet(Workspace workspace, PetriNetTab own, QueryOutcome outcome, String traceName) throws ToolException {
@@ -235,14 +237,13 @@ public final class SimulatingTools {
         QueryOutcome.UnfoldedNet unfolded = outcome.unfolded();
         if (unfolded == null) {
             throw new ToolException("The trace of " + of + " was made on the unfolded net, which TAPAAL did not keep; "
-                + TraceMapper.again(outcome) + ", or with traceNet original " + traceNetWhere(outcome) + ", so that the trace plays "
-                + "in this net.");
+                + TraceMapper.again(outcome) + ", or " + againOnOriginal(outcome) + ", so that the trace plays in this net.");
         }
         PetriNetTab tab = unfolded.tab();
         if (!tab.network().paintNet()) {
             throw new ToolException("The trace of " + of + " was made on the unfolded net, which is too large for TAPAAL to draw, "
-                + "so its simulator cannot show it (TAPAAL says so too). Read it with getTrace, or " + TraceMapper.again(outcome)
-                + " with traceNet original " + traceNetWhere(outcome) + ", so that it plays in this net.");
+                + "so its simulator cannot show it (TAPAAL says so too). Read it with getTrace, or "
+                + againOnOriginal(outcome) + ", so that it plays in this net.");
         }
         if (workspace.allTabs().contains(tab)) {
             throw new ToolException("The unfolded net with the trace of " + of + " is open already, in tab " + tab.getTabTitle()
