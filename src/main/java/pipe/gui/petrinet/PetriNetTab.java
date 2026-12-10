@@ -3005,6 +3005,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         private void timedTranstionMouseWheelWithShift(TimedTransitionComponent p, MouseWheelEvent e) {
             if (p.isSelected()) {
+                // Trackpads send many events with less than one wheel step; those must not become (empty) undo steps.
+                if (e.getWheelRotation() == 0) return;
                 int rotation;
                 if (e.getWheelRotation() < 0) {
                     rotation = -e.getWheelRotation() * 135;
@@ -3022,6 +3024,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             //If the net is colored we do nothing
             if(!lens.isColored()) {
                 if (p.isSelected()) {
+                    // Less than one wheel step (trackpads) adds or removes nothing.
+                    if (e.getWheelRotation() == 0) return;
                     if (e.getWheelRotation() < 0) {
                         guiModelManager.addToken(canvas.getGuiModel(), p, 1);
                     } else {
