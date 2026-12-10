@@ -55,7 +55,9 @@ public class UnfoldNet extends SwingWorker<String, Void> {
     
     //if the unfolded net is too big, do not try to load it
     private final int maxNetSize = Constants.MAX_NET_SIZE;
-    private boolean netTooBig = false;
+    private volatile boolean netTooBig = false;
+    // the unfolded net, loaded by doInBackground; its tab is opened by done()
+    volatile LoadedModel unfoldedModel;
 
     public UnfoldNet(ModelChecker modelChecker, Messenger messenger, HashMap<TimedArcPetriNet, DataLayer> guiModels, boolean partition, boolean computeColorFixpoint, boolean useSymmetricVars) {
         super();
@@ -169,15 +171,12 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         int netSize = readUnfoldedSize(outputLines);
 
         if(netSize > maxNetSize){
-            //We make a thread so the workers doesn't cancel itself before showing the dialog
-            new Thread(() -> JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The unfolded net is too large to be loaded")).start();
+            // done() tells the user, on the event thread
             netTooBig = true;
-            cancel(true);
             return null;
         }
 
         File fileOut = new File(modelOut.getAbsolutePath());
-        PetriNetTab newTab;
         LoadedModel loadedModel = null;
         try {
             if(lens.isTimed()){
@@ -192,25 +191,11 @@ public class UnfoldNet extends SwingWorker<String, Void> {
             }
 
             // addLocation(loadedModel, composer); // We can not get coords from server
-            newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(oldTab.getLens().isTimed(), oldTab.getLens().isGame(), false, oldTab.getLens().isStochastic()));
-            newTab.setInitialName(oldTab.getTabTitle().replace(".tapn", "") + "-unfolded");
-
-            Thread thread = new Thread(() -> TAPAALGUI.getAppGuiController().openTab(newTab));
-            thread.start();
-            while(thread.isAlive()){
-                if(isCancelled()){
-                    thread.stop();
-                }
-            }
-
             ColorBindingParser parser = new ColorBindingParser();
             parser.addBindings(loadedModel, String.join(System.lineSeparator(), outputLines));
         } catch (FormatException e) {
             e.printStackTrace();
             error.append(e.getMessage());
-            return error.toString();
-        } catch (ThreadDeath d){
-            error.append(d.getMessage());
             return error.toString();
         }
 
@@ -218,7 +203,20 @@ public class UnfoldNet extends SwingWorker<String, Void> {
             error.append(runner.errorOutput());
             return error.toString();
         }
+        unfoldedModel = loadedModel;
         return null;
+    }
+
+    /** Opens the unfolded net's tab; called by done(), on the event thread. */
+    void openUnfoldedTab(PetriNetTab tab) {
+        TAPAALGUI.getAppGuiController().openTab(tab);
+    }
+
+    /** The tab of the unfolded net; built by done(), on the event thread. */
+    PetriNetTab createUnfoldedTab(LoadedModel loadedModel) {
+        PetriNetTab newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(oldTab.getLens().isTimed(), oldTab.getLens().isGame(), false, oldTab.getLens().isStochastic()));
+        newTab.setInitialName(oldTab.getTabTitle().replace(".tapn", "") + "-unfolded");
+        return newTab;
     }
 
     public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, TAPNQuery.QueryCategory queryCategory) {
@@ -320,19 +318,16 @@ public class UnfoldNet extends SwingWorker<String, Void> {
 
             if(result != null){
                 showErrorMessage(result);
-            } else {
+            } else if (netTooBig) {
+                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The unfolded net is too large to be loaded");
+            } else if (unfoldedModel != null) {
+                openUnfoldedTab(createUnfoldedTab(unfoldedModel));
                 firePropertyChange("state", StateValue.PENDING, StateValue.DONE);
                 firePropertyChange("unfolding", StateValue.PENDING, StateValue.DONE);
             }
 
         } else {
             modelChecker.kill();
-
-            if (netTooBig) {
-                netTooBig = false;
-                return;
-            }
-
             messenger.displayInfoMessage("Unfolding was interrupted by the user", "Unfolding Cancelled");
         }
     }
