@@ -87,6 +87,10 @@ TOKEN :
 <AND: "and" | "&&">
     |
 <NOT: "not" | "!">
+    |
+<IMPLY: "->">
+    |
+<BIIMPLY: "<->">
     }
 
     TOKEN :
@@ -159,9 +163,31 @@ TCTLAbstractProperty ParanthesesExpr() :
     TCTLAbstractProperty pathChild = null;
 }
 {
-    LOOKAHEAD(AbstractPathProperty()) pathChild = AbstractPathProperty() {return pathChild;}
+    // a quantifier starts with A or E, which nothing else does: a syntax error after it is reported where it is
+    pathChild = AbstractPathProperty() {return pathChild;}
     | LOOKAHEAD(2) "(" pathChild = AbstractPathProperty() ")" {return pathChild;}
-    | pathChild = OrExpr() {return pathChild; }
+    | pathChild = ImplExpr() {return pathChild; }
+}
+
+/** a -> b and a <-> b, the weakest binding and right associative; written as or, and and not, as the XML loaders do. */
+TCTLAbstractProperty ImplExpr() :
+{
+    TCTLAbstractProperty left;
+    TCTLAbstractProperty right = null;
+    Token op = null;
+}
+{
+    left = OrExpr()
+    [
+        ( op = <IMPLY> | op = <BIIMPLY> ) right = ImplExpr()
+    ]
+    {
+        if (right == null) return left;
+        TCTLAbstractStateProperty a = wrapPathToState(left);
+        TCTLAbstractStateProperty b = wrapPathToState(right);
+        if (op.kind == IMPLY) return new TCTLOrListNode(new TCTLNotNode(a), b);
+        return new TCTLOrListNode(new TCTLAndListNode(a, b), new TCTLAndListNode(new TCTLNotNode(a.copy()), new TCTLNotNode(b.copy())));
+    }
 }
 
 TCTLAbstractProperty OrExpr() :
@@ -232,7 +258,7 @@ TCTLAbstractProperty Factor() :
     | <FALSE> {thisProp = new TCTLFalseNode(); }
     | LOOKAHEAD(AtomicProposition()) thisProp = AtomicProposition()
     | LOOKAHEAD(PathScope()) thisProp = PathScope()
-    | "(" thisProp = OrExpr() ")"
+    | "(" thisProp = ImplExpr() ")"
     )
     { return thisProp; }
 }
