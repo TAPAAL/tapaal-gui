@@ -361,8 +361,11 @@ public final class EditQueries {
     }
 
     private TAPNQuery.QueryCategory category(Map<?, ?> op) throws ToolException {
-        String category = string(op, "category");
-        TAPNLens lens = doc.lens();
+        return category(string(op, "category"), doc.lens());
+    }
+
+    /** The query type named by {@code category} (null: the default) for a new query of a net with this lens. */
+    static TAPNQuery.QueryCategory category(String category, TAPNLens lens) throws ToolException {
         if (category == null) return lens.isTimed() ? TAPNQuery.QueryCategory.Default : TAPNQuery.QueryCategory.CTL;
         if (lens.isTimed()) {
             throw new ToolException("`category` is only for untimed nets (CTL, LTL or HyperLTL); this net is timed, and its queries have no category.");
@@ -380,6 +383,11 @@ public final class EditQueries {
 
     /** Parses and checks query text as the query dialog does. */
     private TCTLAbstractProperty parse(String text, TAPNQuery.QueryCategory category) throws ToolException {
+        return parse(doc, text, category);
+    }
+
+    /** Parses and checks query text for {@code doc}'s net as the query dialog does. */
+    static TCTLAbstractProperty parse(NetDocument doc, String text, TAPNQuery.QueryCategory category) throws ToolException {
         TCTLAbstractProperty property;
         try {
             property = ProblemCollector.parseQuery(doc.lens(), category, text);

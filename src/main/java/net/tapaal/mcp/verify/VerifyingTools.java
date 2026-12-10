@@ -3,6 +3,7 @@ package net.tapaal.mcp.verify;
 import dk.aau.cs.model.tapn.TimedPlace;
 import net.tapaal.gui.petrinet.dialog.WorkflowDialog;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.edit.CheckQueries;
 import net.tapaal.mcp.edit.EditTransaction;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
@@ -93,19 +94,29 @@ public final class VerifyingTools {
                     + "TAPAAL (with a Stop button) and the results at the queries. Answers per query: satisfied / not satisfied / "
                     + "a probability, time and explored states, whether a trace is available (read it with getTrace), still "
                     + "running, queued, or an error. Only one run goes at a time, and the net cannot be edited while it runs. "
-                    + "The run verifies the net as it was when the call started.",
+                    + "The run verifies the net as it was when the call started. checks verifies query text once without "
+                    + "adding a query (for checking a guess or a cause): the net, its queries and the undo history stay "
+                    + "unchanged; a check's trace is read with getTrace query check1 runId r3.",
                 "{\"type\": \"object\", \"properties\": {"
                     + "\"queries\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}, \"description\": \"The queries to verify, "
-                    + "in order: ids (q3) or names. Default: all active queries of the net.\"}, "
+                    + "in order: ids (q3) or names. Default: all active queries of the net, or none when checks is given.\"}, "
+                    + CheckQueries.SCHEMA + ", "
                     + WAIT_SCHEMA + "}, \"additionalProperties\": false}",
                 ThreadMark.ENGINE,
                 args -> {
                     @SuppressWarnings("unchecked")
                     List<Object> refs = (List<Object>) args.get("queries");
+                    Object checks = args.get("checks");
                     VerificationRunner.Run run = onEdt(() -> {
                         PetriNetTab tab = workspace.selectedTab();
                         try {
-                            return runner.start(tab, queriesToRun(workspace, refs));
+                            if (checks != null && !(checks instanceof List<?>)) {
+                                throw new ToolException("checks must be an array of checks, like [{\"text\": \"EF Done >= 1\"}].");
+                            }
+                            List<TAPNQuery> checkQueries = checks == null ? List.of() : CheckQueries.create(workspace.selected(), (List<?>) checks);
+                            // "queries": [] with checks also means only the checks
+                            List<TAPNQuery> queries = checks != null && (refs == null || refs.isEmpty()) ? List.of() : queriesToRun(workspace, refs);
+                            return runner.start(tab, queries, checkQueries);
                         } catch (ToolException e) {
                             throw new ToolException(ReadingTools.header(NetDocument.fromTab(tab)) + e.getMessage());
                         }
@@ -487,11 +498,15 @@ public final class VerifyingTools {
         if (firstLine != null) out.append(firstLine).append('\n');
         out.append("Run ").append(run.id()).append(":\n");
         boolean unfinished = false;
+        boolean checks = false;
         for (QueryOutcome o : run.outcomes()) {
-            out.append(o.queryUid()).append(" \"").append(o.queryName()).append("\": ").append(line(o)).append('\n');
+            boolean check = CheckQueries.isCheckName(o.queryUid());
+            checks |= check;
+            out.append(o.queryUid()).append(check ? " " + o.queryName() : " \"" + o.queryName() + "\"").append(": ").append(line(o)).append('\n');
             unfinished |= o.status() == QueryOutcome.Status.QUEUED || o.status() == QueryOutcome.Status.RUNNING;
         }
         if (unfinished) out.append("Call getVerificationResults ").append(run.id()).append(" to wait for the rest.\n");
+        if (checks) out.append("The checks are not queries of the net: no query was added or changed.\n");
         return out.toString();
     }
 
@@ -703,6 +718,9 @@ public final class VerifyingTools {
     }
 
     private static String line(QueryOutcome o) {
+        // a check is found by its run: getTrace query check1 runId r3
+        String ref = CheckQueries.isCheckName(o.queryUid()) ? "query " + o.queryUid() + " runId " + o.runId() : o.queryUid();
+        String simRef = CheckQueries.isCheckName(o.queryUid()) ? o.queryUid() + " runId " + o.runId() : o.queryUid();
         return switch (o.status()) {
             case QUEUED -> "queued";
             case RUNNING -> "still running";
@@ -712,12 +730,12 @@ public final class VerifyingTools {
                 String details = String.format(java.util.Locale.ROOT, "%.2f s", o.millis() / 1000.0) + (o.stats() == null ? "" : "; " + o.stats());
                 String traces = o.hasTraces()
                     ? "; " + o.traces().size() + " traces available, one per trace of the query: " + String.join(", ", o.traces().keySet())
-                        + " (getTrace " + o.queryUid() + " shows them, traceName one of them; startSimulation trace " + o.queryUid()
+                        + " (getTrace " + ref + " shows them, traceName one of them; startSimulation trace " + simRef
                         + " loads them all)"
-                    : o.trace() != null && o.traceOnUnfoldedNet() ? "; trace available on the unfolded net (getTrace " + o.queryUid()
-                        + "; startSimulation trace " + o.queryUid() + " opens the unfolded net with it in a new tab; with traceNet "
+                    : o.trace() != null && o.traceOnUnfoldedNet() ? "; trace available on the unfolded net (getTrace " + ref
+                        + "; startSimulation trace " + simRef + " opens the unfolded net with it in a new tab; with traceNet "
                         + "original in setQueryOptions the engine maps traces back to this net)"
-                    : o.trace() != null ? "; trace available (getTrace " + o.queryUid() + ")" : "";
+                    : o.trace() != null ? "; trace available (getTrace " + ref + ")" : "";
                 yield o.result() + " (" + details + ")" + traces;
             }
         };

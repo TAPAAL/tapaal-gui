@@ -83,7 +83,9 @@ public final class TraceMapper {
 
     /** "verify q30 again", or for a trace of a workflow analysis "run analyzeWorkflow again". */
     public static String again(QueryOutcome outcome) {
-        return AgentWorkflow.TRACE_NAMES.contains(outcome.queryUid()) ? "run analyzeWorkflow again" : "verify " + outcome.queryUid() + " again";
+        if (AgentWorkflow.TRACE_NAMES.contains(outcome.queryUid())) return "run analyzeWorkflow again";
+        if (net.tapaal.mcp.edit.CheckQueries.isCheckName(outcome.queryUid())) return "verify the check again (checks of verifyQueries)";
+        return "verify " + outcome.queryUid() + " again";
     }
 
     private static String capital(String text) {

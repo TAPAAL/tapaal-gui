@@ -225,19 +225,24 @@ public final class SimulatingTools {
      * trace (all of a HyperLTL query's traces). In TAPAAL's chat the new tab has a conversation of its own, and the
      * calling one keeps its net. Refused when the unfolded net is not kept (an older run) or too large to draw.
      */
+    /** Where traceNet is set: the query's options, or a check's own options. */
+    private static String traceNetWhere(QueryOutcome outcome) {
+        return net.tapaal.mcp.edit.CheckQueries.isCheckName(outcome.queryUid()) ? "in the check's options" : "set with setQueryOptions";
+    }
+
     private static String showOnUnfoldedNet(Workspace workspace, PetriNetTab own, QueryOutcome outcome, String traceName) throws ToolException {
         String of = outcome.queryUid() + " (run " + outcome.runId() + ")";
         QueryOutcome.UnfoldedNet unfolded = outcome.unfolded();
         if (unfolded == null) {
-            throw new ToolException("The trace of " + of + " was made on the unfolded net, which TAPAAL did not keep; verify "
-                + outcome.queryUid() + " again, or set traceNet to original with setQueryOptions first, so that the trace plays "
+            throw new ToolException("The trace of " + of + " was made on the unfolded net, which TAPAAL did not keep; "
+                + TraceMapper.again(outcome) + ", or with traceNet original " + traceNetWhere(outcome) + ", so that the trace plays "
                 + "in this net.");
         }
         PetriNetTab tab = unfolded.tab();
         if (!tab.network().paintNet()) {
             throw new ToolException("The trace of " + of + " was made on the unfolded net, which is too large for TAPAAL to draw, "
-                + "so its simulator cannot show it (TAPAAL says so too). Read it with getTrace, or set traceNet to original with "
-                + "setQueryOptions and verify " + outcome.queryUid() + " again, so that it plays in this net.");
+                + "so its simulator cannot show it (TAPAAL says so too). Read it with getTrace, or " + TraceMapper.again(outcome)
+                + " with traceNet original " + traceNetWhere(outcome) + ", so that it plays in this net.");
         }
         if (workspace.allTabs().contains(tab)) {
             throw new ToolException("The unfolded net with the trace of " + of + " is open already, in tab " + tab.getTabTitle()
@@ -535,9 +540,16 @@ public final class SimulatingTools {
             }
             return o;
         }
-        try {
+        if (runId != null && traces != null && traces.isCheck(runId, ref)) {
+            uid = ref.strip(); // a one-off check of verifyQueries, which is no query of the net
+        } else try {
             uid = new ElementResolver(doc, IdSource.forNetwork(tab.network())).resolve(ref, ElementResolver.Kind.QUERY).uid();
         } catch (ToolException e) {
+            if (net.tapaal.mcp.edit.CheckQueries.isCheckName(ref)) {
+                throw new ToolException(runId == null
+                    ? "For the trace of a check of verifyQueries, give its run as runId too, e.g. trace " + ref.strip() + " runId r3."
+                    : "Run " + runId + " has no " + ref.strip() + "; a check's trace is found with the run that verified it.");
+            }
             if (!QUERY_UID.matcher(ref.strip()).matches()) throw e;
             uid = ref.strip(); // a query deleted since its run still has its outcome
         }

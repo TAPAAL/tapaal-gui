@@ -2,6 +2,7 @@ package net.tapaal.mcp.tools.verifying;
 
 import dk.aau.cs.model.tapn.simulation.TAPNNetworkTrace;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
+import net.tapaal.mcp.edit.CheckQueries;
 import net.tapaal.mcp.model.ElementResolver;
 import net.tapaal.mcp.model.IdSource;
 import net.tapaal.mcp.model.NetDocument;
@@ -30,7 +31,8 @@ public final class GetTraceTool {
         + "the transition with the tokens it consumed and their ages (in a colored net: its variable binding), then the places "
         + "it changed. "
         + "Each page starts with the full marking; full=true shows the full marking after every step. "
-        + "Without runId it uses the query's latest finished run. For a workflow analysis (analyzeWorkflow), give the "
+        + "Without runId it uses the query's latest finished run. For a check of verifyQueries, give its name (check1) "
+        + "as query and its run as runId. For a workflow analysis (analyzeWorkflow), give the "
         + "trace's name as query (soundness, minimumDuration, strongSoundness or maximumDuration) and the run as runId. "
         + "A HyperLTL query has one trace per trace of the query (T1, T2, ...): without traceName each is shown in turn "
         + "(the same page of each), with traceName only that one.";
@@ -83,11 +85,18 @@ public final class GetTraceTool {
 
         TAPNQuery query = null;
         String uid;
-        try {
+        if (runId != null && traces != null && traces.isCheck(runId, ref)) {
+            uid = ref.strip(); // a one-off check of verifyQueries, which is no query of the net
+        } else try {
             ElementResolver.Resolved resolved = new ElementResolver(doc, ids).resolve(ref, ElementResolver.Kind.QUERY);
             query = (TAPNQuery) resolved.element();
             uid = resolved.uid();
         } catch (ToolException e) {
+            if (CheckQueries.isCheckName(ref)) {
+                throw new ToolException(runId == null
+                    ? "For the trace of a check of verifyQueries, give its run as runId too, e.g. getTrace query " + ref.strip() + " runId r3."
+                    : "Run " + runId + " has no " + ref.strip() + "; a check's trace is found with the run that verified it.");
+            }
             if (VerifyingTools.WORKFLOW_TRACES.contains(ref)) {
                 throw new ToolException("For a trace of a workflow analysis, give the run as runId too, e.g. getTrace query "
                     + ref + " runId r5 (the run analyzeWorkflow named).");
@@ -153,6 +162,11 @@ public final class GetTraceTool {
     /** Why a finished verification has no trace. */
     private static String noTrace(String uid, QueryOutcome outcome, TAPNQuery query) {
         String result = outcome.result() == null ? "finished" : outcome.result();
+        if (query == null && CheckQueries.isCheckName(uid)) {
+            return uid + " is " + result + " (run " + outcome.runId() + ") and has no trace. A check gets a trace only with "
+                + "options {\"trace\": \"some\"} (or fastest), and only as a witness (satisfied EF or EG, LTL with E) or a "
+                + "counterexample (AG or AF not satisfied, LTL with A); verify the check again with that option if it can have one.";
+        }
         if (query != null && query.getTraceOption() == TAPNQuery.TraceOption.NONE) {
             return uid + " is " + result + " (run " + outcome.runId() + ") and has no trace: its trace option is none. "
                 + "Set the trace option to some with setQueryOptions and verify again.";

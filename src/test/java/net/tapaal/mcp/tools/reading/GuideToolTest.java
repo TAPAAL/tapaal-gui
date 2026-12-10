@@ -700,7 +700,9 @@ class GuideToolTest {
         assertTrue(text.contains("**Confirm a cause before you report it**, with a query or the simulator"), text);
         assertTrue(text.contains("When there is more than one fix, offer them with `askUser`"), text);
         assertTrue(text.contains("A safety property may hold only because the situation it guards never happens"), text);
-        assertTrue(text.contains("Queries you add only to check something change the user's net"), text);
+        // checks of verifyQueries leave the net alone (CheckQueriesEngineTest)
+        assertTrue(text.contains("Check with `checks` of `verifyQueries`"), text);
+        assertTrue(text.contains("nothing is added to the user's net"), text);
     }
 
     @Test

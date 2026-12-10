@@ -149,6 +149,10 @@ HyperLTL (untimed, not games, `category: "HyperLTL"`) compares several runs, eac
   net. verifytapn always gives it on the unfolded net, and untimed explicit search always on the original.
 - SMC: `smc.type` quantitative (estimates the probability, `smc.confidence`, `smc.precision`), qualitative (is the
   probability at least `smc.probability`) or simulate; `smc.timeBound` and `smc.stepBound` bound each run.
+- `checks` of `verifyQueries` verifies query text once without adding a query, for a check of your own (a guess, a
+  cause, a bound): the net, its queries and the undo history stay unchanged. Each check takes `text`, `category` and
+  `options` (as `setQueryOptions`); the answer names them check1, check2, ..., and `getTrace query check1 runId r3`
+  reads a check's trace. A query the user should keep belongs in the net: add it with `editQueries`.
 - `analyzeWorkflow` checks workflow soundness and durations with verifydtapn, without any query; its traces are read
   by name (soundness, minimumDuration, strongSoundness, maximumDuration). Not for colored nets or games.
 - `batchVerify` verifies every query of model files on disk, optionally with option rows; it opens nothing.

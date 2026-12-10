@@ -72,8 +72,9 @@ When the goal is unreachable or a transition never fires, find the first place t
 
 - **Confirm a cause before you report it**, with a query or the simulator, and say which you used. A cause found
   only by reading the net is a guess: report it as one, or check it first (it usually takes one query).
-- Queries you add only to check something change the user's net (they are saved with it): give them names that say
-  so, tell the user, and at the end ask (`askUser`) whether to keep or remove them.
+- Check with `checks` of `verifyQueries`: query text verified once (`options` as `setQueryOptions` takes them, e.g.
+  `{"trace": "some"}`), answered as check1, check2, ...; nothing is added to the user's net. Add a query with
+  `editQueries` only when the user wants to keep it.
 - Ask TAPAAL, step by step along the intended path: `EF Shop.Paid >= 1`, then `EF Shop.Packed >= 1`, and so on; the
   first that is not satisfied follows the transition that never fires. In an untimed net a transition's name is a
   proposition, true when it can fire: `EF Shop.Pack` says whether Pack can ever fire.

@@ -16,4 +16,9 @@ public interface TraceSource {
     default boolean isWorkflowAnalysis(String runId) {
         return false;
     }
+
+    /** Whether run {@code runId} verified the one-off check {@code name} (check1, ...) of verifyQueries. */
+    default boolean isCheck(String runId, String name) {
+        return false;
+    }
 }

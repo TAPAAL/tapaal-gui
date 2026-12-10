@@ -118,7 +118,8 @@ public final class TraceText {
         out.append(".\n");
         if (outcome.traceOnUnfoldedNet()) {
             out.append("The engine unfolded the colored net, so places and transitions are those of the unfolded net, "
-                + "named after your places and transitions and their colors. startSimulation trace ").append(outcome.queryUid())
+                + "named after your places and transitions and their colors. startSimulation trace ")
+                .append(net.tapaal.mcp.edit.CheckQueries.isCheckName(outcome.queryUid()) ? outcome.queryUid() + " runId " + outcome.runId() : outcome.queryUid())
                 .append(" opens the unfolded net with this trace in a new tab; with traceNet original in setQueryOptions the engine "
                 + "maps traces back to the colored net.\n");
         }

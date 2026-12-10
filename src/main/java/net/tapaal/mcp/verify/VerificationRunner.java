@@ -146,6 +146,8 @@ public final class VerificationRunner implements TraceSource {
         private String xml;
         private final TAPNLens tabLens;
         private final List<TAPNQuery> userQueries;
+        /** How many of {@link #userQueries} are the net's queries; the rest are one-off checks, which are not in the net. */
+        private int queryCount = Integer.MAX_VALUE;
         private final QueryOutcome[] outcomes;
         /** The unfolding this run makes; null for a verification run. */
         final AgentUnfold unfold;
@@ -215,6 +217,17 @@ public final class VerificationRunner implements TraceSource {
         /** Whether this run is a batch processing of model files, which belongs to no tab. */
         public boolean isBatch() { return batch != null; }
         TAPNLens tabLens() { return tabLens; }
+        /** Whether outcome {@code i} is a one-off check's, which is not a query of the net. */
+        boolean isCheck(int i) { return i >= queryCount; }
+
+        /** Whether this run verified the one-off check {@code name} (check1, ...). */
+        public boolean hasCheck(String name) {
+            if (outcomes == null) return false;
+            for (int i = queryCount; i < outcomes.length; i++) {
+                if (outcome(i).queryUid().equals(name)) return true;
+            }
+            return false;
+        }
 
         /** The outcomes so far, in the order the queries run; for a workflow analysis, its traces (named soundness, ...). */
         public synchronized List<QueryOutcome> outcomes() { return workflow != null ? workflow.traces() : List.of(outcomes); }
@@ -234,7 +247,8 @@ public final class VerificationRunner implements TraceSource {
                 outcomes[i] = outcome;
             }
             PetriNetTab t = tab();
-            if (outcome.status() == QueryOutcome.Status.FINISHED && t != null) {
+            // a check is no query of the net: getTrace finds it by its run only
+            if (outcome.status() == QueryOutcome.Status.FINISHED && t != null && !isCheck(i)) {
                 synchronized (LOCK) {
                     LATEST.computeIfAbsent(t, x -> new HashMap<>()).put(outcome.queryUid(), outcome);
                 }
@@ -325,6 +339,11 @@ public final class VerificationRunner implements TraceSource {
     }
 
     @Override
+    public boolean isCheck(String runId, String name) {
+        return name != null && run(runId).map(r -> r.hasCheck(name.strip())).orElse(false);
+    }
+
+    @Override
     public Optional<QueryOutcome> find(String runId, String queryUid) throws ToolException {
         Optional<Run> run = run(runId);
         if (run.isPresent() && run.get().isBatch()) return Optional.empty(); // a batch keeps no traces
@@ -343,12 +362,25 @@ public final class VerificationRunner implements TraceSource {
      *                       cannot be copied
      */
     public Run start(PetriNetTab tab, List<TAPNQuery> queries) throws ToolException {
+        return start(tab, queries, List.of());
+    }
+
+    /**
+     * Starts verifying {@code queries} of {@code tab} and then the one-off {@code checks}, queries that are not in the
+     * net (named check1, check2, ...; see CheckQueries), and returns at once. A check's result is not shown at any query.
+     * Call on the EDT.
+     */
+    public Run start(PetriNetTab tab, List<TAPNQuery> queries, List<TAPNQuery> checks) throws ToolException {
         checkStartable(tab);
-        if (queries.isEmpty()) throw new ToolException("There are no queries to verify.");
+        if (queries.isEmpty() && checks.isEmpty()) throw new ToolException("There are no queries to verify.");
 
         IdSource ids = IdSource.forNetwork(tab.network());
         List<String> uids = new ArrayList<>();
         for (TAPNQuery q : queries) uids.add(ids.ofQuery(q));
+        for (TAPNQuery c : checks) uids.add(c.getName());
+        int queryCount = queries.size();
+        queries = new ArrayList<>(queries);
+        queries.addAll(checks);
         String xml = saved(tab, "verifying", "verify it");
 
         String id;
@@ -358,20 +390,25 @@ public final class VerificationRunner implements TraceSource {
         QueryOutcome[] outcomes = new QueryOutcome[queries.size()];
         for (int i = 0; i < queries.size(); i++) {
             TAPNQuery user = queries.get(i);
+            // a check is named by its text, as it has no name of its own
+            String name = i < queryCount ? user.getName() : user.getProperty().toString();
             String problem = unsupported(user, tab.network());
             if (problem == null) {
                 TAPNQuery c = Verifier.convertQuery(user, tab.lens, tab.network()); // a copy where it differs
                 if (!runsInTapaalEngine(c)) {
                     problem = "It is set to verify with UPPAAL (" + c.getReductionOption() + "), which the agent tools do not run; "
-                        + "ask the user to choose a TAPAAL engine for it in the query dialog.";
+                        + (i < queryCount ? "ask the user to choose a TAPAAL engine for it in the query dialog."
+                        : "give the check a TAPAAL engine in its options (engine).");
                 }
             }
             outcomes[i] = problem == null
-                ? outcome(id, uids.get(i), user.getName(), QueryOutcome.Status.QUEUED)
-                : error(id, uids.get(i), user.getName(), problem);
+                ? outcome(id, uids.get(i), name, QueryOutcome.Status.QUEUED)
+                : error(id, uids.get(i), name, problem);
         }
 
-        return launch(new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes, null, null, null, null), "TAPAAL agent verification " + id);
+        Run run = new Run(id, tab, xml, tab.lens, List.copyOf(queries), outcomes, null, null, null, null);
+        run.queryCount = queryCount;
+        return launch(run, "TAPAAL agent verification " + id);
     }
 
     /**
@@ -620,7 +657,10 @@ public final class VerificationRunner implements TraceSource {
         for (TAPNQuery q : copy.queries()) copiedQueries.put(q.getUid(), q);
         for (int i = 0; i < run.outcomes.length; i++) {
             QueryOutcome o = run.outcome(i);
-            TAPNQuery q = o.status() == QueryOutcome.Status.ERROR ? null : copiedQueries.get(o.queryUid());
+            // a check is not in the net, and the run owns it: it names places and transitions (and inclusion places) by
+            // name, which the copy has too
+            TAPNQuery q = o.status() == QueryOutcome.Status.ERROR ? null
+                : run.isCheck(i) ? run.userQueries.get(i) : copiedQueries.get(o.queryUid());
             if (q == null && o.status() != QueryOutcome.Status.ERROR) {
                 run.set(i, error(run.id, o.queryUid(), o.queryName(), "TAPAAL could not copy this query."));
             }
@@ -792,7 +832,8 @@ public final class VerificationRunner implements TraceSource {
             String message = cause == null || cause.getMessage() == null ? String.valueOf(cause) : cause.getMessage();
             run.set(i, error(run.id, queued.queryUid(), queued.queryName(), "The engine " + engineName(engine)
                 + " cannot verify this net or query: " + oneLine(message) + messenger.drain()
-                + " Ask the user to choose another engine for it in the query dialog."));
+                + (run.isCheck(i) ? " Give the check another engine in its options (engine)."
+                : " Ask the user to choose another engine for it in the query dialog.")));
             return;
         } finally {
             synchronized (run) {
@@ -1004,6 +1045,7 @@ public final class VerificationRunner implements TraceSource {
 
     /** Adds the outcome of query {@code i} to its tooltip in the query list. */
     private static void showAtQuery(Run run, int i) {
+        if (run.isCheck(i)) return; // no query of the net to show it at
         QueryOutcome o = run.outcome(i);
         TAPNQuery user = run.userQueries.get(i);
         SwingUtilities.invokeLater(() -> {

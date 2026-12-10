@@ -574,43 +574,7 @@ public final class QueryOptionsTools {
         SetQueriesCommand.Options before = SetQueriesCommand.Options.of(query);
         TAPNQuery s = scratch(query, before);
 
-        List<String> keys = new ArrayList<>();
-        for (Object key : requested.keySet()) keys.add(String.valueOf(key));
-        List<String> order = new ArrayList<>(FIRST);
-        for (Spec spec : specs(s, c)) order.add(spec.key());
-        keys.sort((a, b) -> Integer.compare(rank(order, a), rank(order, b)));
-
-        Map<String, String> expected = new java.util.LinkedHashMap<>();
-        for (String key : keys) {
-            List<Spec> specs = specs(s, c);
-            Spec spec = specs.stream().filter(x -> x.key().equals(key)).findFirst().orElse(null);
-            List<String> valid = specs.stream().filter(x -> x.fixed() == null).map(Spec::key).toList();
-            if (spec == null) {
-                if (!ALL_KEYS.contains(key)) {
-                    throw new ToolException("`" + key + "` is not an option. The options query " + uid + " can change now are "
-                        + String.join(", ", valid) + ".");
-                }
-                throw new ToolException("`" + key + "` does not apply to query " + uid + " with its options"
-                    + (keys.size() > 1 ? " (after the other changes of this call)" : "") + " on this " + c.kind()
-                    + "; the options it can change now are " + String.join(", ", valid) + ".");
-            }
-            SetQueriesCommand.Options previous = SetQueriesCommand.Options.of(s);
-            apply(spec, requested.get(key), s, c);
-            expected.put(key, value(key, s, c));
-            adjust(previous, s, c);
-        }
-        if (s.getRawVerification() && !before.more().raw() && !requested.containsKey("rawOptions")) {
-            throw new ToolException("raw: on needs rawOptions, the engine's command-line options (e.g. \"--k-bound 5 --search-strategy DFS\").");
-        }
-        for (Map.Entry<String, String> entry : expected.entrySet()) {
-            String now = value(entry.getKey(), s, c);
-            if (!now.equals(entry.getValue())) {
-                Spec spec = specs(s, c).stream().filter(x -> x.key().equals(entry.getKey())).findFirst().orElse(null);
-                String why = spec == null ? "" : spec.fixed() != null ? " (" + spec.fixed() + ")" : spec.note() != null ? " (" + spec.note() + ")" : "";
-                throw new ToolException("`" + entry.getKey() + "` " + entry.getValue() + " does not go with the other options of this call: "
-                    + "TAPAAL's query dialog changes it to " + now + why + ".");
-            }
-        }
+        applyAll(s, c, requested, "query " + uid, before.more().raw());
 
         // the scratch query has no observations of its own: the query's are kept unless observationOps change them
         SetQueriesCommand.Options after = SetQueriesCommand.Options.of(s).withObservations(before.more().smc().observations());
@@ -640,6 +604,69 @@ public final class QueryOptionsTools {
         }
         observationLines.forEach(tx::changed);
         droppedNote(tx, c);
+    }
+
+    /**
+     * Applies the {@code requested} options to the scratch query {@code s} one by one with the dialog's rules, each
+     * followed by the changes it makes to the options that depend on it; refused as setQueryOptions refuses them.
+     * {@code who} names the query in refusals ("query q3"); {@code wasRaw} is whether raw options were on before.
+     */
+    private static void applyAll(TAPNQuery s, Ctx c, Map<?, ?> requested, String who, boolean wasRaw) throws ToolException {
+        List<String> keys = new ArrayList<>();
+        for (Object key : requested.keySet()) keys.add(String.valueOf(key));
+        List<String> order = new ArrayList<>(FIRST);
+        for (Spec spec : specs(s, c)) order.add(spec.key());
+        keys.sort((a, b) -> Integer.compare(rank(order, a), rank(order, b)));
+
+        Map<String, String> expected = new java.util.LinkedHashMap<>();
+        for (String key : keys) {
+            List<Spec> specs = specs(s, c);
+            Spec spec = specs.stream().filter(x -> x.key().equals(key)).findFirst().orElse(null);
+            List<String> valid = specs.stream().filter(x -> x.fixed() == null).map(Spec::key).toList();
+            if (spec == null) {
+                if (!ALL_KEYS.contains(key)) {
+                    throw new ToolException("`" + key + "` is not an option. The options " + who + " can change now are "
+                        + String.join(", ", valid) + ".");
+                }
+                throw new ToolException("`" + key + "` does not apply to " + who + " with its options"
+                    + (keys.size() > 1 ? " (after the other changes of this call)" : "") + " on this " + c.kind()
+                    + "; the options it can change now are " + String.join(", ", valid) + ".");
+            }
+            SetQueriesCommand.Options previous = SetQueriesCommand.Options.of(s);
+            apply(spec, requested.get(key), s, c);
+            expected.put(key, value(key, s, c));
+            adjust(previous, s, c);
+        }
+        if (s.getRawVerification() && !wasRaw && !requested.containsKey("rawOptions")) {
+            throw new ToolException("raw: on needs rawOptions, the engine's command-line options (e.g. \"--k-bound 5 --search-strategy DFS\").");
+        }
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            String now = value(entry.getKey(), s, c);
+            if (!now.equals(entry.getValue())) {
+                Spec spec = specs(s, c).stream().filter(x -> x.key().equals(entry.getKey())).findFirst().orElse(null);
+                String why = spec == null ? "" : spec.fixed() != null ? " (" + spec.fixed() + ")" : spec.note() != null ? " (" + spec.note() + ")" : "";
+                throw new ToolException("`" + entry.getKey() + "` " + entry.getValue() + " does not go with the other options of this call: "
+                    + "TAPAAL's query dialog changes it to " + now + why + ".");
+            }
+        }
+    }
+
+    /**
+     * A new query for a one-off check of verifyQueries: the options TAPAAL's query dialog gives a new query with this
+     * text, then {@code requested} applied as setQueryOptions applies them. The net is not changed. {@code name} names
+     * it in refusals and answers. Call on the EDT.
+     */
+    static TAPNQuery checkQuery(NetDocument doc, String name, TCTLAbstractProperty property, TAPNQuery.QueryCategory category,
+                                Map<?, ?> requested) throws ToolException {
+        TAPNQuery query = NewQuery.create(name, property, category, doc.network(), doc.lens());
+        query.setActive(NewQuery.derivedActive(property, doc.network()));
+        if (requested.isEmpty()) return query;
+        Ctx c = new Ctx(query, doc);
+        SetQueriesCommand.Options before = SetQueriesCommand.Options.of(query);
+        TAPNQuery s = scratch(query, before);
+        applyAll(s, c, requested, name, before.more().raw());
+        SetQueriesCommand.Options.of(s).withObservations(before.more().smc().observations()).applyTo(query, false);
+        return query;
     }
 
     private static void droppedNote(EditTransaction tx, Ctx c) {
