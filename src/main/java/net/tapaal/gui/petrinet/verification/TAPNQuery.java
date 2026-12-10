@@ -414,7 +414,8 @@ public class TAPNQuery {
 	 *            the hashTableSize to set
 	 */
 	public void setHashTableSize(HashTableSize hashTableSize) {
-		this.hashTableSize = hashTableSize;
+		// none given (the query dialog gives none): the size a loaded query without one gets, not "null" in the file
+		this.hashTableSize = hashTableSize == null ? HashTableSize.MB_16 : hashTableSize;
 	}
 
 	/**
@@ -429,7 +430,8 @@ public class TAPNQuery {
 	 *            the extrapolationOption to set
 	 */
 	public void setExtrapolationOption(ExtrapolationOption extrapolationOption) {
-		this.extrapolationOption = extrapolationOption;
+		// none given (the query dialog gives none): the option a loaded query without one gets, not "null" in the file
+		this.extrapolationOption = extrapolationOption == null ? ExtrapolationOption.AUTOMATIC : extrapolationOption;
 	}
 
 	/**
