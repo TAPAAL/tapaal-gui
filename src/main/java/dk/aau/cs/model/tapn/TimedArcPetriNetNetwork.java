@@ -319,6 +319,8 @@ public class TimedArcPetriNetNetwork {
 			for(ConstantsListener listener : constantsListeners){
 				listener.constantChanged(new ConstantChangedEvent(old, constant, index));
 			}
+			// as the edit's undo and redo do: the editor's labels show the constant's name
+			constants.constantEditUndoneOrRedone();
 		}
 
 		return edit;
