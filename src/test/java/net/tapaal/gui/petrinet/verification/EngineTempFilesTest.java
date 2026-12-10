@@ -6,6 +6,7 @@ import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.TAPNComposer;
 import dk.aau.cs.verification.VerificationOptions;
+import dk.aau.cs.verification.VerifyTAPN.TestEngines;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -15,7 +16,6 @@ import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.TestTabs;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.TreeSet;
@@ -49,10 +49,7 @@ class EngineTempFilesTest {
         TAPNQuery query = tab.queries().iterator().next();
         Verifier.createTempFile(); // as a verification run does first
 
-        Field path = VerifyDTAPN.class.getDeclaredField("verifydtapnpath");
-        path.setAccessible(true);
-        Object before = path.get(null);
-        path.set(null, "/bin/echo");
+        String before = TestEngines.setVerifyDTAPNPath("/bin/echo");
         try {
             Set<String> filesBefore = engineFiles();
             String[] passedFiles = TestTabs.onEdt(() -> {
@@ -71,7 +68,7 @@ class EngineTempFilesTest {
             assertFalse(new File(passedFiles[1]).exists(), "the query file is deleted: " + passedFiles[1]);
             assertEquals(filesBefore, engineFiles(), "no new engine files in the temp folder");
         } finally {
-            path.set(null, before);
+            TestEngines.setVerifyDTAPNPath(before);
         }
     }
 
@@ -87,10 +84,7 @@ class EngineTempFilesTest {
         query.setTraceInOriginalNet(false); // the trace is read from the unfolded net
         Verifier.createTempFile();
 
-        Field path = VerifyDTAPN.class.getDeclaredField("verifydtapnpath");
-        path.setAccessible(true);
-        Object before = path.get(null);
-        path.set(null, "/bin/echo");
+        String before = TestEngines.setVerifyDTAPNPath("/bin/echo");
         try {
             String[] unfoldedFiles = TestTabs.onEdt(() -> {
                 VerificationOptions options = Verifier.getVerificationOptions(query, true);
@@ -108,7 +102,7 @@ class EngineTempFilesTest {
             assertFalse(new File(unfoldedFiles[0]).exists(), "the unfolded net file is deleted: " + unfoldedFiles[0]);
             assertFalse(new File(unfoldedFiles[1]).exists(), "the unfolded queries file is deleted: " + unfoldedFiles[1]);
         } finally {
-            path.set(null, before);
+            TestEngines.setVerifyDTAPNPath(before);
         }
     }
 }

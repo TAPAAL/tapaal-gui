@@ -140,7 +140,7 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 		}
 	}
 
-	private void deleteSharedPlace(boolean deleteFromTemplates, SharedPlace placeToRemove, Collection<TAPNQuery> affectedQueries) {
+	void deleteSharedPlace(boolean deleteFromTemplates, SharedPlace placeToRemove, Collection<TAPNQuery> affectedQueries) {
 		List<TAPNQuery> queriesToDelete = new ArrayList<TAPNQuery>();
 		List<TAPNQuery> queriesWithObservationsToRemove = new ArrayList<TAPNQuery>();
 		for (TAPNQuery q : affectedQueries) {

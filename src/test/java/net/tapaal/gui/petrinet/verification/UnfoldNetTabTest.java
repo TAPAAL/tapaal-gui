@@ -3,6 +3,7 @@ package net.tapaal.gui.petrinet.verification;
 import dk.aau.cs.Messenger;
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.ModelLoader;
+import dk.aau.cs.verification.VerifyTAPN.TestEngines;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -13,7 +14,6 @@ import pipe.gui.petrinet.TestTabs;
 
 import javax.swing.SwingUtilities;
 import java.io.File;
-import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.TreeSet;
@@ -134,10 +134,7 @@ class UnfoldNetTabTest {
     @Test
     @DisabledOnOs(OS.WINDOWS)
     void anUnfoldingLeavesNoFilesBehind() throws Exception {
-        Field path = VerifyPN.class.getDeclaredField("verifypnpath");
-        path.setAccessible(true);
-        Object before = path.get(null);
-        path.set(null, "/bin/echo"); // prints its arguments: no net comes out, so the unfolding fails
+        String before = TestEngines.setVerifyPNPath("/bin/echo"); // prints its arguments: no net comes out, so the unfolding fails
         try {
             PetriNetTab oldTab = TestTabs.load("referendum-colored.tapn");
             Set<String> filesBefore = unfoldFiles();
@@ -155,7 +152,7 @@ class UnfoldNetTabTest {
             assertNull(unfold.opened.get(), "no tab without an unfolded net");
             assertEquals(filesBefore, unfoldFiles(), "no unfolding files left in the temp folder");
         } finally {
-            path.set(null, before);
+            TestEngines.setVerifyPNPath(before);
         }
     }
 
@@ -193,10 +190,7 @@ class UnfoldNetTabTest {
         File[] engines = new File(dir).listFiles((d, n) -> n.startsWith("verifypn"));
         assumeTrue(engines != null && engines.length > 0, "no verifypn in " + dir);
 
-        Field path = VerifyPN.class.getDeclaredField("verifypnpath");
-        path.setAccessible(true);
-        Object before = path.get(null);
-        path.set(null, engines[0].getAbsolutePath());
+        String before = TestEngines.setVerifyPNPath(engines[0].getAbsolutePath());
         try {
             PetriNetTab oldTab = TestTabs.load("referendum-colored.tapn");
             RecordingUnfold unfold = new RecordingUnfold(oldTab, null);
@@ -211,7 +205,7 @@ class UnfoldNetTabTest {
             int places = TestTabs.onEdt(() -> tab.network().allTemplates().stream().mapToInt(t -> t.places().size()).sum());
             assertTrue(places > 0, "the unfolded net has places");
         } finally {
-            path.set(null, before);
+            TestEngines.setVerifyPNPath(before);
         }
     }
 }

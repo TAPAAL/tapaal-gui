@@ -75,6 +75,14 @@ public class SharedPlacesAndTransitionsPanel extends JPanel implements SidePane 
 	private static final String toolTipRemoveTransition ="Remove the selected transition";
 	private static final String toolTipChangeBetweenPlacesAndTransitions = "Switch between shared places and transitions";
 
+	SharedPlacesListModel sharedPlacesListModel() {
+		return sharedPlacesListModel;
+	}
+
+	SharedTransitionsListModel sharedTransitionsListModel() {
+		return sharedTransitionsListModel;
+	}
+
 	public SharedPlacesAndTransitionsPanel(PetriNetTab tab){
 		Require.that(tab != null, "tab cannot be null");
 

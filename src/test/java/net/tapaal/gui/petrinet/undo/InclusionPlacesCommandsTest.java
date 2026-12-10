@@ -7,8 +7,7 @@ import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
 import net.tapaal.gui.petrinet.Template;
-import net.tapaal.gui.petrinet.editor.DeleteSharedPlaceOrTransitionAction;
-import net.tapaal.gui.petrinet.editor.SharedPlacesAndTransitionsPanel;
+import net.tapaal.gui.petrinet.editor.SharedPlacesAccess;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import org.junit.jupiter.api.Test;
@@ -16,10 +15,7 @@ import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.TestTabs;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 
-import javax.swing.JList;
 import java.io.ByteArrayInputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,23 +41,11 @@ class InclusionPlacesCommandsTest {
         return (TimedPlaceComponent) template.guiModel().getPlaceByName(name);
     }
 
-    private static Object panelField(PetriNetTab tab, String name) throws Exception {
-        Field field = SharedPlacesAndTransitionsPanel.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(tab.getSharedPlacesAndTransitionsPanel());
-    }
-
     /** The net's query, with discrete inclusion on {@code places} (user specified). */
     private static TAPNQuery include(PetriNetTab tab, TimedPlace... places) {
         TAPNQuery query = tab.queries().iterator().next();
         query.setDiscreteInclusion(true);
-        try { // as the query dialog sets them
-            Field field = TAPNQuery.class.getDeclaredField("inclusionPlaces");
-            field.setAccessible(true);
-            field.set(query, new InclusionPlaces(InclusionPlaces.InclusionPlacesOption.UserSpecified, new ArrayList<>(List.of(places))));
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
+        query.setInclusionPlaces(new InclusionPlaces(InclusionPlaces.InclusionPlacesOption.UserSpecified, new ArrayList<>(List.of(places)))); // as the query dialog sets them
         return query;
     }
 
@@ -181,16 +165,9 @@ class InclusionPlacesCommandsTest {
             assertTrue(using.size() > 1, "MediumA is used in several components");
 
             // as Delete in the shared places list, keeping the places in the components ("unshare" in every component)
-            SharedPlacesAndTransitionsPanel panel = tab.getSharedPlacesAndTransitionsPanel();
-            DeleteSharedPlaceOrTransitionAction action = new DeleteSharedPlaceOrTransitionAction(new JList<>(), panel, tab,
-                (SharedPlacesAndTransitionsPanel.SharedPlacesListModel) panelField(tab, "sharedPlacesListModel"),
-                (SharedPlacesAndTransitionsPanel.SharedTransitionsListModel) panelField(tab, "sharedTransitionsListModel"),
-                tab.getNameGenerator());
-            Method delete = DeleteSharedPlaceOrTransitionAction.class.getDeclaredMethod("deleteSharedPlace", boolean.class, SharedPlace.class, java.util.Collection.class);
-            delete.setAccessible(true);
             for (Template t : tab.allTemplates()) tab.getNameGenerator().add(t.model()); // as the editor has them
             tab.getUndoManager().newEdit();
-            delete.invoke(action, false, shared, List.of());
+            SharedPlacesAccess.deleteSharedPlace(tab, shared, false, List.of(), false);
 
             List<TimedPlace> locals = new ArrayList<>();
             for (Template t : using) {
@@ -246,7 +223,7 @@ class InclusionPlacesCommandsTest {
             TimedPlace other = place(sender, "Sender_B").underlyingPlace();
             TAPNQuery query = include(tab, other, shared);
             Command delete = new DeleteSharedPlaceCommand(shared,
-                (SharedPlacesAndTransitionsPanel.SharedPlacesListModel) panelField(tab, "sharedPlacesListModel"), tab::queries);
+                SharedPlacesAccess.sharedPlacesListModel(tab), tab::queries);
             doUndoRedo(delete, query, new TimedPlace[]{other, shared}, new TimedPlace[]{other});
         });
     }
