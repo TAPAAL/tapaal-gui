@@ -57,25 +57,25 @@ public class VerifyTAPNExporter {
                 }
             }
 
-			PrintStream queryStream = new PrintStream(queryFile);
-            if (query == null) {
-                throw new FileNotFoundException(null);
-            } else if (query.getCategory() == QueryCategory.LTL) {
-                LTLQueryVisitor XMLVisitor = new LTLQueryVisitor();
-                queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), null));
-            } else if (query.getCategory() == QueryCategory.HyperLTL) {
-                HyperLTLQueryVisitor XMLVisitor = new HyperLTLQueryVisitor();
-                queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), null));
-            } else if (query.getCategory() == QueryCategory.SMC) {
-                SMCQueryVisitor XMLVisitor = new SMCQueryVisitor();
-                queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), dataLayerQuery.getName(), dataLayerQuery.getSmcSettings()));
-            } else {
-                boolean control = lens != null && lens.isGame() && query.useGameSemantics();
-                String name = control ? null : (dataLayerQuery == null ? model.name() : dataLayerQuery.getName());
-                CTLQueryVisitor XMLVisitor = new CTLQueryVisitor();
-                queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), name, control));
+            try (PrintStream queryStream = new PrintStream(queryFile)) {
+                if (query == null) {
+                    throw new FileNotFoundException(null);
+                } else if (query.getCategory() == QueryCategory.LTL) {
+                    LTLQueryVisitor XMLVisitor = new LTLQueryVisitor();
+                    queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), null));
+                } else if (query.getCategory() == QueryCategory.HyperLTL) {
+                    HyperLTLQueryVisitor XMLVisitor = new HyperLTLQueryVisitor();
+                    queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), null));
+                } else if (query.getCategory() == QueryCategory.SMC) {
+                    SMCQueryVisitor XMLVisitor = new SMCQueryVisitor();
+                    queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), dataLayerQuery.getName(), dataLayerQuery.getSmcSettings()));
+                } else {
+                    boolean control = lens != null && lens.isGame() && query.useGameSemantics();
+                    String name = control ? null : (dataLayerQuery == null ? model.name() : dataLayerQuery.getName());
+                    CTLQueryVisitor XMLVisitor = new CTLQueryVisitor();
+                    queryStream.append(XMLVisitor.getXMLQueryFor(query.getProperty(), name, control));
+                }
             }
-			queryStream.close();
 		} catch(FileNotFoundException e) {
 			System.err.append("An error occurred while exporting the model to verifytapn. Verification cancelled.");
 			return null;
@@ -103,44 +103,44 @@ public class VerifyTAPNExporter {
     }
 
     protected void outputModel(TimedArcPetriNet model, File modelFile, NameMapping mapping, DataLayer guiModel, TAPNLens lens) throws FileNotFoundException {
-        PrintStream modelStream = new PrintStream(modelFile);
+        try (PrintStream modelStream = new PrintStream(modelFile)) {
 
-		modelStream.append("<pnml>\n");
-		modelStream.append("<net id=\"" + model.name() + "\" type=\"P/T net\">\n");
+            modelStream.append("<pnml>\n");
+            modelStream.append("<net id=\"" + model.name() + "\" type=\"P/T net\">\n");
 
-        outputDeclarations(modelStream);
+            outputDeclarations(modelStream);
 
-        for(TimedPlace p : model.places()) {
-            outputPlace(p, modelStream, guiModel, mapping);
-        }
-		
-		for(TimedTransition t : model.transitions()) {
-            outputTransition(t,modelStream, guiModel, mapping);
-        }
-		
-		for(TimedInputArc inputArc : model.inputArcs()) {
-            outputInputArc(inputArc, modelStream);
-        }
-		
-		for(TimedOutputArc outputArc : model.outputArcs()) {
-            outputOutputArc(outputArc, modelStream);
-        }
-		
-		for(TransportArc transArc : model.transportArcs()) {
-            outputTransportArc(transArc, modelStream);
-        }
-		
-		for(TimedInhibitorArc inhibArc : model.inhibitorArcs()) {
-            outputInhibitorArc(inhibArc, modelStream);
-        }
+            for(TimedPlace p : model.places()) {
+                outputPlace(p, modelStream, guiModel, mapping);
+            }
 
-        if (model.parentNetwork() != null && lens != null && lens.isStochastic()) {
-            outputCustomDistributions(modelStream, model);
-        }
+            for(TimedTransition t : model.transitions()) {
+                outputTransition(t,modelStream, guiModel, mapping);
+            }
 
-        modelStream.append("</net>\n");
-		modelStream.append("</pnml>");
-		modelStream.close();
+            for(TimedInputArc inputArc : model.inputArcs()) {
+                outputInputArc(inputArc, modelStream);
+            }
+
+            for(TimedOutputArc outputArc : model.outputArcs()) {
+                outputOutputArc(outputArc, modelStream);
+            }
+
+            for(TransportArc transArc : model.transportArcs()) {
+                outputTransportArc(transArc, modelStream);
+            }
+
+            for(TimedInhibitorArc inhibArc : model.inhibitorArcs()) {
+                outputInhibitorArc(inhibArc, modelStream);
+            }
+
+            if (model.parentNetwork() != null && lens != null && lens.isStochastic()) {
+                outputCustomDistributions(modelStream, model);
+            }
+
+            modelStream.append("</net>\n");
+            modelStream.append("</pnml>");
+        }
 	}
 
 	protected void outputDeclarations(PrintStream modelStream){

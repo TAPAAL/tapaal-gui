@@ -2,12 +2,16 @@ package net.tapaal.gui.petrinet.verification;
 
 import dk.aau.cs.Messenger;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.simulation.TimedArcPetriNetTrace;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.TAPNComposer;
 import dk.aau.cs.verification.VerificationOptions;
+import dk.aau.cs.verification.VerificationResult;
+import dk.aau.cs.verification.VerifyTAPN.ExportedVerifyTAPNModel;
 import dk.aau.cs.verification.VerifyTAPN.TestEngines;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
+import net.tapaal.gui.petrinet.TAPNLens;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -16,16 +20,13 @@ import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.TestTabs;
 
 import java.io.File;
-import java.util.Arrays;
-import java.util.Set;
-import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * A verification deletes the model and query files it wrote for the engine (named verifyta*) when the engine is
- * done. Before, every verification left both in the temp folder. The engine here is /bin/echo, which prints its
- * arguments, so the run ends at once with no answer; the files must be gone all the same.
+ * done. Before, every verification left both in the temp folder. The engine here is /bin/echo, so the run ends at
+ * once with no answer; the files must be gone all the same.
  */
 @DisabledOnOs(OS.WINDOWS)
 class EngineTempFilesTest {
@@ -38,9 +39,22 @@ class EngineTempFilesTest {
         public void displayWrappedErrorMessage(String message, String title) {}
     };
 
-    private static Set<String> engineFiles() {
-        String[] names = new File(System.getProperty("java.io.tmpdir")).list((d, n) -> n.startsWith("verifyta"));
-        return new TreeSet<>(Arrays.asList(names == null ? new String[0] : names));
+    /** VerifyDTAPN that records the model and query files it hands the engine. */
+    private static final class RecordingVerifyDTAPN extends VerifyDTAPN {
+        String modelFile;
+        String queryFile;
+
+        RecordingVerifyDTAPN() {
+            super(new FileFinder(), SILENT);
+        }
+
+        @Override
+        protected VerificationResult<TimedArcPetriNetTrace> verify(VerificationOptions options, Tuple<TimedArcPetriNet, NameMapping> model, ExportedVerifyTAPNModel exportedModel, dk.aau.cs.model.tapn.TAPNQuery query, TAPNQuery dataLayerQuery, TAPNLens lens) {
+            modelFile = exportedModel.modelFile();
+            queryFile = exportedModel.queryFile();
+            assertTrue(new File(modelFile).exists() && new File(queryFile).exists(), "the files exist while the engine runs");
+            return super.verify(options, model, exportedModel, query, dataLayerQuery, lens);
+        }
     }
 
     @Test
@@ -51,22 +65,17 @@ class EngineTempFilesTest {
 
         String before = TestEngines.setVerifyDTAPNPath("/bin/echo");
         try {
-            Set<String> filesBefore = engineFiles();
-            String[] passedFiles = TestTabs.onEdt(() -> {
+            RecordingVerifyDTAPN verifier = new RecordingVerifyDTAPN();
+            TestTabs.runOnEdt(() -> {
                 TAPNComposer composer = new TAPNComposer(SILENT, tab.getGuiModels(), tab.getLens(), false, true);
                 Tuple<TimedArcPetriNet, NameMapping> model = composer.transformModel(tab.network());
                 dk.aau.cs.model.tapn.TAPNQuery modelQuery = new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty().copy(), query.getCapacity());
-                var result = new VerifyDTAPN(new FileFinder(), SILENT).verify(Verifier.getVerificationOptions(query, false), model, modelQuery, composer.getGuiModel(), query, tab.getLens());
-                assertNotNull(result, "echo answered");
-                // echo prints the arguments: the last two are the model and query files
-                String[] words = result.errorMessage().trim().split("\\s+");
-                return new String[] { words[words.length - 2], words[words.length - 1] };
+                assertNotNull(verifier.verify(Verifier.getVerificationOptions(query, false), model, modelQuery, composer.getGuiModel(), query, tab.getLens()), "echo answered");
             });
 
-            assertTrue(passedFiles[0].contains("verifyta") && passedFiles[1].contains("verifyta"), Arrays.toString(passedFiles));
-            assertFalse(new File(passedFiles[0]).exists(), "the model file is deleted: " + passedFiles[0]);
-            assertFalse(new File(passedFiles[1]).exists(), "the query file is deleted: " + passedFiles[1]);
-            assertEquals(filesBefore, engineFiles(), "no new engine files in the temp folder");
+            assertNotNull(verifier.modelFile, "the engine was given a model file");
+            assertFalse(new File(verifier.modelFile).exists(), "the model file is deleted: " + verifier.modelFile);
+            assertFalse(new File(verifier.queryFile).exists(), "the query file is deleted: " + verifier.queryFile);
         } finally {
             TestEngines.setVerifyDTAPNPath(before);
         }

@@ -105,8 +105,9 @@ public class Color {
         if (tuple != null)
             result = 31 * result + tuple.hashCode();
 
-        if (colorType != null)
-            result = 31 * result + colorType.hashCode();
+        // the type by name, as equals compares it (a copied type is equal but another object); any dot equals any dot
+        if (colorType != null && colorType.getName() != null && !"dot".equals(colorName))
+            result = 31 * result + colorType.getName().hashCode();
 
         if (colorName != null)
             result = 31 * result + colorName.hashCode();

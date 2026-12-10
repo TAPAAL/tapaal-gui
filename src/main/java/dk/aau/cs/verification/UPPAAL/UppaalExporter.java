@@ -49,8 +49,10 @@ public class UppaalExporter {
 		
 		try { 
 			Tuple<dk.aau.cs.model.NTA.NTA, dk.aau.cs.model.NTA.UPPAALQuery> translatedModel = translator.translate(model, query);
-			translatedModel.value1().outputToUPPAALXML(new PrintStream(modelFile));
-			translatedModel.value2().output(new PrintStream(queryFile));
+			try (PrintStream modelStream = new PrintStream(modelFile); PrintStream queryStream = new PrintStream(queryFile)) {
+				translatedModel.value1().outputToUPPAALXML(modelStream);
+				translatedModel.value2().output(queryStream);
+			}
 		} catch(UnsupportedModelException | UnsupportedQueryException e) {
 			throw e;
 		} catch (Exception e) {

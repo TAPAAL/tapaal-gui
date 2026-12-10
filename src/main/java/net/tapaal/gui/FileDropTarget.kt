@@ -18,12 +18,13 @@ abstract class FileDropTarget(private val supportedFileExtension: Array<String> 
 
     @Synchronized
     override fun drop(dropEvent: DropTargetDropEvent) {
+        // accept first: some platforms hand out the dropped data only after the drop is accepted
+        dropEvent.acceptDrop(DnDConstants.ACTION_REFERENCE)
         val files = filesOf(dropEvent.transferable, supportedFileExtension)
         if (files.isEmpty()) {
-            dropEvent.rejectDrop()
+            dropEvent.dropComplete(false)
             return
         }
-        dropEvent.acceptDrop(DnDConstants.ACTION_REFERENCE)
         onDrop(files)
         dropEvent.dropComplete(true)
     }

@@ -85,6 +85,7 @@ public abstract class ObsOperator extends ObsExpression {
                     .getConstructor(ObsExpression.class, ObsExpression.class)
                     .newInstance(left.deepCopy(), right.deepCopy());
             copy.setParent(parent);
+            copy.hadParentheses = hadParentheses;
             return copy;
         } catch (Exception e) {
             throw new RuntimeException("Failed to copy ObsOperator", e);
