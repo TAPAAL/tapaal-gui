@@ -40,6 +40,7 @@ import javax.swing.event.HyperlinkEvent;
 
 import net.tapaal.Preferences;
 import net.tapaal.mcp.acp.AcpSession;
+import net.tapaal.mcp.acp.Attachment;
 import net.tapaal.mcp.acp.ChatFormat;
 import net.tapaal.mcp.acp.ChatModel;
 import net.tapaal.mcp.acp.ChatModel.Item;
@@ -49,6 +50,7 @@ import net.tapaal.mcp.server.McpServerController;
 import net.tapaal.mcp.tools.OnEdt;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
+import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.PetriNetTab;
 
 /**
@@ -187,6 +189,14 @@ final class AgentChatPanel extends JPanel {
             }
         }
     };
+    /** The files attached to the next message, shown as chips above the input. */
+    private final List<Attachment> attachments = new ArrayList<>();
+    final JPanel attachmentRow = new JPanel(new WrapLayout(4, 2, null));
+    /** What a .tapn file dropped on the chat does: opens the net in TAPAAL, as a drop on TAPAAL's window. Replaced in tests. */
+    java.util.function.Consumer<List<java.io.File>> openNets = files -> {
+        var controller = TAPAALGUI.getAppGuiController();
+        if (controller != null) controller.openFiles(files);
+    };
     /** Stop as a small square, so that the working line and it fit a narrow chat; its tooltip and name say Stop. */
     final JButton stopButton = new JButton(new StopIcon());
     private final JButton dockButton = new JButton();
@@ -305,7 +315,7 @@ final class AgentChatPanel extends JPanel {
                 if (input.getText().isBlank()) closeWindow();
             }
         });
-        input.setToolTipText("Enter sends; Shift+Enter starts a new line");
+        input.setToolTipText("Enter sends; Shift+Enter starts a new line. Drop files on the chat or paste an image to attach them");
         // Under the input: Copy all and New. There is no Send button: Enter sends, as the input's placeholder says.
         buttonRow.setLayout(new WrapLayout(6, 4, null)); // one line, or two in a very narrow chat
         buttonRow.add(copyButton);
@@ -313,6 +323,8 @@ final class AgentChatPanel extends JPanel {
         JPanel inputPanel = new JPanel(new BorderLayout(0, 6));
         inputPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         inputPanel.add(inputScroll, BorderLayout.CENTER);
+        attachmentRow.setVisible(false);
+        inputPanel.add(attachmentRow, BorderLayout.NORTH);
         inputPanel.add(buttonRow, BorderLayout.SOUTH);
         workingLabel.setFont(workingLabel.getFont().deriveFont(Font.ITALIC));
         workingLabel.setForeground(WORKING_COLOR);
@@ -348,7 +360,190 @@ final class AgentChatPanel extends JPanel {
                 relinkIfNetChanged();
             }
         });
+        // Files dropped anywhere on the chat, and images pasted into the input, are attached to the next message.
+        for (JComponent c : List.of(this, input, transcript, (JComponent) scroll.getViewport())) acceptAttachments(c);
         refresh();
+    }
+
+    /** The component takes dropped files and pasted images as attachments; its own text dragging and pasting stay. */
+    private void acceptAttachments(JComponent c) {
+        if (!(c.getTransferHandler() instanceof AttachHandler)) c.setTransferHandler(new AttachHandler(c.getTransferHandler()));
+    }
+
+    /** Takes dropped files and pasted or dropped images; everything else goes to the component's own handler. */
+    private final class AttachHandler extends javax.swing.TransferHandler {
+        private final javax.swing.TransferHandler own;
+
+        AttachHandler(javax.swing.TransferHandler own) {
+            this.own = own;
+        }
+
+        // During a drag from another program its data cannot be read yet (only once dropped): canImport goes by the
+        // flavors offered, importData reads them.
+        @Override
+        public boolean canImport(TransferSupport support) {
+            if (ours(support.getDataFlavors(), support.isDrop())) {
+                if (support.isDrop() && (support.getSourceDropActions() & COPY) != 0) support.setDropAction(COPY);
+                return true;
+            }
+            return own != null && own.canImport(support);
+        }
+
+        @Override
+        public boolean importData(TransferSupport support) {
+            if (!ours(support.getDataFlavors(), support.isDrop())) return own != null && own.importData(support);
+            List<Object> taken = filesOrImage(support.getTransferable());
+            if (taken.isEmpty()) return own != null && own.importData(support);
+            attach(taken);
+            return true;
+        }
+
+        @Override
+        public int getSourceActions(JComponent c) {
+            return own == null ? NONE : own.getSourceActions(c);
+        }
+
+        @Override
+        public void exportAsDrag(JComponent comp, java.awt.event.InputEvent e, int action) {
+            if (own != null) own.exportAsDrag(comp, e, action);
+        }
+
+        @Override
+        public void exportToClipboard(JComponent comp, java.awt.datatransfer.Clipboard clip, int action) {
+            if (own != null) own.exportToClipboard(comp, clip, action);
+        }
+    }
+
+    /**
+     * Whether a transfer with these flavors is attached: files, or an image. A pasted image that comes with text (as
+     * Excel and Word put a table on the clipboard) is pasted as its text.
+     */
+    static boolean ours(java.awt.datatransfer.DataFlavor[] flavors, boolean drop) {
+        boolean files = false, image = false, text = false;
+        for (java.awt.datatransfer.DataFlavor f : flavors) {
+            if (f.isFlavorJavaFileListType() || "text".equals(f.getPrimaryType()) && "uri-list".equals(f.getSubType())) files = true;
+            else if (f.equals(java.awt.datatransfer.DataFlavor.imageFlavor)) image = true;
+            else if (f.isFlavorTextType()) text = true;
+        }
+        return files || image && (drop || !text);
+    }
+
+    /** The files (as File) or the image (as Image) the transfer carries; empty for text and anything else. */
+    static List<Object> filesOrImage(java.awt.datatransfer.Transferable t) {
+        try {
+            if (t.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)
+                && t.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) instanceof List<?> files) {
+                return files.stream().filter(java.io.File.class::isInstance).map(f -> (Object) f).toList();
+            }
+            for (java.awt.datatransfer.DataFlavor f : t.getTransferDataFlavors()) {
+                // a file manager's drop on Linux: the files as a text/uri-list
+                if ("text".equals(f.getPrimaryType()) && "uri-list".equals(f.getSubType()) && f.getRepresentationClass() == String.class) {
+                    List<Object> files = new ArrayList<>();
+                    for (String line : ((String) t.getTransferData(f)).split("\r?\n")) {
+                        if (line.startsWith("file:")) files.add(new java.io.File(java.net.URI.create(line.strip())));
+                    }
+                    if (!files.isEmpty()) return files;
+                }
+            }
+            if (t.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.imageFlavor)
+                && t.getTransferData(java.awt.datatransfer.DataFlavor.imageFlavor) instanceof java.awt.Image image) {
+                return List.of(image);
+            }
+        } catch (java.awt.datatransfer.UnsupportedFlavorException | java.io.IOException | IllegalArgumentException
+                 | IllegalStateException e) {
+            return List.of(); // IllegalStateException includes InvalidDnDOperationException: a drag not yet dropped
+        }
+        return List.of();
+    }
+
+    /**
+     * Attaches the files and images to the next message. A .tapn file opens in TAPAAL instead, as a drop on TAPAAL's
+     * window does; what cannot be attached is said in a note.
+     */
+    void attach(List<Object> taken) {
+        List<java.io.File> nets = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
+        boolean tooMany = false;
+        for (Object o : taken) {
+            if (o instanceof java.io.File f && f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".tapn")) {
+                nets.add(f);
+                continue;
+            }
+            if (attachments.size() >= Attachment.MAX_PER_MESSAGE) {
+                tooMany = true;
+                continue; // a net later in the drop still opens
+            }
+            try {
+                Attachment a = o instanceof java.io.File f ? Attachment.of(f) : Attachment.of(bufferedImage((java.awt.Image) o), pastedName());
+                if (attachments.stream().anyMatch(b -> b.uri().equals(a.uri()))) continue; // attached already
+                if (a.isImage() && !session.acceptsImages()) {
+                    refused.add(a.name() + " is an image, which " + model.agentName() + " does not take.");
+                } else if (a.isPdf() && !session.acceptsPdfs()) {
+                    refused.add(a.name() + " is a PDF, which " + model.agentName() + " does not take.");
+                } else {
+                    attachments.add(a);
+                }
+            } catch (Attachment.Refused e) {
+                refused.add(e.getMessage());
+            }
+        }
+        if (tooMany) refused.add("At most " + Attachment.MAX_PER_MESSAGE + " files can go with one message.");
+        if (!refused.isEmpty()) model.addNote(ChatModel.Note.Level.WARNING, "Not attached: " + String.join(" ", refused), null);
+        showAttachments();
+        if (!nets.isEmpty()) openNets.accept(nets);
+        focusInput();
+    }
+
+    /** The files attached to the next message (for tests). */
+    List<Attachment> attachments() {
+        return List.copyOf(attachments);
+    }
+
+    private String pastedName() {
+        int n = 1;
+        for (Attachment a : attachments) if (a.name().startsWith("pasted-image")) n++;
+        return "pasted-image-" + n + ".png";
+    }
+
+    private static java.awt.image.BufferedImage bufferedImage(java.awt.Image image) {
+        if (image instanceof java.awt.image.BufferedImage b) return b;
+        javax.swing.ImageIcon loaded = new javax.swing.ImageIcon(image); // waits until the image is loaded
+        java.awt.image.BufferedImage b = new java.awt.image.BufferedImage(Math.max(1, loaded.getIconWidth()),
+            Math.max(1, loaded.getIconHeight()), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = b.createGraphics();
+        g.drawImage(loaded.getImage(), 0, 0, null);
+        g.dispose();
+        return b;
+    }
+
+    /** The chips of the attached files: the name and size, and × to remove it. */
+    private void showAttachments() {
+        attachmentRow.removeAll();
+        for (Attachment a : attachments) {
+            JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+            chip.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Color.LIGHT_GRAY, 1, true),
+                BorderFactory.createEmptyBorder(1, 4, 1, 2)));
+            JLabel label = new JLabel(a.name() + " (" + a.sizeText() + ")");
+            label.putClientProperty("html.disable", Boolean.TRUE);
+            label.setToolTipText((a.isImage() ? "An image" : a.isPdf() ? "A PDF" : "A text file") + " sent with your next message");
+            JButton remove = new JButton("×");
+            remove.setBorder(BorderFactory.createEmptyBorder(0, 3, 0, 3));
+            remove.setContentAreaFilled(false);
+            remove.setFocusPainted(false);
+            remove.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            remove.setToolTipText("Don't send " + a.name());
+            remove.getAccessibleContext().setAccessibleName("Remove " + a.name());
+            remove.addActionListener(e -> {
+                attachments.remove(a);
+                showAttachments();
+            });
+            chip.add(label);
+            chip.add(remove);
+            attachmentRow.add(chip);
+        }
+        attachmentRow.setVisible(!attachments.isEmpty());
+        attachmentRow.revalidate();
+        attachmentRow.repaint();
     }
 
     private String conversationKey() {
@@ -505,10 +700,12 @@ final class AgentChatPanel extends JPanel {
             closeWindow();
             return;
         }
-        if (text.isEmpty() || session.isTurnRunning()) return;
+        if (text.isEmpty() && attachments.isEmpty() || session.isTurnRunning()) return;
         if (!session.isAlive()) startIfNeeded(true);
-        if (session.prompt(text)) {
+        if (session.prompt(text, List.copyOf(attachments))) {
             input.setText("");
+            attachments.clear();
+            showAttachments();
             for (ChatModel.Question q : model.openQuestions()) model.closed(q, NOT_ANSWERED);
         }
     }
@@ -742,10 +939,20 @@ final class AgentChatPanel extends JPanel {
                 transcript.add(v.row);
             }
         }
+        // the messages' text areas take dropped files too (they would refuse them: they are not editable)
+        for (View v : views) acceptAttachmentsIn(v.row);
         transcript.revalidate();
         transcript.repaint();
         // Follow the conversation, unless the user scrolled up to read.
         if (atBottom) SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum()));
+    }
+
+    private void acceptAttachmentsIn(Component c) {
+        // not an editable field (a question's Other:), where a paste is the user's typing
+        if (c instanceof javax.swing.text.JTextComponent t && !t.isEditable()) acceptAttachments(t);
+        if (c instanceof java.awt.Container container) {
+            for (Component child : container.getComponents()) acceptAttachmentsIn(child);
+        }
     }
 
     /** Looks ids up in the selected net from now on (once each), and remembers which net that is. */

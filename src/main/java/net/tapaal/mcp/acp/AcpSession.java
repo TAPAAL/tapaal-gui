@@ -126,6 +126,9 @@ public final class AcpSession {
     private boolean mcpHttp;
     /** Whether the agent can reopen a conversation (agentCapabilities.loadSession). */
     private boolean loadSession;
+    /** Whether the agent takes images and embedded files in a message (initialize's promptCapabilities). */
+    private boolean promptImages;
+    private boolean promptEmbedded;
     /** The conversation to reopen once the agent is initialized (and logged in), or null for a new one. */
     private Load pendingLoad;
     /** Whether session/load runs: the agent replays the conversation, which is kept to be shown once it is reopened. */
@@ -145,6 +148,8 @@ public final class AcpSession {
     private String queuedPrompt;
     /** The transcript's message for {@link #queuedPrompt}, once shown: answers sent with it go before it. */
     private ChatModel.UserMessage queuedMessage;
+    /** The files sent with {@link #queuedPrompt}. */
+    private List<Attachment> queuedAttachments = List.of();
     /** Answers to questions given while a turn ran: sent as the user's next message when the turn ends. */
     private String afterTurn;
     /** The questions whose answers {@link #afterTurn} holds. */
@@ -434,6 +439,10 @@ public final class AcpSession {
         mcpHttp = r.get("agentCapabilities") instanceof Map<?, ?> caps
             && caps.get("mcpCapabilities") instanceof Map<?, ?> mcp && Boolean.TRUE.equals(mcp.get("http"));
         loadSession = r.get("agentCapabilities") instanceof Map<?, ?> caps && Boolean.TRUE.equals(caps.get("loadSession"));
+        Map<?, ?> prompts = r.get("agentCapabilities") instanceof Map<?, ?> caps && caps.get("promptCapabilities") instanceof Map<?, ?> p
+            ? p : Map.of();
+        promptImages = Boolean.TRUE.equals(prompts.get("image"));
+        promptEmbedded = Boolean.TRUE.equals(prompts.get("embeddedContext"));
         List<AuthMethod> methods = new ArrayList<>();
         if (r.get("authMethods") instanceof List<?> list) {
             for (Object o : list) {
@@ -490,7 +499,7 @@ public final class AcpSession {
             replayed.clear();
             // A turn cut off when the conversation was left: its tool calls never finish.
             model.stopUnfinishedToolCalls();
-            if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt); // typed meanwhile: after the history
+            if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt, names(queuedAttachments)); // typed meanwhile: after the history
             String unasked = modes(result instanceof Map<?, ?> m ? m.get("modes") : null);
             if (unasked != null) {
                 switchToAsking(unasked, true, this::sessionReady);
@@ -530,7 +539,7 @@ public final class AcpSession {
                 + "for 30 days unless cleanupPeriodDays is raised); a new one starts."
             : "The conversation saved with " + load.savedWith() + " can't be reopened (" + reason + "); a new one starts.",
             mayHaveExpired ? reason : null);
-        if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt); // a message typed meanwhile goes to the new one
+        if (queuedPrompt != null) queuedMessage = model.addUserMessage(queuedPrompt, names(queuedAttachments)); // a message typed meanwhile goes to the new one
         newSession();
     }
 
@@ -609,28 +618,82 @@ public final class AcpSession {
      * @return whether it was sent or queued
      */
     public boolean prompt(String text) {
-        if (text == null || text.isBlank() || turnRunning || connection == null || closing) return false;
+        return prompt(text, List.of());
+    }
+
+    /**
+     * Sends the user's message with the files attached to it (the text may then be empty). As {@link #prompt(String)}.
+     *
+     * @return whether it was sent or queued
+     */
+    public boolean prompt(String text, List<Attachment> attachments) {
+        if (text == null) text = "";
+        if (text.isBlank() && attachments.isEmpty() || turnRunning || connection == null || closing) return false;
         if (!ready) {
             if (queuedPrompt != null) return false;
             queuedPrompt = text;
+            queuedAttachments = List.copyOf(attachments);
             // While a conversation is being reopened, the message is shown after its history (or after the note that
             // it could not be reopened).
-            if (pendingLoad == null) queuedMessage = model.addUserMessage(text);
+            if (pendingLoad == null) queuedMessage = model.addUserMessage(text, names(attachments));
             return true;
         }
-        model.addUserMessage(text);
-        sendPrompt(text);
+        model.addUserMessage(text, names(attachments));
+        sendPrompt(text, attachments);
         return true;
     }
 
+    /**
+     * Whether the agent takes images in a message; true until it has said (a message waits for it, and an image the
+     * agent then does not take is left out with a note).
+     */
+    public boolean acceptsImages() {
+        return !initialized || promptImages;
+    }
+
+    /** Whether the agent takes PDFs (as embedded resources); true until it has said, as {@link #acceptsImages()}. */
+    public boolean acceptsPdfs() {
+        return !initialized || promptEmbedded;
+    }
+
+    private static List<String> names(List<Attachment> attachments) {
+        return attachments.stream().map(Attachment::name).toList();
+    }
+
     private void sendPrompt(String text) {
+        sendPrompt(text, List.of());
+    }
+
+    private void sendPrompt(String text, List<Attachment> attachments) {
         if (sessionId == null || connection == null) return;
-        Map<String, Object> block = new LinkedHashMap<>();
-        block.put("type", "text");
-        block.put("text", text);
+        List<Object> blocks = new ArrayList<>();
+        if (!text.isBlank()) {
+            Map<String, Object> block = new LinkedHashMap<>();
+            block.put("type", "text");
+            block.put("text", text);
+            blocks.add(block);
+        }
+        List<String> leftOut = new ArrayList<>();
+        java.util.Set<String> kinds = new java.util.LinkedHashSet<>();
+        for (Attachment a : attachments) {
+            if (a.isImage() && !promptImages) {
+                leftOut.add(a.name());
+                kinds.add("images");
+            } else if (a.isPdf() && !promptEmbedded) {
+                leftOut.add(a.name());
+                kinds.add("PDFs");
+            } else {
+                blocks.add(a.block(promptEmbedded));
+            }
+        }
+        if (!leftOut.isEmpty()) {
+            model.addNote(Note.Level.WARNING, model.agentName() + " does not take " + String.join(" or ", kinds) + ", so "
+                + String.join(", ", leftOut) + (blocks.isEmpty() ? " was not sent." : " was left out of the message."), null);
+        }
+        if (blocks.isEmpty()) return;
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("sessionId", sessionId);
-        params.put("prompt", List.of(block));
+        params.put("prompt", blocks);
         turnRunning = true;
         model.setState(State.WORKING);
         String forSession = sessionId;
@@ -779,6 +842,7 @@ public final class AcpSession {
         turnRunning = false;
         queuedPrompt = null;
         queuedMessage = null;
+        queuedAttachments = List.of();
         afterTurn = null;
         answersAfterTurn.clear();
         pendingLoad = null;
@@ -804,6 +868,7 @@ public final class AcpSession {
         turnRunning = false;
         queuedPrompt = null;
         queuedMessage = null;
+        queuedAttachments = List.of();
         endQuestions();
         pendingLoad = null;
         permissionRequests.clear();
@@ -893,16 +958,18 @@ public final class AcpSession {
         model.setState(turnRunning ? State.WORKING : State.READY);
         if (queuedPrompt != null) {
             String text = queuedPrompt;
+            List<Attachment> attachments = queuedAttachments;
             queuedPrompt = null;
+            queuedAttachments = List.of();
             // answers given before the message was typed go first, in the same prompt
             if (afterTurn != null) {
-                text = afterTurn + "\n\n" + text;
+                text = text.isBlank() ? afterTurn : afterTurn + "\n\n" + text;
                 afterTurn = null;
                 model.sent(new ArrayList<>(answersAfterTurn), queuedMessage);
                 answersAfterTurn.clear();
             }
             queuedMessage = null;
-            sendPrompt(text);
+            sendPrompt(text, attachments);
         } else if (!turnRunning) {
             sendAnswersAfterTurn();
         }
@@ -1134,6 +1201,7 @@ public final class AcpSession {
         turnRunning = false;
         queuedPrompt = null;
         queuedMessage = null;
+        queuedAttachments = List.of();
         endQuestions();
         pendingLoad = null;
         model.setState(State.ERROR);

@@ -320,4 +320,59 @@ class AgentChatPanelTest {
             java.nio.file.Files.deleteIfExists(log);
         }
     }
+
+    @Test
+    void droppedFilesBecomeChipsANetOpensAndOtherFilesAreRefusedWithANote(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.io.File spec = java.nio.file.Files.writeString(dir.resolve("spec.txt"), "never jam").toFile();
+        java.io.File tapn = java.nio.file.Files.writeString(dir.resolve("machines.tapn"), "<pnml/>").toFile();
+        java.io.File pdf = java.nio.file.Files.write(dir.resolve("engine.bin"), new byte[]{1, 0, 2}).toFile();
+        onEdt(() -> {
+            ChatModel model = new ChatModel();
+            AgentChatPanel panel = new AgentChatPanel(model, new AcpSession(model, Runnable::run));
+            List<List<java.io.File>> opened = new ArrayList<>();
+            panel.openNets = opened::add;
+            panel.attach(List.of(spec, tapn, pdf, spec));
+            assertEquals(List.of("spec.txt"), panel.attachments().stream().map(net.tapaal.mcp.acp.Attachment::name).toList());
+            assertEquals(List.of(List.of(tapn)), opened, "a net opens in TAPAAL, as a drop on its window");
+            assertTrue(panel.attachmentRow.isVisible());
+            List<JLabel> chips = all(panel.attachmentRow, JLabel.class);
+            assertEquals("spec.txt (9 chars)", chips.get(0).getText());
+            assertTrue(model.items().get(0) instanceof ChatModel.Note, "a binary file is refused in a note");
+            assertTrue(model.text(model.items().get(0)).startsWith("Not attached: engine.bin is not a text file"), model.text(model.items().get(0)));
+
+            javax.swing.JButton remove = all(panel.attachmentRow, javax.swing.JButton.class).get(0);
+            remove.doClick();
+            assertTrue(panel.attachments().isEmpty());
+            assertFalse(panel.attachmentRow.isVisible());
+        });
+    }
+
+    @Test
+    void aTransferOfFilesOrAnImageIsAttachedAndTextIsNot() throws Exception {
+        java.awt.datatransfer.Transferable files = new java.awt.datatransfer.Transferable() {
+            public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() {
+                return new java.awt.datatransfer.DataFlavor[]{java.awt.datatransfer.DataFlavor.javaFileListFlavor};
+            }
+            public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor f) {
+                return f.equals(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+            }
+            public Object getTransferData(java.awt.datatransfer.DataFlavor f) {
+                return List.of(new java.io.File("a.txt"));
+            }
+        };
+        assertEquals(List.of(new java.io.File("a.txt")), AgentChatPanel.filesOrImage(files));
+        assertTrue(AgentChatPanel.filesOrImage(new java.awt.datatransfer.StringSelection("just text")).isEmpty(),
+            "text is pasted into the input as before");
+        var image = java.awt.datatransfer.DataFlavor.imageFlavor;
+        var string = java.awt.datatransfer.DataFlavor.stringFlavor;
+        var fileList = java.awt.datatransfer.DataFlavor.javaFileListFlavor;
+        assertFalse(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{string}, false), "text");
+        assertTrue(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{image}, false), "a screenshot pasted");
+        assertFalse(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{image, string}, false),
+            "a table copied from Excel is pasted as its text, not as its picture");
+        assertTrue(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{image, string}, true), "a dropped image");
+        assertTrue(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{fileList, string}, false), "files copied in Finder");
+        assertTrue(AgentChatPanel.ours(new java.awt.datatransfer.DataFlavor[]{
+            new java.awt.datatransfer.DataFlavor("text/uri-list;class=java.lang.String")}, true), "files dropped from a Linux file manager");
+    }
 }

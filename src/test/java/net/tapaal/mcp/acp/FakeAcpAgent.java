@@ -22,7 +22,8 @@ import net.tapaal.mcp.json.Json;
  * orphan (starts a sleep 60 that outlives it; logs {"sleeper": its pid}). Behaviours with "load" in their name advertise
  * loadSession: load (session/load replays an earlier user message, answer, a finished and an unfinished tool call,
  * then answers), load-fails (replays the same, then session/load is an error), load-silent (never answers session/load),
- * load-slow (as load, and a turn runs like slow-no-permission's).
+ * load-slow (as load, and a turn runs like slow-no-permission's). attachments: as normal, and takes images and embedded files
+ * in a message (the others take neither).
  */
 public final class FakeAcpAgent {
     private final String behaviour;
@@ -100,7 +101,7 @@ public final class FakeAcpAgent {
                 result.put("protocolVersion", behaviour.equals("wrong-version") ? 2 : 1);
                 result.put("agentCapabilities", Map.of("loadSession", behaviour.contains("load"),
                     "mcpCapabilities", Map.of("http", !behaviour.equals("no-http"), "sse", false),
-                    "promptCapabilities", Map.of()));
+                    "promptCapabilities", behaviour.equals("attachments") ? Map.of("image", true, "embeddedContext", true) : Map.of()));
                 result.put("agentInfo", Map.of("name", "fake-agent", "title", "Fake agent", "version", "1.0"));
                 result.put("authMethods", behaviour.equals("auth")
                     ? List.of(Map.of("id", "agent-login", "name", "Log in with the browser", "description", "Opens a browser"),

@@ -48,10 +48,21 @@ public final class ChatModel {
     public static final class UserMessage extends Item {
         private final StringBuilder text = new StringBuilder();
         private final String messageId;
+        /** The names of the files sent with it. */
+        private final List<String> attachments;
 
         UserMessage(String messageId, String text) {
+            this(messageId, text, List.of());
+        }
+
+        UserMessage(String messageId, String text, List<String> attachments) {
             this.messageId = messageId;
             this.text.append(text);
+            this.attachments = List.copyOf(attachments);
+        }
+
+        public List<String> attachments() {
+            return attachments;
         }
     }
 
@@ -322,7 +333,11 @@ public final class ChatModel {
 
     /** The item's main text: a message's, a thought's, a tool call's title, a note's or a permission's title. */
     public String text(Item item) {
-        if (item instanceof UserMessage m) return shown(m.text);
+        if (item instanceof UserMessage m) {
+            if (m.attachments.isEmpty()) return shown(m.text);
+            String files = "Attached: " + String.join(", ", m.attachments);
+            return shown(m.text.isEmpty() ? files : m.text + "\n\n" + files);
+        }
         if (item instanceof AgentMessage m) return shown(m.text);
         if (item instanceof Thought t) return shown(t.text);
         if (item instanceof ToolCall c) return shown(c.title.isEmpty() ? "Tool call " + c.id : c.title);
@@ -406,8 +421,13 @@ public final class ChatModel {
     // Changes.
 
     public UserMessage addUserMessage(String text) {
+        return addUserMessage(text, List.of());
+    }
+
+    /** The user's message, with the names of the files sent with it. */
+    public UserMessage addUserMessage(String text, List<String> attachments) {
         // An id of its own, so that an agent's user_message_chunk never adds to it.
-        UserMessage m = new UserMessage("tapaal-prompt-" + (++prompts), text);
+        UserMessage m = new UserMessage("tapaal-prompt-" + (++prompts), text, attachments);
         items.add(m);
         changed();
         return m;
@@ -533,7 +553,7 @@ public final class ChatModel {
 
     /** Appends a chunk to the last item when it is a message of the same kind and id, else starts a new one. */
     private void chunk(Class<? extends Item> type, Map<String, Object> update) {
-        String text = contentText(update.get("content"));
+        String text = type == UserMessage.class ? userContentText(update.get("content")) : contentText(update.get("content"));
         String messageId = update.get("messageId") instanceof String s ? s : null;
         Item last = items.isEmpty() ? null : items.get(items.size() - 1);
         if (last != null && last.getClass() == type && Objects.equals(messageId(last), messageId)) {
@@ -639,6 +659,31 @@ public final class ChatModel {
         if ("image".equals(type)) return "[image]";
         if ("audio".equals(type)) return "[audio]";
         return "";
+    }
+
+    /**
+     * The text of a block of the user's message (a reopened conversation's): an attached file or image by its name,
+     * not its whole text (as {@link #addUserMessage(String, List)} shows it).
+     */
+    static String userContentText(Object block) {
+        if (block instanceof Map<?, ?> b && ("resource".equals(b.get("type")) || "image".equals(b.get("type")))) {
+            Object resource = b.get("resource") instanceof Map<?, ?> r ? r.get("uri") : b.get("uri");
+            String uri = str(resource);
+            String name = uri.isEmpty() ? "image" : uri.replaceFirst("^attachment:", "");
+            try {
+                String path = java.net.URI.create(uri).getPath();
+                if (path != null && !path.isEmpty()) name = path;
+            } catch (IllegalArgumentException notAUri) {
+                // its text as it is
+            }
+            return "\n[Attached: " + name.substring(name.lastIndexOf('/') + 1) + "]";
+        }
+        String text = contentText(block);
+        int colon = text.indexOf(":\n`");
+        if (text.startsWith(Attachment.INLINE_PREFIX) && colon > 0) {
+            return "\n[Attached: " + text.substring(Attachment.INLINE_PREFIX.length(), colon) + "]"; // a file sent inside the text
+        }
+        return text;
     }
 
     /** A tool call's content as text: its text blocks, diffs as the file and new text, terminals named. */

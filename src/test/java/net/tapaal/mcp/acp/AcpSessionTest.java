@@ -994,4 +994,75 @@ class AcpSessionTest {
         assertFalse(on(() -> session.answer(open, "C")), "a closed question takes no answer, so no new agent gets it");
         assertEquals(List.of("Ask me"), promptTexts());
     }
+
+    /** A PNG's first bytes: enough for an attachment to be an image. */
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> promptBlocks() throws Exception {
+        awaitReceived("a prompt", m -> "session/prompt".equals(m.get("method")));
+        return (List<Map<String, Object>>) paramsOf("session/prompt").get("prompt");
+    }
+
+    @Test
+    void attachedFilesGoWithTheMessageAsTheirContentWhenTheAgentTakesThem() throws Exception {
+        Path notes = Files.writeString(dir.resolve("spec.md"), "The machine must never jam.\n");
+        Path picture = Files.write(dir.resolve("sketch.png"), PNG);
+        start("attachments", true);
+        await("ready", () -> model.state() == State.READY);
+        assertTrue(on(() -> session.acceptsImages()));
+        Path paper = Files.writeString(dir.resolve("paper.pdf"), "%PDF-1.7");
+        assertTrue(on(() -> session.prompt("Model this", List.of(Attachment.of(notes.toFile()), Attachment.of(picture.toFile()),
+            Attachment.of(paper.toFile())))));
+        List<Map<String, Object>> blocks = promptBlocks();
+        assertEquals(Map.of("type", "text", "text", "Model this"), blocks.get(0));
+        assertEquals(Map.of("type", "resource", "resource", Map.of("uri", "attachment:spec.md", "mimeType", "text/markdown",
+            "text", "The machine must never jam.\n")), blocks.get(1), "a text file as an embedded resource");
+        assertEquals("image", blocks.get(2).get("type"));
+        assertEquals("image/png", blocks.get(2).get("mimeType"));
+        assertEquals(java.util.Base64.getEncoder().encodeToString(PNG), blocks.get(2).get("data"));
+        assertEquals(Map.of("type", "resource", "resource", Map.of("uri", "attachment:paper.pdf", "mimeType", "application/pdf",
+            "blob", java.util.Base64.getEncoder().encodeToString("%PDF-1.7".getBytes(StandardCharsets.US_ASCII)))), blocks.get(3),
+            "a PDF as an embedded resource with its bytes (Claude's adapter makes it a document)");
+        assertEquals(4, blocks.size());
+        assertFalse(Json.write(blocks).contains(dir.toString()), "only the files' names go to the agent, not their folders");
+        awaitTurnEnd();
+        Item message = on(() -> model.items().get(0));
+        assertEquals("Model this\n\nAttached: spec.md, sketch.png, paper.pdf", on(() -> model.text(message)), "the files are shown by name");
+    }
+
+    @Test
+    void anAgentThatTakesNoFilesGetsATextFilesTextInTheMessageAndNoImage() throws Exception {
+        Path notes = Files.writeString(dir.resolve("spec.txt"), "never jam");
+        Path picture = Files.write(dir.resolve("sketch.png"), PNG);
+        Path paper = Files.writeString(dir.resolve("paper.pdf"), "%PDF-1.7");
+        start("normal", true);
+        await("ready", () -> model.state() == State.READY);
+        assertFalse(on(() -> session.acceptsImages()), "the agent said it takes no images");
+        assertFalse(on(() -> session.acceptsPdfs()), "nor embedded files");
+        assertTrue(on(() -> session.prompt("", List.of(Attachment.of(notes.toFile()), Attachment.of(picture.toFile()),
+            Attachment.of(paper.toFile())))), "a message of files only");
+        List<Map<String, Object>> blocks = promptBlocks();
+        assertEquals(List.of(Map.of("type", "text", "text", "Attached file spec.txt:\n```\nnever jam\n```")), blocks,
+            "the text inline, and the image left out");
+        assertTrue(items(Note.class).stream().anyMatch(n -> {
+            try {
+                return on(() -> model.text(n)).equals("Fake agent does not take images or PDFs, so sketch.png, paper.pdf was left out of the message.");
+            } catch (Exception e) {
+                return false;
+            }
+        }), on(this::transcript));
+        awaitTurnEnd();
+    }
+
+    @Test
+    void aMessageTypedWhileTheAgentStartsKeepsItsFiles() throws Exception {
+        Path notes = Files.writeString(dir.resolve("spec.txt"), "never jam");
+        start("attachments", true);
+        assertTrue(on(() -> session.prompt("Read this", List.of(Attachment.of(notes.toFile())))), "queued until the agent is ready");
+        List<Map<String, Object>> blocks = promptBlocks();
+        assertEquals(2, blocks.size(), blocks.toString());
+        assertEquals("resource", blocks.get(1).get("type"));
+        awaitTurnEnd();
+    }
 }
