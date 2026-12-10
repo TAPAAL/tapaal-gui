@@ -52,6 +52,22 @@ class RenameInQueriesTest {
     }
 
     @Test
+    void renamingSendersPlaceLeavesAQueryNamingOnlyReceiversPlace() throws Exception {
+        // the report of 8 December: EF Receiver.P = 1, then Sender's P renamed to Q
+        PetriNetTab tab = TestTabs.fromXml(NET.replace("EF (Sender.P &gt;= 1 and Receiver.P &gt;= 1)", "EF Receiver.P = 1"), "rename-other.tapn");
+        TestTabs.runOnEdt(() -> {
+            String before = query(tab);
+            assertEquals("EF Receiver.P = 1", before.trim());
+            LocalTimedPlace p = (LocalTimedPlace) tab.network().getTAPNByName("Sender").getPlaceByName("P");
+            RenameTimedPlaceCommand rename = new RenameTimedPlaceCommand(tab, p, "P", "Q");
+            rename.redo();
+            assertEquals(before, query(tab), "the query names Receiver's P, which keeps its name");
+            rename.undo();
+            assertEquals(before, query(tab));
+        });
+    }
+
+    @Test
     void renamingSendersTransitionLeavesReceiversTransition() {
         TCTLTransitionNode sender = new TCTLTransitionNode("Sender", "T");
         TCTLTransitionNode receiver = new TCTLTransitionNode("Receiver", "T");
