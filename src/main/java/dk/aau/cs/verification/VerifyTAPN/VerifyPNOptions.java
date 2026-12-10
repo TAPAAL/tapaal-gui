@@ -11,7 +11,6 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryReductionTime;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.AlgorithmOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryCategory;
-import pipe.gui.MessengerImpl;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 
 public class VerifyPNOptions extends VerifyTAPNOptions{
@@ -105,7 +104,7 @@ public class VerifyPNOptions extends VerifyTAPNOptions{
                     unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
                 }
             } catch (IOException e) {
-                new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
+                dk.aau.cs.util.TempFiles.failed(e);
             }
         }
 	}

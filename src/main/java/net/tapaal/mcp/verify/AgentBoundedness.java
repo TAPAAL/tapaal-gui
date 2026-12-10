@@ -114,6 +114,8 @@ final class AgentBoundedness {
         } catch (Throwable t) {
             if (stopRequested()) {
                 status = Status.STOPPED;
+            } else if (t instanceof VerificationRunner.TempFileException) {
+                fail(t.getMessage());
             } else {
                 System.err.println("Agent boundedness check run " + run.id() + " failed:");
                 t.printStackTrace();

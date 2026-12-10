@@ -810,7 +810,13 @@ public final class VerificationRunner implements TraceSource {
             }
         });
 
-        AgentVerificationWorker worker = startWorker(run, query, engine, messenger);
+        AgentVerificationWorker worker;
+        try {
+            worker = startWorker(run, query, engine, messenger);
+        } catch (TempFileException e) {
+            run.set(i, error(run.id, queued.queryUid(), queued.queryName(), e.getMessage()));
+            return;
+        }
         if (worker == null) {
             run.set(i, outcome(run.id, queued.queryUid(), queued.queryName(), QueryOutcome.Status.STOPPED));
             return;
@@ -865,19 +871,34 @@ public final class VerificationRunner implements TraceSource {
         try {
             SwingUtilities.invokeAndWait(() -> out.add(start.get()));
         } catch (InvocationTargetException e) {
+            if (e.getCause() instanceof TempFileException t) throw t;
             throw new IllegalStateException("Starting the verification failed", e.getCause());
         }
         return out.get(0);
     }
 
-    /** {@code make}, with the temporary files it makes (an unfolded net's) added to {@code into}. */
+    /**
+     * {@code make}, with the temporary files it makes (an unfolded net's) added to {@code into}. A temporary file it
+     * could not make ends it with a {@link TempFileException}, and the files made so far are deleted.
+     */
     static <T> T collectingTempFiles(List<File> into, java.util.concurrent.Callable<T> make) {
         try {
             return TempFiles.collecting(into, make);
         } catch (RuntimeException e) {
             throw e;
+        } catch (java.io.IOException e) {
+            TempFiles.delete(into);
+            throw new TempFileException(e);
         } catch (Exception e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** TAPAAL could not make a temporary file the engine needs (where TAPAAL's own runs show an error dialog). */
+    static final class TempFileException extends IllegalStateException {
+        TempFileException(java.io.IOException cause) {
+            super("TAPAAL could not make a temporary file for the engine (" + cause.getMessage() + "), so nothing was verified."
+                + " Ask the user to check that the system's temporary folder exists, is writable and has free space.", cause);
         }
     }
 

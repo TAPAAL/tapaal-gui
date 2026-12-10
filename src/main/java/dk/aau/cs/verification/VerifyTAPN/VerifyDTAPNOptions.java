@@ -7,7 +7,6 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryCategory;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.SearchOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.WorkflowMode;
-import pipe.gui.MessengerImpl;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 
 import java.io.File;
@@ -176,7 +175,7 @@ public class VerifyDTAPNOptions extends VerifyTAPNOptions {
                     unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
                 }
             } catch (IOException e) {
-                new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
+                dk.aau.cs.util.TempFiles.failed(e);
             }
         }
 	}

@@ -13,7 +13,6 @@ import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.util.Require;
 import dk.aau.cs.verification.VerificationArguments;
 import dk.aau.cs.verification.VerificationOptions;
-import pipe.gui.MessengerImpl;
 
 public class VerifyTAPNOptions extends VerificationOptions{
 
@@ -56,7 +55,7 @@ public class VerifyTAPNOptions extends VerificationOptions{
                 unfoldedModelPath = dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath();
                 unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
             } catch (IOException e) {
-                new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
+                dk.aau.cs.util.TempFiles.failed(e);
             }
         }
     }

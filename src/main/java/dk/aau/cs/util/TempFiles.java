@@ -13,6 +13,8 @@ import java.util.concurrent.Callable;
  */
 public final class TempFiles {
     private static final ThreadLocal<List<File>> COLLECTOR = new ThreadLocal<>();
+    /** While collecting: a temporary file that could not be made, reported by {@link #failed} instead of a dialog. */
+    private static final ThreadLocal<IOException> FAILURE = new ThreadLocal<>();
 
     private TempFiles() {}
 
@@ -28,14 +30,35 @@ public final class TempFiles {
         return file;
     }
 
-    /** Runs {@code task} on this thread with the temporary files it makes added to {@code into}. */
+    /**
+     * Runs {@code task} on this thread with the temporary files it makes added to {@code into}. A temporary file the
+     * task could not make ({@link #failed}) ends it with that IOException, where TAPAAL's own runs show a dialog.
+     */
     public static <T> T collecting(List<File> into, Callable<T> task) throws Exception {
         List<File> before = COLLECTOR.get();
+        IOException failureBefore = FAILURE.get();
         COLLECTOR.set(into);
+        FAILURE.remove();
         try {
-            return task.call();
+            T result = task.call();
+            IOException failure = FAILURE.get();
+            if (failure != null) throw failure;
+            return result;
         } finally {
             COLLECTOR.set(before);
+            FAILURE.set(failureBefore);
+        }
+    }
+
+    /**
+     * A temporary file could not be made: in TAPAAL's own runs an error dialog (as before), while collecting the
+     * error ends {@link #collecting} instead, so that no dialog waits for a click during a run without the user.
+     */
+    public static void failed(IOException e) {
+        if (COLLECTOR.get() != null) {
+            if (FAILURE.get() == null) FAILURE.set(e);
+        } else {
+            new pipe.gui.MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
         }
     }
 
