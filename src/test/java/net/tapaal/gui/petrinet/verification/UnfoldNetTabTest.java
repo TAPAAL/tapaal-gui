@@ -119,6 +119,29 @@ class UnfoldNetTabTest {
         assertNull(unfold.opened.get(), "a cancelled unfolding opens no tab");
     }
 
+    @Test
+    void aFailureBuildingTheTabIsShownAsAnUnfoldingError() throws Exception {
+        PetriNetTab oldTab = TestTabs.load("referendum-colored.tapn");
+        AtomicReference<String> shown = new AtomicReference<>();
+        RecordingUnfold unfold = new RecordingUnfold(oldTab, loadExample("referendum-colored.tapn")) {
+            @Override
+            PetriNetTab createUnfoldedTab(LoadedModel loadedModel) {
+                throw new IllegalStateException("cannot build the tab");
+            }
+
+            @Override
+            void showErrorMessage(String error) {
+                shown.set(error);
+            }
+        };
+        unfold.execute(oldTab.network(), oldTab);
+
+        assertTrue(unfold.done.await(30, TimeUnit.SECONDS), "the unfolding finished");
+        assertNull(unfold.doneFailed.get(), () -> "done() threw " + unfold.doneFailed.get());
+        assertNull(unfold.opened.get(), "no tab was opened");
+        assertEquals("cannot build the tab", shown.get(), "the failure was shown to the user");
+    }
+
     /**
      * With the real verifypn (system property tapaal.test.engineDir: a folder holding verifypn-*), the whole
      * unfolding of a colored example ends with its tab, opened on the event thread with every place unfolded.

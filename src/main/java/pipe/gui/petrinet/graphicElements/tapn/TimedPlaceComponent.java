@@ -15,6 +15,7 @@ import java.util.Locale;
 import javax.swing.*;
 
 import net.tapaal.gui.petrinet.TAPNLens;
+import dk.aau.cs.debug.Logger;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.Expressions.AddExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
@@ -207,7 +208,7 @@ public class TimedPlaceComponent extends Place {
             try {
                 return formatColoredTokens(expressions, place.tokens(), context);
             } catch (RuntimeException e) {
-                // fall back to the expression text without ages
+                Logger.log(e); // shown without ages; logged, so a real fault is not hidden
             }
         }
         return formatColoredTokens(expressions, List.of(), null);

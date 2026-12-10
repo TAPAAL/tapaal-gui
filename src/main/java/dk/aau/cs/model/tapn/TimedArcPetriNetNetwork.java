@@ -368,7 +368,7 @@ public class TimedArcPetriNetNetwork {
 		}
 	}
 
-	private void updateColorTimeIntervals(String oldName, Constant newConstant, java.util.List<ColoredTimeInterval> intervals) {
+	private void updateColorTimeIntervals(String oldName, Constant newConstant, List<ColoredTimeInterval> intervals) {
 		if (intervals == null) return;
 		for (ColoredTimeInterval cti : intervals) {
 			updateBound(oldName, newConstant, cti.lowerBound());

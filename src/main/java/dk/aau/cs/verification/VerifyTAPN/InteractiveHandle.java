@@ -2,6 +2,7 @@ package dk.aau.cs.verification.VerifyTAPN;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -388,7 +389,7 @@ public class InteractiveHandle {
         closeQuietly(oldErrorReader);
     }
 
-    private static void closeQuietly(java.io.Closeable closeable) {
+    private static void closeQuietly(Closeable closeable) {
         if (closeable == null) return;
         try {
             closeable.close();

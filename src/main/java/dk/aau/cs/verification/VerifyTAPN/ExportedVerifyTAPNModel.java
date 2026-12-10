@@ -1,5 +1,7 @@
 package dk.aau.cs.verification.VerifyTAPN;
 
+import java.io.File;
+
 public class ExportedVerifyTAPNModel {
 	private final String queryFile;
 	private final String modelFile;
@@ -21,7 +23,7 @@ public class ExportedVerifyTAPNModel {
 	public void deleteFiles() {
 		for (String path : new String[] { modelFile, queryFile }) {
 			if (path != null) {
-				new java.io.File(path).delete();
+				new File(path).delete();
 			}
 		}
 	}

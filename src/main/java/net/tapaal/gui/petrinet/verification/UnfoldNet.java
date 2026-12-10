@@ -321,7 +321,15 @@ public class UnfoldNet extends SwingWorker<String, Void> {
             } else if (netTooBig) {
                 JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "The unfolded net is too large to be loaded");
             } else if (unfoldedModel != null) {
-                openUnfoldedTab(createUnfoldedTab(unfoldedModel));
+                PetriNetTab tab;
+                try {
+                    tab = createUnfoldedTab(unfoldedModel);
+                } catch (RuntimeException e) {
+                    e.printStackTrace();
+                    showErrorMessage(e.getMessage());
+                    return;
+                }
+                openUnfoldedTab(tab);
                 firePropertyChange("state", StateValue.PENDING, StateValue.DONE);
                 firePropertyChange("unfolding", StateValue.PENDING, StateValue.DONE);
             }

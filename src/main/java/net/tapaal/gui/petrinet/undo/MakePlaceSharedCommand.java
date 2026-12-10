@@ -1,7 +1,9 @@
 package net.tapaal.gui.petrinet.undo;
 
 import java.util.Hashtable;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
@@ -18,6 +20,7 @@ import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.util.Require;
 import dk.aau.cs.verification.observations.Observation;
+import dk.aau.cs.verification.observations.expressions.ObsExpression;
 
 public class MakePlaceSharedCommand implements Command {
 	private final SharedPlace sharedPlace;
@@ -34,7 +37,7 @@ public class MakePlaceSharedCommand implements Command {
 	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
 	 * so the query copies kept for undo do not hold the old observations.
 	 */
-	private final java.util.Map<Observation, dk.aau.cs.verification.observations.expressions.ObsExpression> oldObservations = new java.util.IdentityHashMap<>();
+	private final Map<Observation, ObsExpression> oldObservations = new IdentityHashMap<>();
 
 	public MakePlaceSharedCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, PetriNetTab currentTab, boolean multishare){
 		Require.that(tapn != null, "tapn cannot be null");
@@ -123,7 +126,7 @@ public class MakePlaceSharedCommand implements Command {
 			query.getProperty().accept(visitor, isQueryAffected);
 
 			for (Observation obs : query.getSmcSettings().getObservations()) {
-				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression() == null ? null : obs.getExpression().deepCopy(); // replacePlace may change it in place
+				ObsExpression watched = obs.getExpression() == null ? null : obs.getExpression().deepCopy(); // replacePlace may change it in place
 				if(obs.replacePlace(toReplace, replacement, tapn)) {
 					isQueryAffected.setResult(true);
 					oldObservations.putIfAbsent(obs, watched);

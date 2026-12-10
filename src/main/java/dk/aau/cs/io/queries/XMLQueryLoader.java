@@ -8,6 +8,7 @@ import javax.swing.JOptionPane;
 import dk.aau.cs.TCTL.XMLParsing.XMLHyperLTLQueryParser;
 import dk.aau.cs.TCTL.XMLParsing.XMLLTLQueryParser;
 import dk.aau.cs.io.LoadedQueries;
+import dk.aau.cs.io.XmlUtil;
 import dk.aau.cs.verification.SMCSettings;
 import net.tapaal.gui.petrinet.TAPNLens;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
@@ -62,7 +63,7 @@ public class XMLQueryLoader extends QueryLoader{
         ArrayList<TAPNQuery> queries = new ArrayList<TAPNQuery>();
 
         // Instantiate DOM builder components and build DOM
-        DocumentBuilderFactory dbf = dk.aau.cs.io.XmlUtil.safeDocumentBuilderFactory();
+        DocumentBuilderFactory dbf = XmlUtil.safeDocumentBuilderFactory();
         DocumentBuilder db;
         Document doc;
         

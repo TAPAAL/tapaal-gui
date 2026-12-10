@@ -29,7 +29,6 @@ import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 import pipe.gui.petrinet.graphicElements.tapn.*;
 
 import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.File;
 import java.io.IOException;
@@ -81,7 +80,7 @@ public class TapnEngineXmlLoader {
 
 	private Document loadDocument(File file) {
 		try {
-			DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(file);
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			return null;

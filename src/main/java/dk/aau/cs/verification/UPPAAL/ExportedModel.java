@@ -1,5 +1,7 @@
 package dk.aau.cs.verification.UPPAAL;
 
+import java.io.File;
+
 import dk.aau.cs.translations.TranslationNamingScheme;
 
 public class ExportedModel {
@@ -31,7 +33,7 @@ public class ExportedModel {
 	public void deleteFiles() {
 		for (String path : new String[] { modelFile, queryFile }) {
 			if (path != null) {
-				new java.io.File(path).delete();
+				new File(path).delete();
 			}
 		}
 	}
