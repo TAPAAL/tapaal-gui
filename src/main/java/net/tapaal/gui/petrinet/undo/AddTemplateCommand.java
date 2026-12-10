@@ -16,7 +16,7 @@ public class AddTemplateCommand implements Command {
 	/**
 	 * The component's transitions that are shared when it is added (a copy's transitions share the shared transitions
 	 * of the original): undo takes them out of their shared transitions, as deleting a component does, and redo puts
-	 * them back. Before, an undone copy stayed in its shared transitions.
+	 * them back.
 	 */
 	private final List<Tuple<TimedTransition, SharedTransition>> sharedTransitions = new ArrayList<>();
 

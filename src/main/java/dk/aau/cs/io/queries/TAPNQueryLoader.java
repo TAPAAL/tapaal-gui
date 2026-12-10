@@ -186,8 +186,8 @@ public class TAPNQueryLoader extends QueryLoader{
 			TAPNQuery parsedQuery = new TAPNQuery(comment, capacity, query, traceOption, searchOption, reductionOption, symmetry, gcd, timeDarts, pTrie, overApproximation, reduction, hashTableSize, extrapolationOption, inclusionPlaces, isOverApproximationEnabled, isUnderApproximationEnabled, approximationDenominator, partitioning, colorFixpoint, symmetricVars, isColored, coloredReduction);
 			parsedQuery.setActive(active);
 			parsedQuery.setDiscreteInclusion(discreteInclusion);
-			// a query saved as Default (a timed query made in the query dialog) stays Default: guessing from the
-			// formula made it CTL, so the same query was handled differently before and after reopening the net
+			// a query saved as Default (a timed query made in the query dialog) stays Default, as it was made;
+			// the category of any other query is worked out from its formula
 			boolean savedAsDefault = !isSmc && queryElement.getAttribute("type").equals(QueryCategory.Default.toString());
 			parsedQuery.setCategory(savedAsDefault ? QueryCategory.Default : detectCategory(query, isCTL, isLTL, isHyperLTL, isSmc));
 			parsedQuery.setUseSiphontrap(siphontrap);
