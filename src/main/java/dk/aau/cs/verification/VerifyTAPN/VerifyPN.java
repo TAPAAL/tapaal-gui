@@ -16,6 +16,7 @@ import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.util.UnsupportedQueryException;
 import dk.aau.cs.verification.*;
 import java.util.Map;
+import java.util.function.Supplier;
 import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
 import net.tapaal.gui.petrinet.TAPNLens;
@@ -334,7 +335,7 @@ public class VerifyPN implements ModelChecker {
         if (runner.error()) {
             return null;
         } else {
-            PetriNetTab newTab = null;
+            Supplier<PetriNetTab> newTab = null;
             TimedArcPetriNetTrace tapnTrace = null;
             String errorOutput = readOutput(runner.errorOutput());
             String standardOutput = readOutput(runner.standardOutput());
@@ -369,20 +370,13 @@ public class VerifyPN implements ModelChecker {
                         }
 
                         if (tapnTrace != null) {
-                            newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()));
-
-                            //The query being verified should be the only query
-                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory())) {
-                                newTab.setInitialName(loadedQuery.getName() + " - unfolded");
-                                loadedQuery.copyOptions(dataLayerQuery);
-                                newTab.addQuery(loadedQuery);
-                            }
+                            newTab = UnfoldNet.unfoldedTab(loadedModel, queriesOut, query.getCategory(), dataLayerQuery, lens);
                         }
                     } catch (FormatException e) {
                         messenger.displayErrorMessage(e.getMessage());
                         e.printStackTrace();
                         return null;
-                    } catch (NullPointerException | ThreadDeath n) {
+                    } catch (NullPointerException n) {
                         return null;
                     }
                 }
@@ -391,7 +385,7 @@ public class VerifyPN implements ModelChecker {
 
                 if(query.getCategory() == QueryCategory.HyperLTL && options.traceOption() != TraceOption.NONE) {
                     Map<String, TimedArcPetriNetTrace> parsedTraceMap = traceMap(errorOutput, standardOutput, options, model, exportedModel, query, queryResult);
-                    var result = new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), parsedTraceMap, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, newTab);
+                    var result = new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), parsedTraceMap, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, (PetriNetTab) null).withUnfoldedTab(newTab);
 
                     return result;
                 }
@@ -400,7 +394,7 @@ public class VerifyPN implements ModelChecker {
                     tapnTrace = trace(errorOutput, standardOutput, options, model, exportedModel, query, queryResult);
                 }
 
-                var result = new VerificationResult<>(queryResult.value1(), tapnTrace, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, newTab);
+                var result = new VerificationResult<>(queryResult.value1(), tapnTrace, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, (PetriNetTab) null).withUnfoldedTab(newTab);
 
                 return result;
             }

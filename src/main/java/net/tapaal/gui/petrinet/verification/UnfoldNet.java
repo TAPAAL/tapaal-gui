@@ -34,8 +34,10 @@ import java.io.*;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Vector;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -236,6 +238,27 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         PetriNetTab newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(oldTab.getLens().isTimed(), oldTab.getLens().isGame(), false, oldTab.getLens().isStochastic()));
         newTab.setInitialName(oldTab.getTabTitle().replace(".tapn", "") + "-unfolded");
         return newTab;
+    }
+
+    /**
+     * How to build the tab of the unfolded net a verification's trace is shown in. The unfolded queries are read now,
+     * while the engine's file is there; the tab is built later, on the event thread (see VerificationResult.getUnfoldedTab).
+     */
+    public static Supplier<PetriNetTab> unfoldedTab(LoadedModel loadedModel, File queriesFile, TAPNQuery.QueryCategory category, TAPNQuery verifiedQuery, TAPNLens lens) {
+        List<TAPNQuery> queries = Objects.requireNonNull(getQueries(queriesFile, loadedModel.network(), category), "the unfolded queries could not be read");
+        for (TAPNQuery loadedQuery : queries) {
+            loadedQuery.copyOptions(verifiedQuery);
+        }
+        TAPNLens unfoldedLens = new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic());
+        return () -> {
+            PetriNetTab tab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), unfoldedLens);
+            // the query being verified should be the only query
+            for (TAPNQuery loadedQuery : queries) {
+                tab.setInitialName(loadedQuery.getName() + " - unfolded");
+                tab.addQuery(loadedQuery);
+            }
+            return tab;
+        };
     }
 
     public static List<TAPNQuery> getQueries(File queryFile, TimedArcPetriNetNetwork network, TAPNQuery.QueryCategory queryCategory) {

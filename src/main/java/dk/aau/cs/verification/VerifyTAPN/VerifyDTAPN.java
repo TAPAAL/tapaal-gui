@@ -39,6 +39,7 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 public class VerifyDTAPN implements ModelChecker{
 
@@ -337,7 +338,7 @@ public class VerifyDTAPN implements ModelChecker{
 		if (runner.error()) {
 			return null;
 		} else {
-            PetriNetTab newTab = null;
+            Supplier<PetriNetTab> newTab = null;
             String errorOutput = readOutput(runner.errorOutput());
 			String standardOutput = readOutput(runner.standardOutput());
 
@@ -370,17 +371,10 @@ public class VerifyDTAPN implements ModelChecker{
                         }
 
                         if (tapnTrace != null || options.isSimulate()) {
-                            newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()));
-
-                            //The query being verified should be the only query
-                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory())) {
-                                newTab.setInitialName(loadedQuery.getName() + " - unfolded");
-                                loadedQuery.copyOptions(dataLayerQuery);
-                                newTab.addQuery(loadedQuery);
-                            }
+                            newTab = UnfoldNet.unfoldedTab(loadedModel, queriesOut, query.getCategory(), dataLayerQuery, lens);
                         }
 
-                    } catch (ThreadDeath | Exception e) {
+                    } catch (Exception e) {
                         e.printStackTrace();
                         return null;
                     }
@@ -393,7 +387,7 @@ public class VerifyDTAPN implements ModelChecker{
                     
                     if (parsedTraceMap != null && !parsedTraceMap.isEmpty()) {
                         if (parsedTraceMap.size() > 1) {
-                            var result = new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), parsedTraceMap, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, newTab); 
+                            var result = new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), parsedTraceMap, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, (PetriNetTab) null).withUnfoldedTab(newTab); 
                             return result;
                         }
                         
@@ -411,7 +405,7 @@ public class VerifyDTAPN implements ModelChecker{
 					secondaryTrace = parseTrace((errorOutput.split("Trace:")[2]), options, model, exportedModel, query, queryResult.value1());
 				}
 
-				return new VerificationResult<>(queryResult.value1(), tapnTrace, secondaryTrace, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, newTab);
+				return new VerificationResult<>(queryResult.value1(), tapnTrace, secondaryTrace, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, (PetriNetTab) null).withUnfoldedTab(newTab);
 			}
 		}
 	}
