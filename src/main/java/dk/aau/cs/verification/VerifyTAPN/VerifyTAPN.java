@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.TapnEngineXmlLoader;
@@ -34,6 +35,7 @@ import dk.aau.cs.model.tapn.TAPNQuery;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.simulation.TimedArcPetriNetTrace;
+import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.util.UnsupportedQueryException;
@@ -239,7 +241,10 @@ public class VerifyTAPN implements ModelChecker {
             return null;
         }
        
-		return verify(options, model, exportedModel, query, dataLayerQuery, lens);
+		// also the unfolded net and queries the engine writes, read for a trace
+		try (exportedModel; TempFiles.Deleting unfolded = TempFiles.deleting(options.unfoldedModelPath(), options.unfoldedQueriesPath())) {
+			return verify(options, model, exportedModel, query, dataLayerQuery, lens);
+		}
 	}
 
     @Override
@@ -257,7 +262,9 @@ public class VerifyTAPN implements ModelChecker {
             messenger.displayErrorMessage("There was an error exporting the model");
         }
 
-        return verifyManually(options, model, exportedModel, query);
+        try (exportedModel) {
+            return verifyManually(options, model, exportedModel, query);
+        }
     }
 
     private VerificationResult<TimedArcPetriNetTrace> verifyManually(String options, Tuple<TimedArcPetriNet, NameMapping> model, ExportedVerifyTAPNModel exportedModel, TAPNQuery query) {
@@ -314,7 +321,7 @@ public class VerifyTAPN implements ModelChecker {
 		if (runner.error()) {
 			return null;
 		} else {
-            PetriNetTab newTab = null;
+            Supplier<PetriNetTab> newTab = null;
             String errorOutput = readOutput(runner.errorOutput());
 			String standardOutput = readOutput(runner.standardOutput());
 
@@ -346,17 +353,10 @@ public class VerifyTAPN implements ModelChecker {
                         }
 
                         if (tapnTrace != null) {
-                            newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()));
-
-                            //The query being verified should be the only query
-                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory())) {
-                                newTab.setInitialName(loadedQuery.getName() + " - unfolded");
-                                loadedQuery.copyOptions(dataLayerQuery);
-                                newTab.addQuery(loadedQuery);
-                            }
+                            newTab = UnfoldNet.unfoldedTab(loadedModel, queriesOut, query.getCategory(), dataLayerQuery, lens);
                         }
 
-                    } catch (ThreadDeath | Exception e) {
+                    } catch (Exception e) {
                         e.printStackTrace();
                         return null;
                     }
@@ -366,7 +366,7 @@ public class VerifyTAPN implements ModelChecker {
                     tapnTrace = parseTrace(!errorOutput.contains("Trace:") ? errorOutput : (errorOutput.split("Trace:")[1]), options, model, exportedModel, query, queryResult.value1());
                 }
 				//return new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), tapnTrace, runner.getRunningTime(), queryResult.value2(), standardOutput);
-                return new VerificationResult<>(queryResult.value1(), tapnTrace, null, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, newTab);
+                return new VerificationResult<>(queryResult.value1(), tapnTrace, null, runner.getRunningTime(), queryResult.value2(), false, standardOutput + "\n\n" + errorOutput, model, (PetriNetTab) null).withUnfoldedTab(newTab);
 			}
 		}
 	}

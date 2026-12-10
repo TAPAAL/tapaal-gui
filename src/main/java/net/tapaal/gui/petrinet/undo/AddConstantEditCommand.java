@@ -1,6 +1,5 @@
 package net.tapaal.gui.petrinet.undo;
 
-import pipe.gui.TAPAALGUI;
 import dk.aau.cs.model.tapn.Constant;
 import dk.aau.cs.model.tapn.ConstantStore;
 
@@ -16,12 +15,12 @@ public class AddConstantEditCommand implements Command {
 	@Override
 	public void redo() {
 		store.add(constant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.remove(constant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 	}
 }

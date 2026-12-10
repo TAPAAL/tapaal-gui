@@ -155,7 +155,7 @@ public class ColorBindingParser extends DefaultHandler {
             public void endElement(String uri, String localName, String qName) {
                 if ("color".equals(qName)) {
                     Variable variable = tapnNetwork.getVariableById(varId);
-                    Color color = tapnNetwork.getColorByName(colorValue);
+                    Color color = tapnNetwork.getColorOfVariable(variable, colorValue);
                     result.put(variable, color);
                 } else if ("variable".equals(qName)) {
                     varId = "";

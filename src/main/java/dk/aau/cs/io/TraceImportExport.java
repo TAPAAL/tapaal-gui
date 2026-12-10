@@ -137,7 +137,9 @@ public class TraceImportExport {
                     trace.getValue().spliterator(), false)
                     .anyMatch(step -> step instanceof TAPNNetworkColoredTransitionStep);
             if (isColoredTrace) {
-                NetworkMarking initialMarking = tab.network().marking();
+                // a colored trace starts from the initial marking; in the simulator the net's marking is the current one
+                NetworkMarking initialMarking = tab.getAnimator().getInitialMarking() != null
+                    ? tab.getAnimator().getInitialMarking() : tab.network().marking();
                 Element initialMarkingElement = initialMarking.toXmlElement(document, composer);
                 traceRootNode.appendChild(initialMarkingElement);
             }

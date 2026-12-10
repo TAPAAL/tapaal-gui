@@ -43,6 +43,8 @@ TOKEN :
 <TRUE: "true" | "TRUE">
     |
 <FALSE: "false" | "FALSE">
+    |
+<DEADLOCK: "deadlock" | "DEADLOCK">
     }
 
     TOKEN :
@@ -171,6 +173,7 @@ TCTLAbstractStateProperty AndExpr() :
     (
 <TRUE> {thisProp = new TCTLTrueNode(); }
     | <FALSE> {thisProp = new TCTLFalseNode(); }
+    | <DEADLOCK> {thisProp = new TCTLDeadlockNode(); }
     | LOOKAHEAD(AtomicProposition())
     thisProp = AtomicProposition()
     | [ LOOKAHEAD(2) temp = <IDENT> "." ] transition = <IDENT> {

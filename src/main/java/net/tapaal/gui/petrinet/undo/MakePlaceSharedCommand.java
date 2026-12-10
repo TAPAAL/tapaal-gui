@@ -17,7 +17,6 @@ import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.TransportArc;
 import dk.aau.cs.util.Require;
-import dk.aau.cs.verification.observations.Observation;
 
 public class MakePlaceSharedCommand implements Command {
 	private final SharedPlace sharedPlace;
@@ -29,6 +28,12 @@ public class MakePlaceSharedCommand implements Command {
 	private final Hashtable<TAPNQuery, TAPNQuery> newQueryToOldQueryMapping;
 	private final List<TimedToken> oldTokens;
 	private final PetriNetTab currentTab;
+	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
+	/**
+	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
+	 * so the query copies kept for undo do not hold the old observations.
+	 */
+	private final ObservationsChange observations = new ObservationsChange();
 
 	public MakePlaceSharedCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, PetriNetTab currentTab, boolean multishare){
 		Require.that(tapn != null, "tapn cannot be null");
@@ -59,6 +64,7 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(sharedPlace);
 		
 		updateQueries(place, sharedPlace);
+		inclusion.apply(currentTab.queries(), place, sharedPlace);
 	}
 
 	@Override
@@ -70,6 +76,7 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(place);
 		
 		undoQueryChanges(sharedPlace, place);
+		inclusion.restore();
 	}
 
 	private void updateArcs(TimedPlace toReplace, TimedPlace replacement) {
@@ -114,10 +121,8 @@ public class MakePlaceSharedCommand implements Command {
 			BooleanResult isQueryAffected = new BooleanResult(false);
 			query.getProperty().accept(visitor, isQueryAffected);
 
-			for (Observation obs : query.getSmcSettings().getObservations()) {
-				if(obs.replacePlace(toReplace, replacement, tapn)) {
-					isQueryAffected.setResult(true);
-				}
+			if (observations.replacePlace(query, toReplace, replacement, tapn)) {
+				isQueryAffected.setResult(true);
 			}
 			
 			if (isQueryAffected.result()) {
@@ -133,5 +138,6 @@ public class MakePlaceSharedCommand implements Command {
 		}
 		
 		newQueryToOldQueryMapping.clear();
+		observations.restore();
 	}
 }

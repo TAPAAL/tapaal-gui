@@ -510,6 +510,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         Require.notNull(lens, "Lens can't be null");
 
         tapnNetwork = network;
+        tapnNetwork.getConstantStore().setChangeListener(this::constantsChanged);
         this.lens = lens;
 
         guiModels.clear();
@@ -686,6 +687,17 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 		constantsPanel.showConstants();
 	}
 
+	/**
+	 * After a constant edit, its undo or its redo: the constants list, and the labels of every component, which show
+	 * constant names in invariants, intervals and weights as text set when they were last updated.
+	 */
+	private void constantsChanged() {
+		updateConstantsList();
+		boolean displayConstantNames = !isInAnimationMode();
+		for (Template template : allTemplates()) template.guiModel().repaintAll(displayConstantNames);
+		if (drawingSurface != null) drawingSurface.repaint();
+	}
+
 	public void removeConstantHighlights() {
 		constantsPanel.removeConstantHighlights();
 	}
@@ -748,7 +760,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         }
 		if (transitionFiring == null) {
-            transitionFiring = new TransitionFiringComponent(TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions(), lens, animator);
+            transitionFiring = new TransitionFiringComponent(TAPAALGUI.isShowingDelayEnabledTransitions(), lens, animator);
         }
 
 		boolean floatingDividers = false;
@@ -2090,8 +2102,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         network().buildConstraints();
     }
 
-	//Writes a tapaal net to a file, with the posibility to overwrite the quires
-	public void writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
+	//Writes a tapaal net to a file, with the posibility to overwrite the quires; false (after an error dialog) when it failed
+	public boolean writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
 		try {
 			NetworkMarking currentMarking = null;
 			if(isInAnimationMode()){
@@ -2112,31 +2124,35 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 			if(isInAnimationMode()){
 				network().setMarking(currentMarking);
 			}
+			return true;
 		} catch (Exception e) {
 			Logger.log(e);
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(),
 					"File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
-	public void writeNetToFile(File outFile) {
-		writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
+	public boolean writeNetToFile(File outFile) {
+		return writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
 	}
 
 	@Override
-	public void saveNet(File outFile) {
+	public boolean saveNet(File outFile) {
 		try {
-			writeNetToFile(outFile);
+			// on a failed write (reported in a dialog) the net stays changed
+			if (!writeNetToFile(outFile)) return false;
 
 			setFile(outFile);
 
 			setNetChanged(false);
 			getUndoManager().clear();
-
+			return true;
 		} catch (Exception e) {
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(), "File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
@@ -3005,6 +3021,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         private void timedTranstionMouseWheelWithShift(TimedTransitionComponent p, MouseWheelEvent e) {
             if (p.isSelected()) {
+                // Trackpads send many events with less than one wheel step; those must not become (empty) undo steps.
+                if (e.getWheelRotation() == 0) return;
                 int rotation;
                 if (e.getWheelRotation() < 0) {
                     rotation = -e.getWheelRotation() * 135;
@@ -3022,6 +3040,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
             //If the net is colored we do nothing
             if(!lens.isColored()) {
                 if (p.isSelected()) {
+                    // Less than one wheel step (trackpads) adds or removes nothing.
+                    if (e.getWheelRotation() == 0) return;
                     if (e.getWheelRotation() < 0) {
                         guiModelManager.addToken(canvas.getGuiModel(), p, 1);
                     } else {

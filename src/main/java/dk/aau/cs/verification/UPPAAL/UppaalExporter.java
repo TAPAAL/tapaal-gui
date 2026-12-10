@@ -16,6 +16,7 @@ import dk.aau.cs.translations.tapn.StandardTranslation;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.util.UnsupportedQueryException;
+import dk.aau.cs.util.TempFiles;
 
 public class UppaalExporter {
 	public ExportedModel export(dk.aau.cs.model.tapn.TimedArcPetriNet model, TAPNQuery query, ReductionOption reduction, boolean symmetry) throws Exception {
@@ -48,8 +49,10 @@ public class UppaalExporter {
 		
 		try { 
 			Tuple<dk.aau.cs.model.NTA.NTA, dk.aau.cs.model.NTA.UPPAALQuery> translatedModel = translator.translate(model, query);
-			translatedModel.value1().outputToUPPAALXML(new PrintStream(modelFile));
-			translatedModel.value2().output(new PrintStream(queryFile));
+			try (PrintStream modelStream = new PrintStream(modelFile); PrintStream queryStream = new PrintStream(queryFile)) {
+				translatedModel.value1().outputToUPPAALXML(modelStream);
+				translatedModel.value2().output(queryStream);
+			}
 		} catch(UnsupportedModelException | UnsupportedQueryException e) {
 			throw e;
 		} catch (Exception e) {
@@ -64,7 +67,7 @@ public class UppaalExporter {
 	private File createTempFile(String ending) {
 		File file = null;
 		try {
-			file = File.createTempFile("verifyta", ending);
+			file = TempFiles.create("verifyta", ending);
 
 		} catch (IOException e2) {
 			e2.printStackTrace();

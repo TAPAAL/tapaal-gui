@@ -187,9 +187,20 @@ public class TimedArcPetriNetNetwork {
 
 	public void remove(TimedArcPetriNet tapn) {
 		if (tapn != null) {
-			tapn.setParentNetwork(null);
+			LocalTimedMarking marking = currentMarking.getMarkingFor(tapn);
 			tapns.remove(tapn);
 			currentMarking.removeMarkingFor(tapn);
+			// the component keeps its tokens, so adding it again (undo of a delete, redo of an add) brings them back;
+			// shared places stay in the network's marking
+			if (marking != null) {
+				marking.setNetworkMarking(currentMarking);
+				tapn.setMarking(marking);
+				for (TimedPlace p : tapn.places()) {
+					if (p.isShared()) p.setCurrentMarking(currentMarking);
+				}
+			}
+			// last: setting the marking redraws the places, which evaluate colored markings in this network's context
+			tapn.setParentNetwork(null);
 		}
 	}
 	
@@ -308,6 +319,8 @@ public class TimedArcPetriNetNetwork {
 			for(ConstantsListener listener : constantsListeners){
 				listener.constantChanged(new ConstantChangedEvent(old, constant, index));
 			}
+			// the editor's labels show the constant's new name at once
+			constants.constantsChanged();
 		}
 
 		return edit;
@@ -327,10 +340,12 @@ public class TimedArcPetriNetNetwork {
 
 			for (TimedInputArc inputArc : tapn.inputArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, inputArc.interval(), inputArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, inputArc.getColorTimeIntervals());
 			}
 
 			for (TransportArc transArc : tapn.transportArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, transArc.interval(), transArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, transArc.getColorTimeIntervals());
 			}
 
 			for (TimedInhibitorArc inhibArc : tapn.inhibitorArcs()) {
@@ -346,6 +361,19 @@ public class TimedArcPetriNetNetwork {
 
 	private void updatePlaceInvariant(String oldName, Constant newConstant, TimedPlace place) {
 		updateBound(oldName, newConstant, place.invariant().upperBound());
+		// the color-specific invariants too: they keep the old constant otherwise (its old name and value)
+		if (place.getCtiList() == null) return;
+		for (ColoredTimeInvariant cti : place.getCtiList()) {
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
+	}
+
+	private void updateColorTimeIntervals(String oldName, Constant newConstant, List<ColoredTimeInterval> intervals) {
+		if (intervals == null) return;
+		for (ColoredTimeInterval cti : intervals) {
+			updateBound(oldName, newConstant, cti.lowerBound());
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
 	}
 
 	private void updateTimeIntervalAndWeight(String oldName, Constant newConstant, TimeInterval interval, Weight weight) {
@@ -946,6 +974,16 @@ public class TimedArcPetriNetNetwork {
             }
         }
         return null;
+    }
+
+    /** The color of the variable's type with this name. The name alone is ambiguous when two types share
+     *  color names, as integer ranges 1..20 and 1..3 do; then the first type would win. */
+    public Color getColorOfVariable(Variable variable, String name) {
+        if (variable != null && variable.getColorType() != null) {
+            Color color = variable.getColorType().getColorByName(name);
+            if (color != null) return color;
+        }
+        return getColorByName(name);
     }
 
     public Color getProductColorByConstituents(Vector<Color> constituents) {

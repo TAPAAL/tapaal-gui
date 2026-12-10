@@ -17,6 +17,7 @@ public class ConstantStore {
 	private List<Constant> constants = new ArrayList<Constant>();
 	private List<RealConstant> realConstants = new ArrayList<RealConstant>();
 	private int largest = -1;
+	private Runnable changeListener = () -> {};
 
 	public ConstantStore() {
 
@@ -29,6 +30,16 @@ public class ConstantStore {
 	public ConstantStore(List<Constant> constants, List<RealConstant> realConstants){
 		this.constants = constants;
 		this.realConstants = realConstants;
+	}
+
+	/** Sets what runs after the constants change; the tab showing this store refreshes its constants list and labels. */
+	public void setChangeListener(Runnable listener) {
+		changeListener = listener;
+	}
+
+	/** Called after a constant is added, removed or changed, by an edit or by its undo and redo. */
+	public void constantsChanged() {
+		changeListener.run();
 	}
 
 	public Collection<Constant> getConstants() {

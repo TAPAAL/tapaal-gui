@@ -773,11 +773,11 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
 
         showDelayEnabledTransitionsCheckbox = addCheckboxMenuItem(viewMenu, showDelayEnabledTransitionsAction);
 
-        showZeroToInfinityIntervalsCheckBox = addCheckboxMenuItem(viewMenu, showZeroToInfinityIntervals(), showZeroToInfinityIntervalsAction);
+        showZeroToInfinityIntervalsCheckBox = addCheckboxMenuItem(viewMenu, Preferences.getInstance().getShowZeroInfIntervals(), showZeroToInfinityIntervalsAction);
 
         addCheckboxMenuItem(viewMenu, showToolTipsAction);
 
-        showTokenAgeCheckBox = addCheckboxMenuItem(viewMenu, showTokenAge(), showTokenAgeAction);
+        showTokenAgeCheckBox = addCheckboxMenuItem(viewMenu, Preferences.getInstance().getShowTokenAge(), showTokenAgeAction);
 
         viewMenu.addSeparator();
 
@@ -1997,24 +1997,6 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     @Deprecated
     public String getCurrentTabName() {
         return appTab.getTitleAt(appTab.getSelectedIndex());
-    }
-
-    //XXX: Needs further cleanup
-    @Deprecated
-    public boolean isShowingDelayEnabledTransitions() {
-        return showDelayEnabledTransitionsAction.isSelected();
-    }
-
-    public boolean showZeroToInfinityIntervals() {
-        return Preferences.getInstance().getShowZeroInfIntervals();
-    }
-
-    public boolean showTokenAge() {
-        return Preferences.getInstance().getShowTokenAge();
-    }
-
-    public boolean showColoredTokens() {
-        return Preferences.getInstance().getShowColoredTokens();
     }
 
     /**

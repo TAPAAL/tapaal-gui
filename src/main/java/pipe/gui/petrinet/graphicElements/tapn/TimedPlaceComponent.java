@@ -15,10 +15,12 @@ import java.util.Locale;
 import javax.swing.*;
 
 import net.tapaal.gui.petrinet.TAPNLens;
+import dk.aau.cs.debug.Logger;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.Expressions.AddExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.CPN.Expressions.ExpressionContext;
+import net.tapaal.Preferences;
 import pipe.gui.TAPAALGUI;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.graphicElements.Place;
@@ -33,6 +35,7 @@ import dk.aau.cs.model.tapn.LocalTimedPlace;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimeInvariant;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.tapn.event.TimedPlaceEvent;
@@ -198,14 +201,26 @@ public class TimedPlaceComponent extends Place {
         Collection<ArcExpression> expressions = expression instanceof AddExpression
             ? ((AddExpression)expression).getAddExpression()
             : Collections.singleton(expression);
-        List<TimedToken> tokens = place.tokens();
+        // The ages are display only: a place that is not (yet) in a network, as during a
+        // copy, or a marking that cannot be evaluated is shown without them, never thrown.
         ExpressionContext context = isTimed() ? getExpressionContext() : null;
+        if (context != null) {
+            try {
+                return formatColoredTokens(expressions, place.tokens(), context);
+            } catch (RuntimeException e) {
+                Logger.log(e); // shown without ages; logged, so a real fault is not hidden
+            }
+        }
+        return formatColoredTokens(expressions, List.of(), null);
+    }
+
+    private static String formatColoredTokens(Collection<ArcExpression> expressions, List<TimedToken> tokens, ExpressionContext context) {
         StringBuilder buffer = new StringBuilder();
         int tokenIndex = 0;
 
         for (ArcExpression child : expressions) {
             var token = child.toString();
-            if (isTimed() && tokenIndex < tokens.size()) {
+            if (tokenIndex < tokens.size()) {
                 token = formatTokenWithAge(token, tokens.get(tokenIndex).age());
                 tokenIndex += child.eval(context).values().stream().mapToInt(Integer::intValue).sum();
             }
@@ -216,9 +231,10 @@ public class TimedPlaceComponent extends Place {
     }
 
     private ExpressionContext getExpressionContext() {
-        return place.isShared()
-            ? ((SharedPlace)place).network().getContext()
-            : ((LocalTimedPlace)place).model().parentNetwork().getContext();
+        TimedArcPetriNetNetwork network = place.isShared()
+            ? ((SharedPlace)place).network()
+            : ((LocalTimedPlace)place).model() == null ? null : ((LocalTimedPlace)place).model().parentNetwork();
+        return network == null ? null : network.getContext();
     }
 
     public static String formatTokenWithAge(Object token, BigDecimal age) {
@@ -268,7 +284,7 @@ public class TimedPlaceComponent extends Place {
 
         // Decide whether or not to draw tokens as dots
         boolean drawDots = false;
-        if(!TAPAALGUI.getAppGui().showTokenAge()) {
+        if(!Preferences.getInstance().getShowTokenAge()) {
             // only draw dots if there're 1-5 tokens.
             drawDots = (marking > 0 && marking < 6);
 
@@ -527,7 +543,7 @@ public class TimedPlaceComponent extends Place {
                         }
                     }
                 }
-                if (TAPAALGUI.getAppGui().showColoredTokens()) {
+                if (Preferences.getInstance().getShowColoredTokens()) {
                     if (underlyingPlace().getTokensAsExpression() != null) {
                         buffer.append("\n");
                         buffer.append(getColoredTokenExpression());

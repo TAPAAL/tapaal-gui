@@ -79,6 +79,8 @@ dependencies {
 }
 
 test {
+    // Headless, so a test that touches the main window fails at once instead of hanging.
+    systemProperty 'java.awt.headless', 'true'
     useJUnitPlatform()
 }
 

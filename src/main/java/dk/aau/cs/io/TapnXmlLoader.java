@@ -110,7 +110,7 @@ public class TapnXmlLoader {
 	
 	private Document loadDocument(InputStream file) {
 		try {
-			DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(file);
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			return null;
@@ -119,7 +119,7 @@ public class TapnXmlLoader {
 
 	private Document loadDocument(File file) {
 		try {
-			DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(file);
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			return null;
@@ -521,19 +521,19 @@ public class TapnXmlLoader {
 		String text = annotation.getTextContent();
 
 		if (positionXTempStorage.length() > 0) {
-			positionXInput = Integer.parseInt(positionXTempStorage) + 1;
+			positionXInput = Integer.parseInt(positionXTempStorage);
 		}
 
 		if (positionYTempStorage.length() > 0) {
-			positionYInput = Integer.parseInt(positionYTempStorage) + 1;
+			positionYInput = Integer.parseInt(positionYTempStorage);
 		}
 
 		if (widthTemp.length() > 0) {
-			widthInput = Integer.parseInt(widthTemp) + 1;
+			widthInput = Integer.parseInt(widthTemp);
 		}
 
 		if (heightTemp.length() > 0) {
-			heightInput = Integer.parseInt(heightTemp) + 1;
+			heightInput = Integer.parseInt(heightTemp);
 		}
 
 		if (borderTemp.length() > 0) {

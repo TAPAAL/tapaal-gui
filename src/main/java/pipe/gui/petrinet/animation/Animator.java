@@ -1,6 +1,7 @@
 package pipe.gui.petrinet.animation;
 
 import java.awt.MouseInfo;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.text.ParseException;
@@ -134,8 +135,10 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        // enter simulation mode first: entering it resets the animator, which forgets the trace map
+        tab.setAnimationMode(true, tab.getLens().isColored());
         this.traceMap = traceMap;
-        setTrace(trace);
+        setTrace(trace, 0);
         tab.getAnimationController().updateTraceBox(traceMap);
     }
 
@@ -148,7 +151,16 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace) {
+        forgetTraceMap();
         setTrace(trace, 0);
+    }
+
+    /** Forgets the traces loaded together (and empties their box), so that a later trace or history is not exported under their names. */
+    private void forgetTraceMap() {
+        if (traceMap != null) {
+            traceMap = null;
+            tab.getAnimationController().resetTraceBox(true);
+        }
     }
 
     private void setTrace(TAPNNetworkTrace trace, int targetIndex) {
@@ -386,7 +398,7 @@ public class Animator {
                 if (transition.isUrgent() && isEnabled) {
                     isUrgentTransitionEnabled = true;
                 }
-                boolean isDelayEnabled = !isEnabled && TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
+                boolean isDelayEnabled = !isEnabled && TAPAALGUI.isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
                 if (isEnabled || isDelayEnabled) {
                     var guiTransition = template.guiModel().getTransitionByName(transition.name());
                     if (guiTransition != null) {
@@ -431,7 +443,7 @@ public class Animator {
                     if (t.isTransitionEnabled()) {
                         t.markTransitionEnabled(true);
                         transFireComponent.addTransition(template, t);
-                    } else if (TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() &&
+                    } else if (TAPAALGUI.isShowingDelayEnabledTransitions() &&
                         t.isDelayEnabled() && !isUrgentTransitionEnabled
                     ) {
                         t.markTransitionDelayEnabled(true);
@@ -708,41 +720,10 @@ public class Animator {
     
                 List<TimedToken> tokens = placesToTokensCopy.get(place);
                 
-                place.updateTokens(tokens, tokensToExpression(tokens));
+                place.updateTokens(tokens, NetworkMarking.tokensToExpression(tokens));
                 placeComponent.setUnderlyingPlace(place);
             }
         }
-    }
-
-    private ArcExpression tokensToExpression(List<TimedToken> tokens) {
-        Vector<ArcExpression> numberOfExpressions = new Vector<>();
-        Map<Color, Integer> numberOfMap = new HashMap<>();
-        for (TimedToken token : tokens) {
-            numberOfMap.merge(token.color(), 1, Integer::sum);
-        }
-
-        numberOfMap.entrySet().stream()
-            .sorted((e1, e2) -> e1.getKey().toString().compareTo(e2.getKey().toString()))
-            .forEach(numberOfEntry -> {
-                Color color = numberOfEntry.getKey();
-                Vector<ColorExpression> colorExpressions = new Vector<>();
-                if (color.getColorType().equals(ColorType.COLORTYPE_DOT)) {
-                    colorExpressions.add(new DotConstantExpression());
-                } else if (color.getColorType().isProductColorType()) {
-                    ProductType productType = (ProductType)color.getColorType();
-                    Vector<ColorExpression> subColorExpressions = new Vector<>();
-                    subColorExpressions.addAll(color.getTuple().stream()
-                        .map(UserOperatorExpression::new)
-                        .collect(Collectors.toList()));
-                    colorExpressions.add(new TupleExpression(subColorExpressions, productType));
-                } else {
-                    colorExpressions.add(new UserOperatorExpression(color));
-                }
-
-                numberOfExpressions.add(new NumberOfExpression(numberOfEntry.getValue(), colorExpressions));
-            });
-
-        return new AddExpression(numberOfExpressions);
     }
 
     private boolean containsAllExpression(Expression expr) {
@@ -857,7 +838,7 @@ public class Animator {
             return;
         }
 
-        if (!TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
+        if (!TAPAALGUI.isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
             fireTransition(transition);
             return;
         }
@@ -1310,10 +1291,7 @@ public class Animator {
             updateFireableTransitions();
         }
 
-        if(traceMap != null) {
-            tab.getAnimationController().resetTraceBox(true);
-        }
-
+        forgetTraceMap();
     }
 
     public void resetTraceBox() {
@@ -1364,8 +1342,15 @@ public class Animator {
     }
 
 
-    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui().stepforwardAction;
-    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui().stepbackwardAction;
+    // Headless (no main window) the animator gets inert step actions of its own.
+    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepforwardAction : inertAction("Step forward");
+    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepbackwardAction : inertAction("Step backward");
+
+    private static GuiAction inertAction(String name) {
+        return new GuiAction(name, name) {
+            public void actionPerformed(ActionEvent e) {}
+        };
+    }
 
     public void updateAnimationButtonsEnabled() {
         AnimationHistoryList animationHistory = tab.getAnimationHistorySidePanel();

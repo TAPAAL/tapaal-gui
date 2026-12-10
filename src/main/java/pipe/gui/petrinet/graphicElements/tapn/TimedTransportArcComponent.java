@@ -1,5 +1,6 @@
 package pipe.gui.petrinet.graphicElements.tapn;
 
+import net.tapaal.Preferences;
 import java.awt.Polygon;
 import java.util.Hashtable;
 import java.util.List;
@@ -133,7 +134,7 @@ public class TimedTransportArcComponent extends TimedInputArcComponent {
 	@Override
 	public void updateLabel(boolean displayConstantNames) {
         if (isInPreSet && underlyingTransportArc != null) {
-            if (TAPAALGUI.getApp() != null && TAPAALGUI.getAppGui().showZeroToInfinityIntervals()) {
+            if (Preferences.getInstance().getShowZeroInfIntervals()) {
                 getNameLabel().setText(underlyingTransportArc.interval().toString(displayConstantNames) + groupSuffix());
 
                 if (getNameLabel().getText().contains("inf")) {

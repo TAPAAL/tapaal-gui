@@ -1,10 +1,14 @@
 package dk.aau.cs.verification;
 
+import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+
+import javax.swing.SwingUtilities;
 
 import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.tapn.*;
@@ -26,6 +30,7 @@ public class VerificationResult<TTrace> {
 
 	private Tuple<TimedArcPetriNet, NameMapping> unfoldedModel;
     private PetriNetTab unfoldedTab;
+    private Supplier<PetriNetTab> unfoldedTabFactory;
 
     private boolean resolvedUsingSkeletonPreprocessor = false;
 
@@ -211,7 +216,38 @@ public class VerificationResult<TTrace> {
 
     public Tuple<TimedArcPetriNet, NameMapping> getUnfoldedModel() { return unfoldedModel;}
 
-    public PetriNetTab getUnfoldedTab() { return unfoldedTab;}
+    /**
+     * The tab of the unfolded net the trace is shown in, or null. A verification gives only how to build it (see
+     * {@link #withUnfoldedTab}); it is built the first time it is asked for, on the event thread like every tab.
+     */
+    public PetriNetTab getUnfoldedTab() {
+        if (unfoldedTab == null && unfoldedTabFactory != null) {
+            Supplier<PetriNetTab> factory = unfoldedTabFactory;
+            unfoldedTabFactory = null;
+            unfoldedTab = onEventThread(factory);
+        }
+        return unfoldedTab;
+    }
+
+    /** Sets how to build the unfolded net's tab, which {@link #getUnfoldedTab} builds when asked; null for none. */
+    public VerificationResult<TTrace> withUnfoldedTab(Supplier<PetriNetTab> factory) {
+        unfoldedTabFactory = factory;
+        return this;
+    }
+
+    private static PetriNetTab onEventThread(Supplier<PetriNetTab> factory) {
+        if (SwingUtilities.isEventDispatchThread()) return factory.get();
+        PetriNetTab[] tab = new PetriNetTab[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> tab[0] = factory.get());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (InvocationTargetException e) {
+            throw e.getCause() instanceof RuntimeException ? (RuntimeException) e.getCause() : new RuntimeException(e.getCause());
+        }
+        return tab[0];
+    }
 
 	public String errorMessage() {
 		return errorMessage;

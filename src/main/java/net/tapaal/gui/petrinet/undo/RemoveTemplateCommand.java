@@ -24,7 +24,7 @@ public class RemoveTemplateCommand extends AddTemplateCommand {
 			Collection<TAPNQuery> queriesToDelete, 
 			Collection<Tuple<TimedTransition, SharedTransition>> transitionsToUnshare
 	) {
-		super(templateExplorer, template, listIndex);
+		super(templateExplorer, template, listIndex, false);
 		this.tabContent = tabContent;
 		this.queriesToDelete = queriesToDelete;
 		this.transitionsToUnshare = transitionsToUnshare;

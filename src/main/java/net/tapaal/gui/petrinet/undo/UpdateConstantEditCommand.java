@@ -1,6 +1,5 @@
 package net.tapaal.gui.petrinet.undo;
 
-import pipe.gui.TAPAALGUI;
 import dk.aau.cs.model.tapn.Constant;
 import dk.aau.cs.model.tapn.ConstantStore;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
@@ -24,14 +23,14 @@ public class UpdateConstantEditCommand implements Command {
 	public void redo() {
 		store.replace(oldConstant, newConstant);
 		model.updateGuardsAndWeightsWithNewConstant(oldConstant.name(), newConstant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.replace(newConstant, oldConstant);
 		model.updateGuardsAndWeightsWithNewConstant(newConstant.name(), oldConstant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 
 	}
 

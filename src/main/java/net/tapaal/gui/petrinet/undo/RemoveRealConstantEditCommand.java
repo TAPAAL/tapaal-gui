@@ -1,6 +1,5 @@
 package net.tapaal.gui.petrinet.undo;
 
-import pipe.gui.TAPAALGUI;
 import dk.aau.cs.model.tapn.RealConstant;
 import dk.aau.cs.model.tapn.ConstantStore;
 
@@ -17,12 +16,12 @@ public class RemoveRealConstantEditCommand implements Command {
 	@Override
 	public void redo() {
 		store.remove(constant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.add(constant);
-		TAPAALGUI.getCurrentTab().updateConstantsList();
+		store.constantsChanged();
 	}
 }

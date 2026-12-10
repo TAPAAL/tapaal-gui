@@ -126,72 +126,111 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 				
 				if(sharedPlacesAndTransitionsPanel.isDisplayingTransitions()){
 					affectedQueries = findAffectedTransitionQueries(list.getSelectedValuesList());
-					for(Object transition : list.getSelectedValuesList()) {
-						deleteSharedTransition(result.deleteFromTemplates, (SharedTransition) transition, affectedQueries);
+					if (confirmTransitionDeletion(affectedQueries)) {
+						for (Object transition : list.getSelectedValuesList()) {
+							deleteSharedTransition(result.deleteFromTemplates, (SharedTransition) transition);
+						}
 					}
-						
 				}else{
-					affectedQueries = findAffectedPlaceQueries(list.getSelectedValuesList());
-					for(Object place : list.getSelectedValuesList()) {
-						deleteSharedPlace(result.deleteFromTemplates, (SharedPlace) place, affectedQueries);
+					List<SharedPlace> places = new ArrayList<>();
+					for (Object place : list.getSelectedValuesList()) {
+						places.add((SharedPlace) place);
 					}
+					deleteSharedPlaces(result.deleteFromTemplates, places);
 				}
 			}
 		}
 	}
 
-	private void deleteSharedPlace(boolean deleteFromTemplates, SharedPlace placeToRemove, Collection<TAPNQuery> affectedQueries) {
+	/**
+	 * Deletes the shared places, after one question about the queries they affect (none if {@link #messageShown}),
+	 * asked before any of them is deleted.
+	 */
+	void deleteSharedPlaces(boolean deleteFromTemplates, List<SharedPlace> places) {
+		if (confirmPlaceDeletion(places, findAffectedPlaceQueries(new ArrayList<>(places)))) {
+			for (SharedPlace place : places) {
+				removeSharedPlace(deleteFromTemplates, place);
+			}
+		}
+	}
+
+	/**
+	 * Asks once whether to delete these shared places, listing the queries that name one of them (which are deleted)
+	 * or watch one in an observation (which is removed with the place); with no such query nothing is asked, nor when
+	 * {@link #messageShown}. Then deletes the queries that name a place. False if the answer was No: nothing is deleted.
+	 */
+	private boolean confirmPlaceDeletion(List<SharedPlace> places, Collection<TAPNQuery> affectedQueries) {
 		List<TAPNQuery> queriesToDelete = new ArrayList<TAPNQuery>();
 		List<TAPNQuery> queriesWithObservationsToRemove = new ArrayList<TAPNQuery>();
 		for (TAPNQuery q : affectedQueries) {
-			ContainsSharedPlaceVisitor visitor = new ContainsSharedPlaceVisitor(placeToRemove.name());
-			BooleanResult result = new BooleanResult();
-			q.getProperty().accept(visitor, result);
-			
-			if (result.result()) {
+			if (namesOneOf(q, places)) {
 				queriesToDelete.add(q);
-			} else if (q.getSmcSettings() != null) {
-				for (Observation obs : q.getSmcSettings().getObservations()) {
-					if (obs.getExpression() != null && obs.getExpression().containsPlace(placeToRemove)) {
-						queriesWithObservationsToRemove.add(q);
-						break;
-					}
-				}
+			} else if (watchesOneOf(q, places)) {
+				queriesWithObservationsToRemove.add(q);
 			}
 		}
 
-		if ((!queriesToDelete.isEmpty() || !queriesWithObservationsToRemove.isEmpty()) && !messageShown) {
+		if (queriesToDelete.isEmpty() && queriesWithObservationsToRemove.isEmpty()) {
+			return true;
+		}
+		if (!messageShown) {
 			messageShown = true;
 			StringBuilder buffer = new StringBuilder();
 
+			String what = places.size() == 1 ? "the shared place" : "the shared places";
+
 			if (!queriesToDelete.isEmpty()) {
-				buffer.append("The following queries are associated with the shared place and will be deleted:\n\n");
+				buffer.append("The following queries are associated with " + what + " and will be deleted:\n\n");
 				for (TAPNQuery query : queriesToDelete) {
 					buffer.append(query.getName());
 					buffer.append('\n');
 				}
 
-				buffer.append("\nAre you sure you want to remove the shared place and all associated queries?");
-			} else if (!queriesWithObservationsToRemove.isEmpty()) {
-				buffer.append("The following queries have observations associated with the shared place:\n\n");
+				buffer.append("\nAre you sure you want to remove " + what + " and all associated queries?");
+			} else {
+				buffer.append("The following queries have observations associated with " + what + ":\n\n");
 				for (TAPNQuery query : queriesWithObservationsToRemove) {
 					buffer.append(query.getName());
 					buffer.append('\n');
 				}
-				
-				buffer.append("\nObservations containing the removed place will be removed from these queries.");
-				buffer.append("\n\nAre you sure you want to remove the shared place?");
+
+				buffer.append("\nObservations containing a removed place will be removed from these queries.");
+				buffer.append("\n\nAre you sure you want to remove " + what + "?");
 			}
 
 			int choice = JOptionPane.showConfirmDialog(TAPAALGUI.getApp(), buffer.toString(), "Warning", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-			if(choice == JOptionPane.NO_OPTION) return;
-			
-			if (!queriesToDelete.isEmpty()) {
-				Command cmd = new DeleteQueriesCommand(tab, queriesToDelete);
-				cmd.redo();
-				undoManager.addEdit(cmd);
+			if (choice == JOptionPane.NO_OPTION) return false;
+		}
+
+		if (!queriesToDelete.isEmpty()) {
+			Command cmd = new DeleteQueriesCommand(tab, queriesToDelete);
+			cmd.redo();
+			undoManager.addEdit(cmd);
+		}
+		return true;
+	}
+
+	private static boolean namesOneOf(TAPNQuery query, List<SharedPlace> places) {
+		for (SharedPlace place : places) {
+			BooleanResult result = new BooleanResult();
+			query.getProperty().accept(new ContainsSharedPlaceVisitor(place.name()), result);
+			if (result.result()) return true;
+		}
+		return false;
+	}
+
+	private static boolean watchesOneOf(TAPNQuery query, List<SharedPlace> places) {
+		if (query.getSmcSettings() == null) return false;
+		for (Observation obs : query.getSmcSettings().getObservations()) {
+			for (SharedPlace place : places) {
+				if (obs.getExpression() != null && obs.getExpression().containsPlace(place)) return true;
 			}
 		}
+		return false;
+	}
+
+	/** Deletes the shared place, from the components too or turning it into a local place in each; the queries are already dealt with. */
+	private void removeSharedPlace(boolean deleteFromTemplates, SharedPlace placeToRemove) {
 		if(deleteFromTemplates){
 			for(Template template : tab.allTemplates()){ // TODO: Get rid of pipe references somehow
 				TimedPlaceComponent place = (TimedPlaceComponent)template.guiModel().getPlaceByName(placeToRemove.name());
@@ -214,8 +253,9 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 				}
 			}
 			tab.drawingSurface().repaint();
-			sharedPlacesListModel.removeElement(placeToRemove);
-			undoManager.addEdit(new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel));
+			Command deleteShared = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries);
+			deleteShared.redo();
+			undoManager.addEdit(deleteShared);
 		}else{
 			Hashtable<LocalTimedPlace, String> createdPlaces = new Hashtable<LocalTimedPlace, String>();
 			for(Template template : tab.allTemplates()){
@@ -225,12 +265,12 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 					String name = nameGenerator.getNewPlaceName(template.model());
 					LocalTimedPlace localPlace = new LocalTimedPlace(name);
 					createdPlaces.put(localPlace, name);
-					Command cmd = new UnsharePlaceCommand(template.model(), placeToRemove, localPlace, component);
+					Command cmd = new UnsharePlaceCommand(template.model(), placeToRemove, localPlace, component, tab::queries);
 					cmd.redo();
 					undoManager.addEdit(cmd);
 				}
 			}
-			Command deleteCmd = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel);
+			Command deleteCmd = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries);
 			deleteCmd.redo();
 			undoManager.addEdit(deleteCmd);
 			
@@ -306,9 +346,12 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 		undoManager.addEdit(cmd);
 	}
 	
-	private void deleteSharedTransition(boolean deleteFromTemplates, SharedTransition transitionToBeRemoved, Collection<TAPNQuery> affectedQueries) {
-        if(affectedQueries.size() > 0 && !messageShown){
-			messageShown = true;
+	/**
+	 * Asks once whether to delete the selected shared transitions and the queries that name them, and deletes those
+	 * queries. False if the answer was No: nothing is deleted.
+	 */
+	private boolean confirmTransitionDeletion(Collection<TAPNQuery> affectedQueries) {
+        if(!affectedQueries.isEmpty()){
 	        StringBuilder buffer = new StringBuilder("The following queries contains the shared transition and will also be deleted:");
 	        buffer.append(System.getProperty("line.separator"));
 	        buffer.append(System.getProperty("line.separator"));
@@ -320,12 +363,16 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 	        buffer.append(System.getProperty("line.separator"));
 	        buffer.append("Do you want to continue?");
 	        int choice = JOptionPane.showConfirmDialog(TAPAALGUI.getApp(), buffer.toString(), "Warning", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-	        if(choice == JOptionPane.NO_OPTION) return;
-	
+	        if(choice == JOptionPane.NO_OPTION) return false;
+
 	        Command cmd = new DeleteQueriesCommand(tab, affectedQueries);
 	        cmd.redo();
 	        undoManager.addEdit(cmd);
 		}
+		return true;
+	}
+
+	private void deleteSharedTransition(boolean deleteFromTemplates, SharedTransition transitionToBeRemoved) {
 		if(deleteFromTemplates){
 			for(Template template : tab.allTemplates()){ // TODO: Get rid of pipe references somehow
 				TimedTransitionComponent transition = (TimedTransitionComponent)template.guiModel().getTransitionByName(transitionToBeRemoved.name());

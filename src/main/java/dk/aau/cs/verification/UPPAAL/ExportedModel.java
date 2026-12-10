@@ -1,8 +1,9 @@
 package dk.aau.cs.verification.UPPAAL;
 
 import dk.aau.cs.translations.TranslationNamingScheme;
+import dk.aau.cs.util.TempFiles;
 
-public class ExportedModel {
+public class ExportedModel implements AutoCloseable {
 
 	private final String queryFile;
 	private final String modelFile;
@@ -25,5 +26,11 @@ public class ExportedModel {
 
 	public TranslationNamingScheme namingScheme() {
 		return namingScheme;
+	}
+
+	/** Deletes the model and query files, once the engine is done with them. */
+	@Override
+	public void close() {
+		TempFiles.delete(modelFile, queryFile);
 	}
 }
