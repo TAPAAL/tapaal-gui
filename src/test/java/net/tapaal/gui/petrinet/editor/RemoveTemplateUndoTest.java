@@ -1,6 +1,7 @@
 package net.tapaal.gui.petrinet.editor;
 
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedPlace;
 import net.tapaal.gui.petrinet.Template;
 import net.tapaal.gui.petrinet.undo.RemoveTemplateCommand;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Undoing a component's deletion puts the component back where it was in the list. */
+/** Undoing a component's deletion puts the component back where it was in the list, with its tokens. */
 class RemoveTemplateUndoTest {
 
     private static List<String> order(PetriNetTab tab) {
@@ -37,5 +38,31 @@ class RemoveTemplateUndoTest {
             command.undo();
             assertEquals(before, order(tab));
         });
+    }
+
+    @Test
+    void undoingTheDeletionOfAComponentBringsItsTokensBack() throws Exception {
+        PetriNetTab tab = TestTabs.load("alternating-bit-protocol-components.tapn");
+        TestTabs.runOnEdt(() -> {
+            Template marked = null;
+            for (Template t : tab.allTemplates()) {
+                if (marked == null && tokens(t.model()) > 0) marked = t;
+            }
+            int tokens = tokens(marked.model());
+            int index = order(tab).indexOf(marked.model().name());
+            RemoveTemplateCommand command = new RemoveTemplateCommand(
+                tab, tab.getTemplateExplorer(), marked, index, List.of(), List.of());
+            command.redo();
+            command.undo();
+            assertEquals(tokens, tokens(tab.network().getTAPNByName(marked.model().name())));
+        });
+    }
+
+    private static int tokens(TimedArcPetriNet net) {
+        int n = 0;
+        for (TimedPlace p : net.places()) {
+            if (!p.isShared()) n += p.numberOfTokens();
+        }
+        return n;
     }
 }
