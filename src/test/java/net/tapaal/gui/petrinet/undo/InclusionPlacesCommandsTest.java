@@ -15,7 +15,6 @@ import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.TestTabs;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -241,8 +240,7 @@ class InclusionPlacesCommandsTest {
             return writer.savePNML().toString(StandardCharsets.UTF_8);
         });
         assertTrue(xml.contains("inclusionPlaces=\"SharedA\""), xml.lines().filter(l -> l.contains("<query")).toList().toString());
-        PetriNetTab loaded = TestTabs.onEdt(() -> PetriNetTab.createNewTabFromInputStream(
-            new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), "shared-inclusion.tapn", false));
+        PetriNetTab loaded = TestTabs.fromXml(xml, "shared-inclusion.tapn");
         TestTabs.runOnEdt(() -> {
             TAPNQuery query = loaded.queries().iterator().next();
             assertTrue(query.discreteInclusion());

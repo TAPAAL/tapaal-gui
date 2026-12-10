@@ -19,8 +19,6 @@ import pipe.gui.petrinet.TestTabs;
 import pipe.gui.petrinet.dataLayer.DataLayer;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -77,8 +75,7 @@ class ProductMarkingComponentTest {
         """;
 
     private static PetriNetTab load() throws Exception {
-        return TestTabs.onEdt(() -> PetriNetTab.createNewTabFromInputStream(
-            new ByteArrayInputStream(NET.getBytes(StandardCharsets.UTF_8)), "product.tapn", false));
+        return TestTabs.fromXml(NET, "product.tapn");
     }
 
     /** The marking of P, evaluated as verification does, as sorted "color=count" entries. */

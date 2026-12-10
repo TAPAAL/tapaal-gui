@@ -11,6 +11,7 @@ import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 import pipe.gui.petrinet.PetriNetTab;
+import pipe.gui.petrinet.TestTabs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,29 +49,25 @@ class AnnotationNoteScrollTest {
     @Test
     void introExampleOpenedOnTheEdtShowsItsTopLeft() throws Exception {
         JViewport[] viewport = new JViewport[1];
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                PetriNetTab tab = PetriNetTab.createNewTabFromInputStream(
-                    AnnotationNoteScrollTest.class.getClassLoader().getResourceAsStream("Example nets/intro-example.tapn"),
-                    "intro-example.tapn", true);
-                int notes = 0;
-                for (net.tapaal.gui.petrinet.Template t : tab.allTemplates()) {
-                    for (PetriNetObject o : t.guiModel().getPetriNetObjects()) {
-                        if (o instanceof AnnotationNote note) {
-                            notes++;
-                            assertEquals(0, note.getNote().getCaretPosition(), "the caret of a note stays at the start");
-                        }
+        TestTabs.runOnEdt(() -> {
+            PetriNetTab tab = PetriNetTab.createNewTabFromInputStream(
+                AnnotationNoteScrollTest.class.getClassLoader().getResourceAsStream("Example nets/intro-example.tapn"),
+                "intro-example.tapn", true);
+            int notes = 0;
+            for (net.tapaal.gui.petrinet.Template t : tab.allTemplates()) {
+                for (PetriNetObject o : t.guiModel().getPetriNetObjects()) {
+                    if (o instanceof AnnotationNote note) {
+                        notes++;
+                        assertEquals(0, note.getNote().getCaretPosition(), "the caret of a note stays at the start");
                     }
                 }
-                assertTrue(notes > 0, "intro-example has a note");
-                viewport[0] = (JViewport) tab.drawingSurface().getParent();
-                JScrollPane scroller = (JScrollPane) viewport[0].getParent();
-                scroller.setSize(800, 600); // a realistic canvas, laid out before the queued caret updates run
-                scroller.doLayout();
-                viewport[0].doLayout();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
             }
+            assertTrue(notes > 0, "intro-example has a note");
+            viewport[0] = (JViewport) tab.drawingSurface().getParent();
+            JScrollPane scroller = (JScrollPane) viewport[0].getParent();
+            scroller.setSize(800, 600); // a realistic canvas, laid out before the queued caret updates run
+            scroller.doLayout();
+            viewport[0].doLayout();
         });
         SwingUtilities.invokeAndWait(() -> { });
         SwingUtilities.invokeAndWait(() -> assertEquals(new Point(0, 0), viewport[0].getViewPosition()));

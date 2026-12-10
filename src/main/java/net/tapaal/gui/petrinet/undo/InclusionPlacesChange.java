@@ -39,7 +39,7 @@ final class InclusionPlacesChange {
             if (!list.contains(place)) continue;
             before.put(query, new ArrayList<>(list));
             int at = list.indexOf(place);
-            if (remove) list.removeIf(p -> p == place || p.equals(place));
+            if (remove) list.removeIf(place::equals);
             if (replacement != null && !list.contains(replacement)) list.add(Math.min(at, list.size()), replacement);
         }
     }
