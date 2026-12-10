@@ -16,13 +16,13 @@ public class RemoveConstantEditCommand implements Command {
 	@Override
 	public void redo() {
 		store.remove(constant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.add(constant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 
 }

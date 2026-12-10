@@ -23,13 +23,13 @@ public class UpdateRealConstantEditCommand implements Command {
 	public void redo() {
 		store.replace(oldConstant, newConstant);
 		model.updateDistributionsWithNewConstant(oldConstant.name(), newConstant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.replace(newConstant, oldConstant);
 		model.updateDistributionsWithNewConstant(newConstant.name(), oldConstant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 }

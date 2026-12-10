@@ -23,14 +23,14 @@ public class UpdateConstantEditCommand implements Command {
 	public void redo() {
 		store.replace(oldConstant, newConstant);
 		model.updateGuardsAndWeightsWithNewConstant(oldConstant.name(), newConstant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.replace(newConstant, oldConstant);
 		model.updateGuardsAndWeightsWithNewConstant(newConstant.name(), oldConstant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 
 	}
 

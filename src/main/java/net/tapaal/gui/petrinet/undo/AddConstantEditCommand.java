@@ -15,12 +15,12 @@ public class AddConstantEditCommand implements Command {
 	@Override
 	public void redo() {
 		store.add(constant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 
 	@Override
 	public void undo() {
 		store.remove(constant);
-		store.constantEditUndoneOrRedone();
+		store.constantsChanged();
 	}
 }

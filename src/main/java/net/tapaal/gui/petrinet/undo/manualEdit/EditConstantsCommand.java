@@ -27,7 +27,7 @@ public class EditConstantsCommand implements Command {
         network.setRealConstants(oldState.getRealConstants());
         network.setColorTypes(oldState.getColorTypes());
         network.setVariables(oldState.getVariables());
-        network.getConstantStore().constantEditUndoneOrRedone();
+        network.getConstantStore().constantsChanged();
         colorTypesListModel.updateName();
         variablesListModel.updateName();
     }
@@ -39,7 +39,7 @@ public class EditConstantsCommand implements Command {
         network.setRealConstants(newState.getRealConstants());
         network.setColorTypes(newState.getColorTypes());
         network.setVariables(newState.getVariables());
-        network.getConstantStore().constantEditUndoneOrRedone();
+        network.getConstantStore().constantsChanged();
         colorTypesListModel.updateName();
         variablesListModel.updateName();
     }

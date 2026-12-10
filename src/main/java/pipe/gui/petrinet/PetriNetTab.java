@@ -510,7 +510,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         Require.notNull(lens, "Lens can't be null");
 
         tapnNetwork = network;
-        tapnNetwork.getConstantStore().setUndoRedoListener(this::constantsChanged);
+        tapnNetwork.getConstantStore().setChangeListener(this::constantsChanged);
         this.lens = lens;
 
         guiModels.clear();
