@@ -65,6 +65,8 @@ public class UppaalExporter {
 		File file = null;
 		try {
 			file = File.createTempFile("verifyta", ending);
+			// the engine runs delete their files when they end; this catches those that live as long as TAPAAL
+			file.deleteOnExit();
 
 		} catch (IOException e2) {
 			e2.printStackTrace();

@@ -239,7 +239,11 @@ public class VerifyTAPN implements ModelChecker {
             return null;
         }
        
-		return verify(options, model, exportedModel, query, dataLayerQuery, lens);
+		try {
+			return verify(options, model, exportedModel, query, dataLayerQuery, lens);
+		} finally {
+			if (exportedModel != null) exportedModel.deleteFiles();
+		}
 	}
 
     @Override
@@ -257,7 +261,11 @@ public class VerifyTAPN implements ModelChecker {
             messenger.displayErrorMessage("There was an error exporting the model");
         }
 
-        return verifyManually(options, model, exportedModel, query);
+        try {
+            return verifyManually(options, model, exportedModel, query);
+        } finally {
+            if (exportedModel != null) exportedModel.deleteFiles();
+        }
     }
 
     private VerificationResult<TimedArcPetriNetTrace> verifyManually(String options, Tuple<TimedArcPetriNet, NameMapping> model, ExportedVerifyTAPNModel exportedModel, TAPNQuery query) {

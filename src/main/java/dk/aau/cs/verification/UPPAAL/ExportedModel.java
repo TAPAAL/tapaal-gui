@@ -26,4 +26,13 @@ public class ExportedModel {
 	public TranslationNamingScheme namingScheme() {
 		return namingScheme;
 	}
+
+	/** Deletes the model and query files, once the engine is done with them. */
+	public void deleteFiles() {
+		for (String path : new String[] { modelFile, queryFile }) {
+			if (path != null) {
+				new java.io.File(path).delete();
+			}
+		}
+	}
 }
