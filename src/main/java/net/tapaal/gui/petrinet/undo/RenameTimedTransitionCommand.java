@@ -31,7 +31,7 @@ public class RenameTimedTransitionCommand implements Command {
 	}
 
 	private void updateQueries(String nameToFind, String nameToInsert){
-		RenameTransitionTCTLVisitor renameVisitor = new RenameTransitionTCTLVisitor(nameToFind, nameToInsert);
+		RenameTransitionTCTLVisitor renameVisitor = new RenameTransitionTCTLVisitor(transition.model() == null ? null : transition.model().name(), nameToFind, nameToInsert);
 		for (TAPNQuery q : tabContent.queries()) {
 			q.getProperty().accept(renameVisitor, null);
 		}
