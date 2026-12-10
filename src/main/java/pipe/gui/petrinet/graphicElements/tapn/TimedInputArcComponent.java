@@ -1,5 +1,6 @@
 package pipe.gui.petrinet.graphicElements.tapn;
 
+import net.tapaal.Preferences;
 import java.util.Hashtable;
 import java.util.List;
 
@@ -88,7 +89,7 @@ public class TimedInputArcComponent extends TimedOutputArcComponent {
                 }
                 if (lens.isTimed()) {
                     arcPrint.append("\n");
-                    if (TAPAALGUI.getAppGui().showZeroToInfinityIntervals() || 
+                    if (Preferences.getInstance().getShowZeroInfIntervals() || 
                         !inputArc.interval().toString(showConstantNames).equals("[0,inf)")) {
                         arcPrint.append(inputArc.interval().toString(showConstantNames));
                         arcPrint.append("\n");
@@ -104,7 +105,7 @@ public class TimedInputArcComponent extends TimedOutputArcComponent {
                     }
                 }
                 getNameLabel().setText(arcPrint.toString());
-            } else if (!TAPAALGUI.getAppGui().showZeroToInfinityIntervals() || (lens != null && !lens.isTimed())) {
+            } else if (!Preferences.getInstance().getShowZeroInfIntervals() || (lens != null && !lens.isTimed())) {
                 if (inputArc.interval().toString(showConstantNames).equals("[0,inf)")){
                     getNameLabel().setText("");
                 }

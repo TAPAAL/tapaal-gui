@@ -748,7 +748,7 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 
         }
 		if (transitionFiring == null) {
-            transitionFiring = new TransitionFiringComponent(TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions(), lens, animator);
+            transitionFiring = new TransitionFiringComponent(TAPAALGUI.isShowingDelayEnabledTransitions(), lens, animator);
         }
 
 		boolean floatingDividers = false;

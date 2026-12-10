@@ -1,6 +1,7 @@
 package pipe.gui.petrinet.animation;
 
 import java.awt.MouseInfo;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.text.ParseException;
@@ -386,7 +387,7 @@ public class Animator {
                 if (transition.isUrgent() && isEnabled) {
                     isUrgentTransitionEnabled = true;
                 }
-                boolean isDelayEnabled = !isEnabled && TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
+                boolean isDelayEnabled = !isEnabled && TAPAALGUI.isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
                 if (isEnabled || isDelayEnabled) {
                     var guiTransition = template.guiModel().getTransitionByName(transition.name());
                     if (guiTransition != null) {
@@ -431,7 +432,7 @@ public class Animator {
                     if (t.isTransitionEnabled()) {
                         t.markTransitionEnabled(true);
                         transFireComponent.addTransition(template, t);
-                    } else if (TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() &&
+                    } else if (TAPAALGUI.isShowingDelayEnabledTransitions() &&
                         t.isDelayEnabled() && !isUrgentTransitionEnabled
                     ) {
                         t.markTransitionDelayEnabled(true);
@@ -857,7 +858,7 @@ public class Animator {
             return;
         }
 
-        if (!TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
+        if (!TAPAALGUI.isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
             fireTransition(transition);
             return;
         }
@@ -1364,8 +1365,15 @@ public class Animator {
     }
 
 
-    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui().stepforwardAction;
-    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui().stepbackwardAction;
+    // Headless (no main window) the animator gets inert step actions of its own.
+    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepforwardAction : inertAction("Step forward");
+    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepbackwardAction : inertAction("Step backward");
+
+    private static GuiAction inertAction(String name) {
+        return new GuiAction(name, name) {
+            public void actionPerformed(ActionEvent e) {}
+        };
+    }
 
     public void updateAnimationButtonsEnabled() {
         AnimationHistoryList animationHistory = tab.getAnimationHistorySidePanel();

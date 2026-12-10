@@ -14,8 +14,10 @@ import javax.swing.*;
 
 public class TAPAALGUI {
 
-	private final static GuiFrame appGui = new GuiFrame(TAPAAL.getProgramName());
-    private final static GuiFrameController appGuiController = new GuiFrameController(appGui);
+	// No main window in a headless JVM (tests): getApp()/getAppGui()/getAppGuiController() return null
+	// and getCurrentTab() returns null, so tabs can still be built and edited.
+	private final static GuiFrame appGui = GraphicsEnvironment.isHeadless() ? null : new GuiFrame(TAPAAL.getProgramName());
+    private final static GuiFrameController appGuiController = appGui == null ? null : new GuiFrameController(appGui);
 
 	public static void init() {
 
@@ -54,6 +56,9 @@ public class TAPAALGUI {
 
 	@Deprecated
 	public static PetriNetTab getCurrentTab() {
+		if (appGuiController == null) {
+			return null;
+		}
 		return appGuiController.getTabs().get(appGui.getSelectedTabIndex());
 	}
 
@@ -80,6 +85,11 @@ public class TAPAALGUI {
     @Deprecated
 	public static GuiFrame getAppGui() {
 		return appGui;
+	}
+
+	/** Whether the View menu's "Display future-enabled transitions" is on; false without a main window. */
+	public static boolean isShowingDelayEnabledTransitions() {
+		return appGui != null && appGui.isShowingDelayEnabledTransitions();
 	}
 
 	//XXX The following function should properly not be used and is only used while refactoring, but is better
