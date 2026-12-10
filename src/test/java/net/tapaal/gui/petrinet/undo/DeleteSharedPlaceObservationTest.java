@@ -44,7 +44,9 @@ class DeleteSharedPlaceObservationTest {
             new MakePlaceNewSharedCommand(net, "SharedStore", store.underlyingPlace(), store, tab, false).redo();
             SharedPlace shared = (SharedPlace) store.underlyingPlace();
 
-            TAPNQuery query = tab.queries().iterator().next();
+            TAPNQuery query = null; // a query that watches the place only in an observation: its formula names Waste
+            for (TAPNQuery q : tab.queries()) if (q.getName().equals("Too much waste")) query = q;
+            assertNotNull(query);
             List<Observation> observations = new ArrayList<>(query.getSmcSettings().getObservations());
             observations.add(new Observation("stored", new ObsPlace(net, shared)));
             query.getSmcSettings().setObservations(observations);
@@ -53,7 +55,7 @@ class DeleteSharedPlaceObservationTest {
             // as Delete in the shared places list, keeping the places in the components
             for (Template t : tab.allTemplates()) tab.getNameGenerator().add(t.model());
             tab.getUndoManager().newEdit();
-            SharedPlacesAccess.deleteSharedPlace(tab, shared, false, List.of(query), true); // the warning was answered Yes
+            SharedPlacesAccess.deleteSharedPlaces(tab, false, true, shared); // the warning was answered Yes
 
             assertNull(tab.network().getSharedPlaceByName("SharedStore"), "the shared place is deleted");
             assertFalse(watches(query, "stored"), "the observation of the deleted shared place is removed");

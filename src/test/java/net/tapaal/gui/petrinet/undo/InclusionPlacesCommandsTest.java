@@ -167,7 +167,7 @@ class InclusionPlacesCommandsTest {
             // as Delete in the shared places list, keeping the places in the components ("unshare" in every component)
             for (Template t : tab.allTemplates()) tab.getNameGenerator().add(t.model()); // as the editor has them
             tab.getUndoManager().newEdit();
-            SharedPlacesAccess.deleteSharedPlace(tab, shared, false, List.of(), false);
+            SharedPlacesAccess.deleteSharedPlaces(tab, false, false, shared);
 
             List<TimedPlace> locals = new ArrayList<>();
             for (Template t : using) {
