@@ -2102,8 +2102,8 @@ public class PetriNetTab extends JSplitPane implements TabActions {
         network().buildConstraints();
     }
 
-	//Writes a tapaal net to a file, with the posibility to overwrite the quires
-	public void writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
+	//Writes a tapaal net to a file, with the posibility to overwrite the quires; false (after an error dialog) when it failed
+	public boolean writeNetToFile(File outFile, List<TAPNQuery> queriesOverwrite, TAPNLens lens) {
 		try {
 			NetworkMarking currentMarking = null;
 			if(isInAnimationMode()){
@@ -2124,31 +2124,35 @@ public class PetriNetTab extends JSplitPane implements TabActions {
 			if(isInAnimationMode()){
 				network().setMarking(currentMarking);
 			}
+			return true;
 		} catch (Exception e) {
 			Logger.log(e);
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(),
 					"File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 
-	public void writeNetToFile(File outFile) {
-		writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
+	public boolean writeNetToFile(File outFile) {
+		return writeNetToFile(outFile, (List<TAPNQuery>) queries(), lens);
 	}
 
 	@Override
-	public void saveNet(File outFile) {
+	public boolean saveNet(File outFile) {
 		try {
-			writeNetToFile(outFile);
+			// on a failed write (reported in a dialog) the net stays changed
+			if (!writeNetToFile(outFile)) return false;
 
 			setFile(outFile);
 
 			setNetChanged(false);
 			getUndoManager().clear();
-
+			return true;
 		} catch (Exception e) {
 			e.printStackTrace();
 			JOptionPane.showMessageDialog(TAPAALGUI.getApp(), e.toString(), "File Output Error", JOptionPane.ERROR_MESSAGE);
+			return false;
 		}
 	}
 

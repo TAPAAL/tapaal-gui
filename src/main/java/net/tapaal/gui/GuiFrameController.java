@@ -562,8 +562,7 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         File modelFile = tab.getFile();
         boolean result;
         if (modelFile != null ) { // ordinary save
-            tab.saveNet(modelFile);
-            result = true;
+            result = tab.saveNet(modelFile);
         } else {
             result = saveAs(tab);
         }
@@ -583,8 +582,7 @@ public final class GuiFrameController implements GuiFrameControllerActions{
         String filename = FileBrowser.constructor("Timed-Arc Petri Net", "tapn", path).saveFile(suggestedName);
         if (filename != null) {
             File modelFile = new File(filename);
-            tab.saveNet(modelFile);
-            result = true;
+            result = tab.saveNet(modelFile);
         }else{
             result = false;
         }
