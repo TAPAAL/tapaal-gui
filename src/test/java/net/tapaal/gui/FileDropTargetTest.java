@@ -6,6 +6,7 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.datatransfer.UnsupportedFlavorException;
+import java.awt.dnd.InvalidDnDOperationException;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
@@ -70,5 +71,27 @@ class FileDropTargetTest {
             }
         };
         assertEquals(List.of(), filesOf(broken));
+    }
+
+    @Test
+    void aDragWhoseDataCannotBeReadYetIsRefused() {
+        Transferable notYet = new Transferable() {
+            @Override
+            public DataFlavor[] getTransferDataFlavors() {
+                return new DataFlavor[]{DataFlavor.javaFileListFlavor};
+            }
+
+            @Override
+            public boolean isDataFlavorSupported(DataFlavor flavor) {
+                return true;
+            }
+
+            @Override
+            public Object getTransferData(DataFlavor flavor) {
+                // what some platforms throw when the data is asked for during the drag, before the drop
+                throw new InvalidDnDOperationException("no drop yet");
+            }
+        };
+        assertEquals(List.of(), filesOf(notYet));
     }
 }

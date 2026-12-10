@@ -7,8 +7,10 @@ import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetDragEvent
 import java.awt.dnd.DropTargetDropEvent
+import java.awt.dnd.InvalidDnDOperationException
 import java.io.File
 import java.io.IOException
+import org.jetbrains.annotations.VisibleForTesting
 
 abstract class FileDropTarget(private val supportedFileExtension: Array<String> = arrayOf("tapn", /*"xml", "pnml"*/)) : DropTarget() {
 
@@ -40,14 +42,19 @@ abstract class FileDropTarget(private val supportedFileExtension: Array<String> 
          * The dragged files with one of the {@code extensions}; empty for a drag of anything other than files (text
          * dragged inside TAPAAL or from another program), which the window refuses instead of failing.
          */
+        @VisibleForTesting
         @JvmStatic
-        fun filesOf(transferable: Transferable, extensions: Array<String>): List<File> {
+        @JvmName("filesOf")
+        internal fun filesOf(transferable: Transferable, extensions: Array<String>): List<File> {
             if (!transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) return emptyList()
             val files = try {
                 transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*> ?: return emptyList()
             } catch (e: UnsupportedFlavorException) {
                 return emptyList()
             } catch (e: IOException) {
+                return emptyList()
+            } catch (e: InvalidDnDOperationException) {
+                // some platforms do not hand out the data while the drag is still going on
                 return emptyList()
             }
             return files.filterIsInstance<File>().filter { file -> extensions.contains(file.extension) }
