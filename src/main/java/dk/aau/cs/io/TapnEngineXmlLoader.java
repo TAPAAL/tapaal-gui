@@ -388,19 +388,19 @@ public class TapnEngineXmlLoader {
 		String text = annotation.getTextContent();
 
 		if (positionXTempStorage.length() > 0) {
-			positionXInput = Integer.parseInt(positionXTempStorage) + 1;
+			positionXInput = Integer.parseInt(positionXTempStorage);
 		}
 
 		if (positionYTempStorage.length() > 0) {
-			positionYInput = Integer.parseInt(positionYTempStorage) + 1;
+			positionYInput = Integer.parseInt(positionYTempStorage);
 		}
 
 		if (widthTemp.length() > 0) {
-			widthInput = Integer.parseInt(widthTemp) + 1;
+			widthInput = Integer.parseInt(widthTemp);
 		}
 
 		if (heightTemp.length() > 0) {
-			heightInput = Integer.parseInt(heightTemp) + 1;
+			heightInput = Integer.parseInt(heightTemp);
 		}
 
 		if (borderTemp.length() > 0) {
