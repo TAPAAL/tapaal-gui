@@ -218,7 +218,7 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
         prefs.setShowEnabledTrasitions(showEnabledTransitions);
         prefs.setShowDelayEnabledTransitions(showDelayEnabledTransitions);
-        prefs.setShowTokenAge(guiFrameDirectAccess.showTokenAge());
+        prefs.setShowTokenAge(showTokenAge);
         prefs.setDelayEnabledTransitionDelayMode(DelayEnabledTransitionControl.getDefaultDelayMode());
         prefs.setDelayEnabledTransitionGranularity(DelayEnabledTransitionControl.getDefaultGranularity());
         prefs.setDelayEnabledTransitionIsRandomTransition(SimulationControl.isRandomTransition());
@@ -756,6 +756,7 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
     private void setDelayEnabledTransitions(boolean b) {
         showDelayEnabledTransitions = b;
+        Preferences.getInstance().setShowDelayEnabledTransitions(b);
         guiFrame.setShowDelayEnabledTransitionsSelected(b);
         currentTab.ifPresent(o->o.showDelayEnabledTransitions(b));
     }

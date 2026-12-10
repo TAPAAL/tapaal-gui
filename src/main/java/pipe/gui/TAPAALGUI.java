@@ -4,6 +4,7 @@ import java.awt.*;
 import java.io.InputStream;
 
 import dk.aau.cs.debug.Logger;
+import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
 import net.tapaal.gui.GuiFrameController;
 import net.tapaal.resourcemanager.ResourceManager;
@@ -87,9 +88,9 @@ public class TAPAALGUI {
 		return appGui;
 	}
 
-	/** Whether the View menu's "Display future-enabled transitions" is on; false without a main window. */
+	/** Whether the View menu's "Display future-enabled transitions" is on (kept in the preferences, as the other display settings). */
 	public static boolean isShowingDelayEnabledTransitions() {
-		return appGui != null && appGui.isShowingDelayEnabledTransitions();
+		return Preferences.getInstance().getShowDelayEnabledTransitions();
 	}
 
 	//XXX The following function should properly not be used and is only used while refactoring, but is better
