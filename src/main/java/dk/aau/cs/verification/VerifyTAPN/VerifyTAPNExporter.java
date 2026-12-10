@@ -7,6 +7,7 @@ import java.io.PrintStream;
 
 import dk.aau.cs.TCTL.*;
 import dk.aau.cs.TCTL.visitors.*;
+import dk.aau.cs.util.TempFiles;
 import net.tapaal.gui.petrinet.TAPNLens;
 import dk.aau.cs.verification.NameMapping;
 import pipe.gui.petrinet.dataLayer.DataLayer;
@@ -293,9 +294,7 @@ public class VerifyTAPNExporter {
 	private File createTempFile(String ending) {
 		File file = null;
 		try {
-			file = File.createTempFile("verifyta", ending);
-			// the engine runs delete their files when they end; this catches those that live as long as TAPAAL
-			file.deleteOnExit();
+			file = TempFiles.create("verifyta", ending);
 
 		} catch (IOException e2) {
 			e2.printStackTrace();

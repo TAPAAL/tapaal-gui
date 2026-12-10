@@ -16,6 +16,7 @@ import dk.aau.cs.translations.tapn.StandardTranslation;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.util.UnsupportedQueryException;
+import dk.aau.cs.util.TempFiles;
 
 public class UppaalExporter {
 	public ExportedModel export(dk.aau.cs.model.tapn.TimedArcPetriNet model, TAPNQuery query, ReductionOption reduction, boolean symmetry) throws Exception {
@@ -64,9 +65,7 @@ public class UppaalExporter {
 	private File createTempFile(String ending) {
 		File file = null;
 		try {
-			file = File.createTempFile("verifyta", ending);
-			// the engine runs delete their files when they end; this catches those that live as long as TAPAAL
-			file.deleteOnExit();
+			file = TempFiles.create("verifyta", ending);
 
 		} catch (IOException e2) {
 			e2.printStackTrace();

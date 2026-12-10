@@ -5,6 +5,8 @@ import dk.aau.cs.io.LoadedModel;
 import dk.aau.cs.io.ModelLoader;
 import dk.aau.cs.verification.VerifyTAPN.VerifyPN;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import pipe.gui.FileFinder;
 import pipe.gui.petrinet.PetriNetTab;
 import pipe.gui.petrinet.TestTabs;
@@ -12,6 +14,9 @@ import pipe.gui.petrinet.TestTabs;
 import javax.swing.SwingUtilities;
 import java.io.File;
 import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -117,6 +122,41 @@ class UnfoldNetTabTest {
         assertTrue(unfold.done.await(30, TimeUnit.SECONDS), "the unfolding finished");
         assertNull(unfold.doneFailed.get(), () -> "done() threw " + unfold.doneFailed.get());
         assertNull(unfold.opened.get(), "a cancelled unfolding opens no tab");
+    }
+
+    private static Set<String> unfoldFiles() {
+        String[] names = new File(System.getProperty("java.io.tmpdir")).list((d, n) ->
+            n.startsWith("modelInUnfold") || n.startsWith("queryInUnfold") || n.startsWith("modelOut") || n.startsWith("queryOut"));
+        return new TreeSet<>(Arrays.asList(names == null ? new String[0] : names));
+    }
+
+    /** The unfolding's own files (the net and query given to the engine, and the engine's output) are deleted when it ends. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void anUnfoldingLeavesNoFilesBehind() throws Exception {
+        Field path = VerifyPN.class.getDeclaredField("verifypnpath");
+        path.setAccessible(true);
+        Object before = path.get(null);
+        path.set(null, "/bin/echo"); // prints its arguments: no net comes out, so the unfolding fails
+        try {
+            PetriNetTab oldTab = TestTabs.load("referendum-colored.tapn");
+            Set<String> filesBefore = unfoldFiles();
+            AtomicReference<String> shown = new AtomicReference<>();
+            RecordingUnfold unfold = new RecordingUnfold(oldTab, null) {
+                @Override
+                void showErrorMessage(String error) {
+                    shown.set(error);
+                }
+            };
+            unfold.execute(oldTab.network(), oldTab);
+
+            assertTrue(unfold.done.await(30, TimeUnit.SECONDS), "the unfolding finished");
+            assertNull(unfold.doneFailed.get(), () -> "done() threw " + unfold.doneFailed.get());
+            assertNull(unfold.opened.get(), "no tab without an unfolded net");
+            assertEquals(filesBefore, unfoldFiles(), "no unfolding files left in the temp folder");
+        } finally {
+            path.set(null, before);
+        }
     }
 
     @Test

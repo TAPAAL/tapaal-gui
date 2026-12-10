@@ -10,9 +10,9 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery.WorkflowMode;
 import pipe.gui.MessengerImpl;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.Optional;
+import dk.aau.cs.util.TempFiles;
 
 public class VerifyDTAPNOptions extends VerifyTAPNOptions {
 	
@@ -169,11 +169,11 @@ public class VerifyDTAPNOptions extends VerifyTAPNOptions {
         {
             try {
                 if (Platform.isWindows()) {
-                    unfoldedModelPath = "\"" + File.createTempFile("unfolded-", ".pnml").getAbsolutePath() + "\"";
-                    unfoldedQueriesPath = "\"" + File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
+                    unfoldedModelPath = "\"" + TempFiles.create("unfolded-", ".pnml").getAbsolutePath() + "\"";
+                    unfoldedQueriesPath = "\"" + TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
                 } else {
-                    unfoldedModelPath = File.createTempFile("unfolded-", ".pnml").getAbsolutePath();
-                    unfoldedQueriesPath = File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath();
+                    unfoldedModelPath = TempFiles.create("unfolded-", ".pnml").getAbsolutePath();
+                    unfoldedQueriesPath = TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
                 }
             } catch (IOException e) {
                 new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");

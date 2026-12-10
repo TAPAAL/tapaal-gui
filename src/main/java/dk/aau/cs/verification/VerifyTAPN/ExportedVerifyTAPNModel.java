@@ -1,6 +1,6 @@
 package dk.aau.cs.verification.VerifyTAPN;
 
-import java.io.File;
+import dk.aau.cs.util.TempFiles;
 
 public class ExportedVerifyTAPNModel {
 	private final String queryFile;
@@ -21,10 +21,6 @@ public class ExportedVerifyTAPNModel {
 
 	/** Deletes the model and query files, once the engine is done with them. */
 	public void deleteFiles() {
-		for (String path : new String[] { modelFile, queryFile }) {
-			if (path != null) {
-				new File(path).delete();
-			}
-		}
+		TempFiles.delete(modelFile, queryFile);
 	}
 }

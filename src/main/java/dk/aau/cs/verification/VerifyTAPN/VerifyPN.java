@@ -10,6 +10,7 @@ import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.tapn.simulation.TimedArcPetriNetTrace;
 import dk.aau.cs.util.FormatException;
+import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.util.UnsupportedQueryException;
@@ -292,10 +293,14 @@ public class VerifyPN implements ModelChecker {
             messenger.displayErrorMessage("There was an error exporting the model");
         }
 
+        // the unfolded net and queries the engine writes, read below for a trace
+        String unfoldedModel = options.unfoldedModelPath();
+        String unfoldedQueries = options.unfoldedQueriesPath();
         try {
             return verify(options, model, exportedModel, query, dataLayerQuery, lens);
         } finally {
             if (exportedModel != null) exportedModel.deleteFiles();
+            TempFiles.delete(unfoldedModel, unfoldedQueries);
         }
     }
 

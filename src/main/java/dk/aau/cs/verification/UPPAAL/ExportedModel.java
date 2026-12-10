@@ -1,8 +1,7 @@
 package dk.aau.cs.verification.UPPAAL;
 
-import java.io.File;
-
 import dk.aau.cs.translations.TranslationNamingScheme;
+import dk.aau.cs.util.TempFiles;
 
 public class ExportedModel {
 
@@ -31,10 +30,6 @@ public class ExportedModel {
 
 	/** Deletes the model and query files, once the engine is done with them. */
 	public void deleteFiles() {
-		for (String path : new String[] { modelFile, queryFile }) {
-			if (path != null) {
-				new File(path).delete();
-			}
-		}
+		TempFiles.delete(modelFile, queryFile);
 	}
 }

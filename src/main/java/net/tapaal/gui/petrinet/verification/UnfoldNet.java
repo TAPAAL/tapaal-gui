@@ -12,6 +12,7 @@ import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.util.FormatException;
+import dk.aau.cs.util.TempFiles;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.util.UnsupportedModelException;
 import dk.aau.cs.verification.*;
@@ -77,6 +78,24 @@ public class UnfoldNet extends SwingWorker<String, Void> {
 
     @Override
     protected String doInBackground() throws Exception {
+        try {
+            return unfold();
+        } finally {
+            TempFiles.delete(tempFiles.toArray(new File[0]));
+            tempFiles.clear();
+        }
+    }
+
+    /** The engine's files, deleted when the unfolding is done. */
+    private final List<File> tempFiles = new ArrayList<>();
+
+    private File tempFile(String prefix, String suffix) throws IOException {
+        File file = TempFiles.create(prefix, suffix);
+        tempFiles.add(file);
+        return file;
+    }
+
+    private String unfold() throws Exception {
         TAPNLens lens = oldTab.getLens();
         TAPNComposer composer = new TAPNComposer(new MessengerImpl(), guiModels, lens, true, true);
         Tuple<TimedArcPetriNet, NameMapping> transformedModel = composer.transformModel(model);
@@ -87,10 +106,10 @@ public class UnfoldNet extends SwingWorker<String, Void> {
         File modelOut = null;
         File queryOut = null;
         try {
-            modelFile = lens.isTimed()? File.createTempFile("modelInUnfold", ".xml"): File.createTempFile("modelInUnfold", ".tapn");
-            queryFile = File.createTempFile("queryInUnfold", ".xml");
-            modelOut = File.createTempFile("modelOut", ".xml");
-            queryOut = File.createTempFile("queryOut", ".xml");
+            modelFile = lens.isTimed() ? tempFile("modelInUnfold", ".xml") : tempFile("modelInUnfold", ".tapn");
+            queryFile = tempFile("queryInUnfold", ".xml");
+            modelOut = tempFile("modelOut", ".xml");
+            queryOut = tempFile("queryOut", ".xml");
         } catch (IOException e) {
             e.printStackTrace();
             error.append(e.getMessage());

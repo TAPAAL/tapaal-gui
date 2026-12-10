@@ -5,6 +5,7 @@ import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.util.Tuple;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.TAPNComposer;
+import dk.aau.cs.verification.VerificationOptions;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -69,6 +70,43 @@ class EngineTempFilesTest {
             assertFalse(new File(passedFiles[0]).exists(), "the model file is deleted: " + passedFiles[0]);
             assertFalse(new File(passedFiles[1]).exists(), "the query file is deleted: " + passedFiles[1]);
             assertEquals(filesBefore, engineFiles(), "no new engine files in the temp folder");
+        } finally {
+            path.set(null, before);
+        }
+    }
+
+    /**
+     * With unfolding (a trace of a colored net), the engine is also given files for the unfolded net and queries;
+     * those are deleted too when the verification ends.
+     */
+    @Test
+    void aVerificationWithUnfoldingLeavesNoUnfoldedFilesBehind() throws Exception {
+        PetriNetTab tab = TestTabs.load("intro-example.tapn");
+        TAPNQuery query = tab.queries().iterator().next().copy();
+        query.setTraceOption(TAPNQuery.TraceOption.SOME);
+        query.setTraceInOriginalNet(false); // the trace is read from the unfolded net
+        Verifier.createTempFile();
+
+        Field path = VerifyDTAPN.class.getDeclaredField("verifydtapnpath");
+        path.setAccessible(true);
+        Object before = path.get(null);
+        path.set(null, "/bin/echo");
+        try {
+            String[] unfoldedFiles = TestTabs.onEdt(() -> {
+                VerificationOptions options = Verifier.getVerificationOptions(query, true);
+                String[] files = { options.unfoldedModelPath(), options.unfoldedQueriesPath() };
+                assertNotNull(files[0], "the options name an unfolded net file");
+                assertTrue(new File(files[0]).exists() && new File(files[1]).exists(), "the unfolded files exist before the run");
+
+                TAPNComposer composer = new TAPNComposer(SILENT, tab.getGuiModels(), tab.getLens(), false, true);
+                Tuple<TimedArcPetriNet, NameMapping> model = composer.transformModel(tab.network());
+                var modelQuery = new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty().copy(), query.getCapacity());
+                assertNotNull(new VerifyDTAPN(new FileFinder(), SILENT).verify(options, model, modelQuery, composer.getGuiModel(), query, tab.getLens()), "echo answered");
+                return files;
+            });
+
+            assertFalse(new File(unfoldedFiles[0]).exists(), "the unfolded net file is deleted: " + unfoldedFiles[0]);
+            assertFalse(new File(unfoldedFiles[1]).exists(), "the unfolded queries file is deleted: " + unfoldedFiles[1]);
         } finally {
             path.set(null, before);
         }
