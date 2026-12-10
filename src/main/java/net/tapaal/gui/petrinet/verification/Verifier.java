@@ -323,7 +323,7 @@ public class Verifier {
                 query.isMaxGranularity(),
                 query.getSmcSettings().getNumericPrecision(),
                 query.getSmcSettings().getSmcSeed(),
-                query.traceInOriginalNet()
+                isColored && query.traceInOriginalNet() // --trace-original-net is for colored nets only, as for verifypn
         );
         } else if (query.getReductionOption() == ReductionOption.VerifyPN) {
             boolean unfold = isColored && query.getTraceOption() != TAPNQuery.TraceOption.NONE
