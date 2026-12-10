@@ -47,6 +47,10 @@ class ShareUndoObservationTest {
             TAPNQuery query = tab.queries().iterator().next();
             List<Observation> observations = new ArrayList<>(query.getSmcSettings().getObservations());
             Observation watch = new Observation("stored", new ObsPlace(net, local));
+            Observation sum = new Observation("stored plus one", new dk.aau.cs.verification.observations.expressions.ObsAdd(
+                new ObsPlace(net, local), new dk.aau.cs.verification.observations.expressions.ObsConstant(1)));
+            observations.add(sum);
+            String sumBefore = sum.toXml();
             observations.add(watch);
             query.getSmcSettings().setObservations(observations);
             String before = watch.toXml();
@@ -58,6 +62,7 @@ class ShareUndoObservationTest {
             share.undo();
             assertEquals(before, observation(query).toXml(), "undo gives the observation of the component's place back");
             assertSame(local, ((ObsPlace) observation(query).getExpression()).getPlace());
+            assertEquals(sumBefore, sum.toXml(), "undo gives back a compound observation too (replacePlace changes it in place)");
 
             share.redo();
             assertNotEquals(before, observation(query).toXml(), "redo shares it again");

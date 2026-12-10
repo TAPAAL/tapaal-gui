@@ -123,7 +123,7 @@ public class MakePlaceSharedCommand implements Command {
 			query.getProperty().accept(visitor, isQueryAffected);
 
 			for (Observation obs : query.getSmcSettings().getObservations()) {
-				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression();
+				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression() == null ? null : obs.getExpression().deepCopy(); // replacePlace may change it in place
 				if(obs.replacePlace(toReplace, replacement, tapn)) {
 					isQueryAffected.setResult(true);
 					oldObservations.putIfAbsent(obs, watched);

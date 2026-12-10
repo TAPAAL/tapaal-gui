@@ -56,4 +56,36 @@ class CopyComponentSharedTransitionUndoTest {
             assertEquals(uses, shared.transitions().size());
         });
     }
+
+    @Test
+    void undoingTheDeletionOfAComponentWithASharedTransitionSharesItAgain() throws Exception {
+        PetriNetTab tab = TestTabs.load("workflow-complaint.tapn");
+        TestTabs.runOnEdt(() -> {
+            Template component = null;
+            java.util.List<dk.aau.cs.util.Tuple<TimedTransition, SharedTransition>> shared = new java.util.ArrayList<>();
+            for (Template t : tab.allTemplates()) {
+                if (component != null) break;
+                for (TimedTransition transition : t.model().transitions()) {
+                    if (transition.isShared()) {
+                        component = t;
+                        shared.add(new dk.aau.cs.util.Tuple<>(transition, transition.sharedTransition()));
+                    }
+                }
+            }
+            assertNotNull(component, "the net has a shared transition");
+            TimedTransition transition = shared.get(0).value1();
+            SharedTransition sharedTransition = shared.get(0).value2();
+            int index = tab.network().allTemplates().indexOf(component.model());
+            // as Delete in the components list does
+            Command remove = new RemoveTemplateCommand(tab, tab.getTemplateExplorer(), component, index, java.util.List.of(), shared);
+            remove.redo();
+            assertFalse(sharedTransition.transitions().contains(transition));
+            remove.undo(); // threw a RequireException when the add command also shared the transition again
+            assertSame(sharedTransition, transition.sharedTransition());
+            remove.redo();
+            assertFalse(sharedTransition.transitions().contains(transition));
+            remove.undo();
+            assertTrue(sharedTransition.transitions().contains(transition));
+        });
+    }
 }

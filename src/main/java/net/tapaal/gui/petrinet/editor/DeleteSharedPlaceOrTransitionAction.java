@@ -214,8 +214,9 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 				}
 			}
 			tab.drawingSurface().repaint();
-			sharedPlacesListModel.removeElement(placeToRemove);
-			undoManager.addEdit(new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries));
+			Command deleteShared = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries);
+			deleteShared.redo();
+			undoManager.addEdit(deleteShared);
 		}else{
 			Hashtable<LocalTimedPlace, String> createdPlaces = new Hashtable<LocalTimedPlace, String>();
 			for(Template template : tab.allTemplates()){

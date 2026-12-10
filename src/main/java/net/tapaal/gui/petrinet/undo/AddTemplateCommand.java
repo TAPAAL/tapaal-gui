@@ -21,9 +21,15 @@ public class AddTemplateCommand implements Command {
 	private final List<Tuple<TimedTransition, SharedTransition>> sharedTransitions = new ArrayList<>();
 
 	public AddTemplateCommand(TemplateExplorer templateExplorer, Template template, int listIndex) {
+		this(templateExplorer, template, listIndex, true);
+	}
+
+	/** {@code keepSharing} false: for RemoveTemplateCommand, which unshares and shares the transitions itself. */
+	protected AddTemplateCommand(TemplateExplorer templateExplorer, Template template, int listIndex, boolean keepSharing) {
 		this.templateExplorer = templateExplorer;
 		this.template = template;
 		this.listIndex = listIndex;
+		if (!keepSharing) return;
 		for (TimedTransition transition : template.model().transitions()) {
 			if (transition.isShared()) {
 				sharedTransitions.add(new Tuple<>(transition, transition.sharedTransition()));
