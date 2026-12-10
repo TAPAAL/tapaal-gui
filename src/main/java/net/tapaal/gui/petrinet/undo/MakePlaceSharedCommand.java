@@ -29,6 +29,12 @@ public class MakePlaceSharedCommand implements Command {
 	private final Hashtable<TAPNQuery, TAPNQuery> newQueryToOldQueryMapping;
 	private final List<TimedToken> oldTokens;
 	private final PetriNetTab currentTab;
+	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
+	/**
+	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
+	 * so the query copies kept for undo do not hold the old observations.
+	 */
+	private final java.util.Map<Observation, dk.aau.cs.verification.observations.expressions.ObsExpression> oldObservations = new java.util.IdentityHashMap<>();
 
 	public MakePlaceSharedCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, PetriNetTab currentTab, boolean multishare){
 		Require.that(tapn != null, "tapn cannot be null");
@@ -59,6 +65,7 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(sharedPlace);
 		
 		updateQueries(place, sharedPlace);
+		inclusion.apply(currentTab.queries(), place, sharedPlace);
 	}
 
 	@Override
@@ -70,6 +77,7 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(place);
 		
 		undoQueryChanges(sharedPlace, place);
+		inclusion.restore();
 	}
 
 	private void updateArcs(TimedPlace toReplace, TimedPlace replacement) {
@@ -115,8 +123,10 @@ public class MakePlaceSharedCommand implements Command {
 			query.getProperty().accept(visitor, isQueryAffected);
 
 			for (Observation obs : query.getSmcSettings().getObservations()) {
+				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression();
 				if(obs.replacePlace(toReplace, replacement, tapn)) {
 					isQueryAffected.setResult(true);
+					oldObservations.putIfAbsent(obs, watched);
 				}
 			}
 			
@@ -133,5 +143,7 @@ public class MakePlaceSharedCommand implements Command {
 		}
 		
 		newQueryToOldQueryMapping.clear();
+		oldObservations.forEach(Observation::setExpression);
+		oldObservations.clear();
 	}
 }
