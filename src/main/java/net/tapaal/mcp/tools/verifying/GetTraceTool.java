@@ -13,6 +13,7 @@ import net.tapaal.mcp.tools.ToolResult;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.verify.QueryOutcome;
+import net.tapaal.mcp.verify.VerificationRunner;
 import net.tapaal.mcp.verify.TraceSource;
 import net.tapaal.mcp.verify.TraceText;
 import net.tapaal.mcp.verify.VerifyingTools;
@@ -162,6 +163,10 @@ public final class GetTraceTool {
     /** Why a finished verification has no trace. */
     private static String noTrace(String uid, QueryOutcome outcome, TAPNQuery query) {
         String result = outcome.result() == null ? "finished" : outcome.result();
+        if (result.contains(VerificationRunner.TRACE_NOT_GENERATED)) {
+            return uid + " is " + result + " (run " + outcome.runId() + "), so it has no trace. The answer stands; other "
+                + "options may give the trace, e.g. explicit: off (the unfolding engine), in setQueryOptions or a check's options.";
+        }
         if (query == null && CheckQueries.isCheckName(uid)) {
             return uid + " is " + result + " (run " + outcome.runId() + ") and has no trace. A check gets a trace only with "
                 + "options {\"trace\": \"some\"} (or fastest), and only as a witness (satisfied EF or EG, LTL with E) or a "

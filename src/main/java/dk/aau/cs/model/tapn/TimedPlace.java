@@ -120,6 +120,11 @@ public abstract class TimedPlace implements HasUid {
      */
     private void updateNonColoredTokenExpr() {
         if (getColorType() == ColorType.COLORTYPE_DOT) {
+            // no tokens: no expression, as for a new place (verifypn refuses a marking of 0'dot: "Unhandled color type")
+            if (numberOfTokens() == 0) {
+                setTokenExpression(null);
+                return;
+            }
             var v = new Vector<ArcExpression>();
             var ev = new Vector<ColorExpression>();
             ev.add(new UserOperatorExpression(ColorType.COLORTYPE_DOT.getFirstColor()));
