@@ -11,7 +11,6 @@ import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryReductionTime;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.AlgorithmOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.QueryCategory;
-import pipe.gui.MessengerImpl;
 import net.tapaal.gui.petrinet.verification.InclusionPlaces;
 
 public class VerifyPNOptions extends VerifyTAPNOptions{
@@ -98,14 +97,14 @@ public class VerifyPNOptions extends VerifyTAPNOptions{
         } else if (unfold && !useRawVerification) {
             try {
                 if (Platform.isWindows()) {
-                    unfoldedModelPath = "\"" + File.createTempFile("unfolded-", ".pnml").getAbsolutePath() + "\"";
-                    unfoldedQueriesPath = "\"" + File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
+                    unfoldedModelPath = "\"" + dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath() + "\"";
+                    unfoldedQueriesPath = "\"" + dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath() + "\"";
                 } else {
-                    unfoldedModelPath = File.createTempFile("unfolded-", ".pnml").getAbsolutePath();
-                    unfoldedQueriesPath = File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath();
+                    unfoldedModelPath = dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath();
+                    unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
                 }
             } catch (IOException e) {
-                new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
+                dk.aau.cs.util.TempFiles.failed(e);
             }
         }
 	}

@@ -348,7 +348,7 @@ public class VerifyPN implements ModelChecker {
 
                     try {
                         LoadedModel loadedModel = tapnLoader.load(fileOut);
-                        TAPNComposer newComposer = new TAPNComposer(new MessengerImpl(), true);
+                        TAPNComposer newComposer = new TAPNComposer(messenger, true);
                         model = newComposer.transformModel(loadedModel.network());
 
                         if (queryResult.value1() != null) {
@@ -359,7 +359,7 @@ public class VerifyPN implements ModelChecker {
                             newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()));
 
                             //The query being verified should be the only query
-                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory())) {
+                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory(), lens)) {
                                 newTab.setInitialName(loadedQuery.getName() + " - unfolded");
                                 loadedQuery.copyOptions(dataLayerQuery);
                                 newTab.addQuery(loadedQuery);

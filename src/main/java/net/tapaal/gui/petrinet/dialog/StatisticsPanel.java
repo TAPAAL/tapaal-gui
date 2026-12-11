@@ -227,7 +227,7 @@ public class StatisticsPanel extends JPanel{
                     List<TimedPlace> orphans = template.model().getOrphanPlaces();
                     for (TimedPlace place : orphans) {
                         TimedPlaceComponent timedPlace = (TimedPlaceComponent)template.guiModel().getPlaceByName(place.name());
-                        Command cmd = new DeleteTimedPlaceCommand(timedPlace, template.model(), template.guiModel());
+                        Command cmd = new DeleteTimedPlaceCommand(timedPlace, template.model(), template.guiModel(), tab.queries());
 
                         if (first) {
                             undoManager.addNewEdit(cmd);

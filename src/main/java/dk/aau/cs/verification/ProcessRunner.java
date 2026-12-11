@@ -4,6 +4,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.sun.jna.Platform;
 import dk.aau.cs.debug.Logger;
@@ -14,7 +20,7 @@ public class ProcessRunner {
 	private final String file;
 	private final String arguments;
 	private long runningTime = 0;
-	private Process process;
+	private volatile Process process;
 	private BufferedReader bufferedReaderStdout;
 	private BufferedReader bufferedReaderStderr;
 
@@ -55,10 +61,57 @@ public class ProcessRunner {
 		return error;
 	}
 
+	/** Stops the engine process and its children; one that ignores the request is killed forcibly after 2 seconds. */
 	public void kill() {
-		if (process != null) {
-			process.destroy();
+		Process p = process;
+		if (p != null) {
+			p.descendants().forEach(ProcessHandle::destroy);
+			p.destroy();
+			CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> {
+				p.descendants().forEach(ProcessHandle::destroyForcibly);
+				if (p.isAlive()) p.destroyForcibly();
+			});
 		}
+	}
+
+	/**
+	 * Stops the engine process and its children if they still run, as {@link #kill()}, and waits up to {@code millis}
+	 * for them to end, killing them forcibly and waiting as long again when they do not. The calling thread's interrupt
+	 * status does not cut the wait short and is kept. Returns whether they have all ended.
+	 */
+	public boolean killAndWait(long millis) {
+		Process p = process;
+		if (p == null) return true;
+		List<ProcessHandle> all = new ArrayList<>(p.descendants().toList());
+		all.add(p.toHandle());
+		if (all.stream().noneMatch(ProcessHandle::isAlive)) return true;
+		boolean interrupted = Thread.interrupted();
+		try {
+			all.forEach(ProcessHandle::destroy);
+			if (!waitForExit(all, millis)) {
+				all.forEach(ProcessHandle::destroyForcibly);
+				waitForExit(all, millis);
+			}
+			return all.stream().noneMatch(ProcessHandle::isAlive);
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt();
+		}
+	}
+
+	private static boolean waitForExit(List<ProcessHandle> handles, long millis) {
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+		for (ProcessHandle h : handles) {
+			long left = deadline - System.nanoTime();
+			try {
+				if (left > 0) h.onExit().get(left, TimeUnit.NANOSECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return false;
+			} catch (ExecutionException | TimeoutException e) {
+				return false;
+			}
+		}
+		return handles.stream().noneMatch(ProcessHandle::isAlive);
 	}
 
 	public void run() {
@@ -72,7 +125,7 @@ public class ProcessRunner {
 				Logger.log("Running: "+ file + " " + arguments);
 			}
 
-			process = Runtime.getRuntime().exec(getCmdArray());
+			process = EngineProcesses.register(Runtime.getRuntime().exec(getCmdArray()));
 			MemoryMonitor.attach(process);
 		} catch (IOException e1) {
 			error = true;
@@ -89,7 +142,10 @@ public class ProcessRunner {
 		try {
 			process.waitFor();
 		} catch (InterruptedException e) {
+			// a cancelled verification: the engine must not keep running without anyone waiting for it
+			kill();
 			error = true;
+			Thread.currentThread().interrupt(); // so a later engine run of the same cancelled verification stops too
 			return;
 		}
 		endTimeMs = System.currentTimeMillis();
@@ -99,6 +155,7 @@ public class ProcessRunner {
 			stderr.join();
 		} catch (InterruptedException e) {
 			error = true;
+			Thread.currentThread().interrupt();
 			return;
 		}
 

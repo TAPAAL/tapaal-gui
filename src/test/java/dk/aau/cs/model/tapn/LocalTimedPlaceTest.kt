@@ -32,6 +32,21 @@ class TimedPlaceTest {
     }
 
     @Test
+    fun `Removing the last dot token leaves no marking expression, as in a new place`() {
+        // a marking of 0'dot makes verifypn refuse the net ("Unhandled color type")
+        val place = LocalTimedPlace("test")
+        with(place) {
+            setCurrentMarking(LocalTimedMarking())
+            addTokens(2)
+            assertEquals("2'dot", tokensAsExpression.toString())
+            removeTokens(2)
+            assertEquals(null, tokensAsExpression)
+            addTokens(1)
+            assertEquals("1'dot", tokensAsExpression.toString())
+        }
+    }
+
+    @Test
     fun `A token added has correct Color Type`() {
 
         val place = LocalTimedPlace("test")

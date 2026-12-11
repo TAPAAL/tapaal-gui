@@ -1,5 +1,8 @@
 package pipe.gui;
 
+import net.tapaal.mcp.ui.AgentActivityIndicator;
+import net.tapaal.mcp.ui.ConnectAgentDialog;
+
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -7,10 +10,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.GridLayout;
 import java.awt.Toolkit;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -65,6 +68,10 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     private final ExtendedJTabbedPane<PetriNetTab> appTab;
 
     private final StatusBar statusBar;
+    /** Where the agent's verification indicator is shown, next to the status bar text. */
+    private final JPanel agentStatusSlot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+    /** The width TAPAAL's status text keeps left of the agent area and the net type, when the window is wide enough. */
+    private static final int STATUS_MIN_WIDTH = 250;
     private JMenuBar menuBar;
     private JMenu drawMenu;
     private JMenu animateMenu;
@@ -232,6 +239,17 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     private final GuiAction engineSelectionAction = new GuiAction("Engine selection", "View and modify the location of verification engines", KeyStroke.getKeyStroke('E', shortcutkey)) {
         public void actionPerformed(ActionEvent e) {
             guiFrameController.ifPresent(GuiFrameControllerActions::showEngineDialog);
+        }
+    };
+    private final GuiAction connectAgentAction = new GuiAction("Connect an AI agent", "Let AI agents such as Claude Code, Codex or Gemini CLI read and edit the open net") {
+        public void actionPerformed(ActionEvent e) {
+            ConnectAgentDialog.showDialog();
+        }
+    };
+    private final GuiAction openAgentTerminalAction = new GuiAction(net.tapaal.mcp.ui.AgentLauncher.TITLE,
+        "Run the agent chosen in Connect an AI agent, in a terminal or in TAPAAL's chat panel as set there (in the chat panel, again closes it)", net.tapaal.mcp.ui.AgentTerminal.shortcut()) {
+        public void actionPerformed(ActionEvent e) {
+            net.tapaal.mcp.ui.AgentLauncher.toggle();
         }
     };
     private final GuiAction clearPreferencesAction = new GuiAction("Clear all preferences", "Clear all custom preferences to default") {
@@ -568,10 +586,25 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         colorFeatureOptions.addActionListener(changeColorFeatureAction);
         stochasticFeatureOptions.addActionListener(changeStochasticFeatureAction);
 
-        JPanel bottomPanel = new JPanel();
-        bottomPanel.setLayout(new GridLayout(1, 2));
-        bottomPanel.add(statusBar);
-        bottomPanel.add(featurePanel);
+        // The agent area and the net type get the width they need, but the status text keeps at least
+        // STATUS_MIN_WIDTH while the row allows: the agent area's label is then truncated.
+        JPanel rightPanel = new JPanel(new BorderLayout()) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension preferred = super.getPreferredSize();
+                Container row = getParent();
+                if (row == null || row.getWidth() == 0) return preferred;
+                int width = Math.max(featurePanel.getPreferredSize().width, Math.min(preferred.width, row.getWidth() - STATUS_MIN_WIDTH));
+                return new Dimension(width, preferred.height);
+            }
+        };
+        rightPanel.add(agentStatusSlot, BorderLayout.CENTER);
+        rightPanel.add(featurePanel, BorderLayout.EAST);
+        AgentActivityIndicator.install(agentStatusSlot);
+
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.add(statusBar, BorderLayout.CENTER);
+        bottomPanel.add(rightPanel, BorderLayout.EAST);
         getContentPane().add(bottomPanel, BorderLayout.PAGE_END);
 
         // Build menus
@@ -901,6 +934,9 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
 
         JMenuItem engineSelection = new JMenuItem(engineSelectionAction);
         toolsMenu.add(engineSelection);
+
+        toolsMenu.add(new JMenuItem(connectAgentAction));
+        toolsMenu.add(new JMenuItem(openAgentTerminalAction));
 
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
@@ -1378,11 +1414,60 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         );
     }
 
+    private net.tapaal.mcp.ui.AgentSideArea agentSideArea;
+
+    /** The AI agent's area right of the net tabs (the docked chat, with the selected net's highlights). */
+    public net.tapaal.mcp.ui.AgentSideArea getAgentSideArea() {
+        if (agentSideArea == null) {
+            agentSideArea = new net.tapaal.mcp.ui.AgentSideArea();
+            getContentPane().add(agentSideArea, BorderLayout.LINE_END);
+        }
+        return agentSideArea;
+    }
+
+    /** Calls {@code listener} whenever the selected net tab changes, also when a tab is opened or closed. */
+    public void addTabSelectionListener(javax.swing.event.ChangeListener listener) {
+        TabSelection.listen(appTab, listener);
+    }
+
+    /** {@link #addTabSelectionListener} on any tabbed pane (testable without a window). */
+    static final class TabSelection {
+        private TabSelection() {}
+
+        static void listen(javax.swing.JTabbedPane tabs, javax.swing.event.ChangeListener listener) {
+            tabs.addChangeListener(listener);
+            // closing a tab after the selected one leaves the selection as it was, and sends no change
+            tabs.addContainerListener(new java.awt.event.ContainerAdapter() {
+                @Override
+                public void componentRemoved(java.awt.event.ContainerEvent e) {
+                    listener.stateChanged(new javax.swing.event.ChangeEvent(tabs));
+                }
+            });
+        }
+    }
+
+    /**
+     * Marks the tab of {@code tab} (a blinking red ● before its title, not part of the title) while its AI agent chat
+     * conversation answers in the background, or unmarks it.
+     */
+    public void setAgentBusy(PetriNetTab tab, boolean busy) {
+        tab.putClientProperty(TabComponent.AGENT_BUSY, busy ? Boolean.TRUE : null);
+        int index = appTab.indexOfComponent(tab);
+        Component header = index < 0 ? null : appTab.getTabComponentAt(index);
+        if (header instanceof TabComponent marked) {
+            marked.updateAgentBusy();
+        } else if (header != null) {
+            header.revalidate();
+            header.repaint();
+        }
+    }
+
     @Override
     public void updatedTabName(PetriNetTab tab) {
         int index = appTab.indexOfComponent(tab);
 
         appTab.setTitleAt(index, tab.getTabTitle());
+        appTab.setToolTipTextAt(index, tab.tabToolTip());
 
         // resize "header" of current tab immediately to fit the length of the model name (if it shorter)
         appTab.getTabComponentAt(index).doLayout();
@@ -1395,6 +1480,7 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
     @Override
     public void attachTabToGuiFrame(PetriNetTab tab) {
         appTab.addTab(tab.getTabTitle(), tab);
+        appTab.setToolTipTextAt(appTab.indexOfComponent(tab), tab.tabToolTip());
     }
 
     @Override
@@ -1518,6 +1604,9 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         JMenuItem engineSelection = new JMenuItem(engineSelectionAction);
         toolsMenu.add(engineSelection);
 
+        toolsMenu.add(new JMenuItem(connectAgentAction));
+        toolsMenu.add(new JMenuItem(openAgentTerminalAction));
+
         JMenuItem clearPreferences = new JMenuItem(clearPreferencesAction);
         toolsMenu.add(clearPreferences);
 
@@ -1580,6 +1669,10 @@ public class GuiFrame extends JFrame implements GuiFrameActions, SafeGuiFrameAct
         a.setUndecorated(true);
         a.setVisible(true);
         a.dispose();
+    }
+
+    public JPanel getAgentStatusSlot() {
+        return agentStatusSlot;
     }
 
     @Override

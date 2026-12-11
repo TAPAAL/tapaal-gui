@@ -141,10 +141,23 @@ public class DataLayer {
 		transitionsArray.add(transitionInput);
 	}
 
+	/** The first free id "A&lt;n&gt;" with n starting at the number of arcs, unused by any of {@code arcs}. */
+	static String nextArcId(Collection<Arc> arcs) {
+		Set<String> used = new HashSet<>();
+		for (Arc arc : arcs) {
+			if (arc != null) used.add(arc.getId());
+		}
+		int no = arcs.size();
+		while (used.contains("A" + no)) {
+			no++;
+		}
+		return "A" + no;
+	}
+
 	/**
 	 * Add arcInput to back of the Arc ArrayList All observers are notified of
 	 * this change (Model-View Architecture)
-	 * 
+	 *
 	 * @param arcInput
 	 *            Arc Object to add
 	 */
@@ -168,26 +181,7 @@ public class DataLayer {
                 }
             }
         } else {
-            String id = null;
-            if (arcsArray.size() > 0) {
-                int no = arcsArray.size();
-                do {
-                    for (Arc arc : arcsArray) {
-                        id = "A" + no;
-                        if (arc != null) {
-                            if (id.equals(arc.getId())) {
-                                unique = false;
-                                no++;
-                            } else {
-                                unique = true;
-                            }
-                        }
-                    }
-                } while (!unique);
-            } else {
-                id = "A0";
-            }
-            arcInput.setId(id);
+            arcInput.setId(nextArcId(arcsArray));
         }
 
         //XXX: this is still nedede as nets loaded from file (XML/tapn) does not set connectedTo correctly //2019-09-18

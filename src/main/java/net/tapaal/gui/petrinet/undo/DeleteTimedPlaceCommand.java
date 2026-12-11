@@ -6,7 +6,6 @@ import java.util.HashMap;
 
 import pipe.gui.petrinet.dataLayer.DataLayer;
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
-import pipe.gui.TAPAALGUI;
 import pipe.gui.petrinet.graphicElements.tapn.TimedPlaceComponent;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedPlace;
@@ -22,15 +21,14 @@ public class DeleteTimedPlaceCommand extends TAPNElementCommand {
 	private final ArrayList<TAPNQuery> queriesInclusion = new ArrayList<TAPNQuery>();
 	private final HashMap<TAPNQuery, List<Observation>> observationsInQuery = new HashMap<TAPNQuery, List<Observation>>();
 
-	public DeleteTimedPlaceCommand(TimedPlaceComponent timedPlaceComponent, TimedArcPetriNet tapn, DataLayer guiModel) {
+	/** {@code queries} are the queries of the tab the place is deleted from. */
+	public DeleteTimedPlaceCommand(TimedPlaceComponent timedPlaceComponent, TimedArcPetriNet tapn, DataLayer guiModel, Iterable<TAPNQuery> queries) {
 		super(tapn, guiModel);
 		this.timedPlaceComponent = timedPlaceComponent;
 		tokens = timedPlaceComponent.underlyingPlace().tokens();
 		timedPlace = timedPlaceComponent.underlyingPlace();
 		
-		// queries this place is an inclusion place in 
-		Iterable<TAPNQuery> queries = TAPAALGUI.getCurrentTab().queries();
-		
+		// queries this place is an inclusion place in
 		for (TAPNQuery q : queries) {
 			if(q.inclusionPlaces().inclusionPlaces().contains(timedPlace)){
 				queriesInclusion.add(q);

@@ -13,6 +13,7 @@ import pipe.gui.TAPAALGUI;
 import pipe.gui.FileFinder;
 import pipe.gui.MessengerImpl;
 import dk.aau.cs.TCTL.TCTLAbstractProperty;
+import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.util.VerificationCallback;
@@ -140,9 +141,17 @@ public class Verifier {
     }
 
     public static boolean hasNonzeroInitialTokenAges(TimedArcPetriNetNetwork network) {
+        return hasNonzeroTokenAges(network, network.marking());
+    }
+
+    /**
+     * Whether {@code marking} has a token of non-zero age in an active component. Pass the initial marking: in
+     * simulation mode the network holds the simulation's current marking, whose tokens have aged.
+     */
+    public static boolean hasNonzeroTokenAges(TimedArcPetriNetNetwork network, NetworkMarking marking) {
         return network.activeTemplates().stream()
             .flatMap(template -> template.places().stream())
-            .flatMap(place -> network.marking().getTokensFor(place).stream())
+            .flatMap(place -> marking.getTokensFor(place).stream())
             .anyMatch(token -> token.age().signum() != 0);
     }
 
@@ -166,16 +175,23 @@ public class Verifier {
         return reducedNetTempFile.getAbsolutePath();
     }
 
-    public static void analyzeKBound(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens, HashMap<TimedArcPetriNet, DataLayer> guiModels, int k, JSpinner tokensControl, TAPNQuery query) {
-        ModelChecker modelChecker;
-
+    /** The engine the boundedness check runs for the net: VerifyPN, VerifyDTAPN or VerifyTAPN. */
+    public static ReductionOption kBoundEngine(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens) {
         if ((lens == null && tapnNetwork.isUntimed()) || (lens != null && !lens.isTimed()))
-            modelChecker = getVerifyPN();
+            return ReductionOption.VerifyPN;
         else if ((lens == null && tapnNetwork.isColored()) || (lens != null && lens.isColored()) || tapnNetwork.hasWeights() ||
                 tapnNetwork.hasUrgentTransitions() || tapnNetwork.hasUncontrollableTransitions())
-            modelChecker = getVerifyDTAPN();
+            return ReductionOption.VerifyDTAPN;
         else
-            modelChecker = getVerifyTAPN();
+            return ReductionOption.VerifyTAPN;
+    }
+
+    public static void analyzeKBound(TimedArcPetriNetNetwork tapnNetwork, TAPNLens lens, HashMap<TimedArcPetriNet, DataLayer> guiModels, int k, JSpinner tokensControl, TAPNQuery query) {
+        ModelChecker modelChecker = switch (kBoundEngine(tapnNetwork, lens)) {
+            case VerifyPN -> getVerifyPN();
+            case VerifyDTAPN -> getVerifyDTAPN();
+            default -> getVerifyTAPN();
+        };
 
         if (!modelChecker.isCorrectVersion()) {
             new MessengerImpl().displayErrorMessage(
@@ -286,6 +302,11 @@ public class Verifier {
     }
 
     public static VerifyTAPNOptions getVerificationOptions(TAPNQuery query, boolean isColored) {
+        return getVerificationOptions(query, isColored, getReducedNetFilePath());
+    }
+
+    /** The engine options for {@code query}, with the engine writing its reduced net to {@code reducedNetFilePath}. */
+    public static VerifyTAPNOptions getVerificationOptions(TAPNQuery query, boolean isColored, String reducedNetFilePath) {
         if (query.getReductionOption() == ReductionOption.VerifyDTAPN) {
             boolean isSmcSimulation = query.isSimulate() && query.getCategory() == TAPNQuery.QueryCategory.SMC;
             boolean unfold = isColored && (query.getTraceOption() != TAPNQuery.TraceOption.NONE || isSmcSimulation) && !query.traceInOriginalNet();
@@ -306,7 +327,7 @@ public class Verifier {
                 query.isUnderApproximationEnabled(),
                 query.approximationDenominator(),
                 query.isStubbornReductionEnabled(),
-                getReducedNetFilePath(),
+                reducedNetFilePath,
                 query.usePartitioning(),
                 query.useColorFixpoint(),
                 unfold,// Unfold net
@@ -323,7 +344,7 @@ public class Verifier {
                 query.isMaxGranularity(),
                 query.getSmcSettings().getNumericPrecision(),
                 query.getSmcSettings().getSmcSeed(),
-                query.traceInOriginalNet()
+                isColored && query.traceInOriginalNet() // --trace-original-net is for colored nets only, as for verifypn
         );
         } else if (query.getReductionOption() == ReductionOption.VerifyPN) {
             boolean unfold = isColored && query.getTraceOption() != TAPNQuery.TraceOption.NONE
@@ -342,7 +363,7 @@ public class Verifier {
                 query.isSiphontrapEnabled(),
                 query.isQueryReductionEnabled() ? TAPNQuery.QueryReductionTime.UnlimitedTime : TAPNQuery.QueryReductionTime.NoTime,
                 query.isStubbornReductionEnabled(),
-                getReducedNetFilePath(),
+                reducedNetFilePath,
                 query.isTarOptionEnabled(),
                 query.isTarjan(),
                 isColored,

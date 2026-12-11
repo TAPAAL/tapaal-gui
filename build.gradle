@@ -19,6 +19,8 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
+    // Compile against Java 17's class library, not the local JDK's, so newer APIs fail here and not only on CI.
+    options.release = targetJavaVersion.toInteger()
 }
 
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
@@ -26,6 +28,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
         jvmTarget = targetJavaVersion
         apiVersion = targetKotlinVersion
         languageVersion = targetKotlinVersion
+        freeCompilerArgs += ["-Xjdk-release=" + targetJavaVersion]
     }
 }
 
@@ -79,7 +82,38 @@ dependencies {
 }
 
 test {
-    useJUnitPlatform()
+    // Headless, so a test that touches the main window fails at once instead of hanging.
+    systemProperty 'java.awt.headless', 'true'
+    // Keep tests away from the user's saved TAPAAL settings (see net.tapaal.Preferences.NODE_PROPERTY)
+    systemProperty 'tapaal.prefs.node', 'tapaal-test'
+    // The test JVM writes temp files (engine input, reduced nets) where the build JVM does
+    systemProperty 'java.io.tmpdir', System.getProperty('java.io.tmpdir')
+    // Engine-tagged tests run the engines in a folder 'engines' next to this repo (the binaries side by side), else the
+    // engines built next to this repo (<dir>/verifydtapn/build-release/...); override with -Ptapaal.test.engineDir=...
+    systemProperty 'tapaal.test.engineDir', findProperty('tapaal.test.engineDir') ?: {
+        // Nearest 'engines' folder of engine binaries above the project (also from a git worktree inside it)
+        for (def up = projectDir.parentFile; up != null; up = up.parentFile) {
+            def engines = new File(up, 'engines')
+            if (engines.isDirectory()) return engines.absolutePath
+        }
+        def dir = projectDir.parentFile
+        while (dir != null && !new File(dir, 'verifydtapn').isDirectory()) dir = dir.parentFile
+        (dir ?: projectDir.parentFile).absolutePath
+    }()
+    useJUnitPlatform {
+        excludeTags 'gui'
+    }
+}
+
+tasks.register('guiTest', Test) {
+    description = 'Runs the tests tagged gui, which need a display.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    systemProperty 'tapaal.prefs.node', 'tapaal-test'
+    useJUnitPlatform {
+        includeTags 'gui'
+    }
 }
 
 run {

@@ -64,6 +64,8 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
     private int transporCountID = 0;
     private final TAPNLens lens;
 	private boolean saveConstantNames;
+	private boolean writeUids = false;
+	private boolean writeAgentConversation = false;
 
     public TimedArcPetriNetNetworkWriter(
 			TimedArcPetriNetNetwork network, 
@@ -93,7 +95,23 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
         writeTACPN = new writeTACPN(network);
         this.lens = lens;
     }
-	
+
+	/**
+	 * Write the stable element uids (and the document's uid counter) when saving a .tapn file, assigning uids
+	 * to elements that have none. Off by default, so engine input and other exports are unchanged.
+	 */
+	public void setWriteUids(boolean writeUids) {
+		this.writeUids = writeUids;
+	}
+
+	/**
+	 * Write the net's stored AI agent conversation (its agent and session id) on the root, for the user's Save only;
+	 * off by default, so the agent's view of the net and other exports never carry it.
+	 */
+	public void setWriteAgentConversation(boolean write) {
+		this.writeAgentConversation = write;
+	}
+
 	public ByteArrayOutputStream savePNML() throws ParserConfigurationException, DOMException, TransformerException {
 		Document document = null;
 		Transformer transformer = null;
@@ -123,6 +141,13 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 
         appendQueries(document, pnmlRootNode);
 		appendFeature(document, pnmlRootNode);
+		if (writeUids) {
+			pnmlRootNode.setAttribute("nextUid", String.valueOf(network.nextUid()));
+		}
+		if (writeAgentConversation && network.agentConversation() != null) {
+			pnmlRootNode.setAttribute("agentConversation", network.agentConversation().sessionId());
+			pnmlRootNode.setAttribute("agentClient", network.agentConversation().client());
+		}
 
 		document.normalize();
 		// Create Transformer with XSL Source File
@@ -231,6 +256,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 			writeInitialMarkingAges(place, element);
 			createColoredInvariants(place, document, element);
             writeTACPN.appendColoredPlaceDependencies(place, document, element);
+			writeUid(element, place, 'p');
 
             root.appendChild(element);
 		}
@@ -245,6 +271,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
             element.setAttribute("weight", transition.getWeight().nameForSaving(saveConstantNames));
 			element.setAttribute("firingMode", transition.getFiringMode().toString());
             transition.getDistribution().writeToXml(element, saveConstantNames);
+			writeUid(element, transition, 's');
 			root.appendChild(element);
 		}
 	}
@@ -300,6 +327,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 			Attr netAttrType = document.createAttribute("type");
 			netAttrType.setValue("P/T net");
 			NET.setAttributeNode(netAttrType);
+			writeUid(NET, tapn.model(), 'c');
 
 			appendAnnotationNotes(document, guiModel, NET);
 			appendPlaces(document, guiModel, NET);
@@ -311,21 +339,27 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 	private void appendAnnotationNotes(Document document, DataLayer guiModel, Element NET) {
 		AnnotationNote[] labels = guiModel.getLabels();
 		for (AnnotationNote label : labels) {
-			NET.appendChild(createAnnotationNoteElement(label, document));
+			Element labelElement = createAnnotationNoteElement(label, document);
+			writeUid(labelElement, label, 'n');
+			NET.appendChild(labelElement);
 		}
 	}
 
 	private void appendPlaces(Document document, DataLayer guiModel, Element NET) {
 		Place[] places = guiModel.getPlaces();
 		for (Place place : places) {
-			NET.appendChild(createPlaceElement((TimedPlaceComponent) place, guiModel, document));
+			Element placeElement = createPlaceElement((TimedPlaceComponent) place, guiModel, document);
+			writeUid(placeElement, ((TimedPlaceComponent) place).underlyingPlace(), 'p');
+			NET.appendChild(placeElement);
 		}
 	}
 
 	private void appendTransitions(Document document, DataLayer guiModel, Element NET) {
 		Transition[] transitions = guiModel.getTransitions();
 		for (Transition transition : transitions) {
-			NET.appendChild(createTransitionElement((TimedTransitionComponent) transition, document));
+			Element transitionElement = createTransitionElement((TimedTransitionComponent) transition, document);
+			writeUid(transitionElement, ((TimedTransitionComponent) transition).underlyingTransition(), 't');
+			NET.appendChild(transitionElement);
 		}
 	}
 	
@@ -333,6 +367,7 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
 		Arc[] arcs = guiModel.getArcs();
 		for (int i = 0; i < arcs.length; i++) {
 			Element newArc = createArcElement(arcs[i], guiModel, document);
+			writeUid(newArc, underlyingArc(arcs[i]), 'a');
 
 			int arcPoints = arcs[i].getArcPath().getArcPathDetails().length;
 			String[][] point = arcs[i].getArcPath().getArcPathDetails();
@@ -356,10 +391,26 @@ public class TimedArcPetriNetNetworkWriter implements NetWriter {
             }else {
 				newQuery = createCTLQueryElement(query, document);
 			}
+			writeUid(newQuery, query, 'q');
 			root.appendChild(newQuery);
 		}
 	}
 	
+	private void writeUid(Element element, HasUid modelElement, char kind) {
+		if (writeUids && modelElement != null) {
+			element.setAttribute("uid", network.uidOf(modelElement, kind));
+		}
+	}
+
+	/** The model arc behind a GUI arc; both halves of a transport arc give the same {@link TransportArc}. */
+	static HasUid underlyingArc(Arc arc) {
+		if (arc instanceof TimedTransportArcComponent) return ((TimedTransportArcComponent) arc).underlyingTransportArc();
+		if (arc instanceof TimedInhibitorArcComponent) return ((TimedInhibitorArcComponent) arc).underlyingTimedInhibitorArc();
+		if (arc instanceof TimedInputArcComponent) return ((TimedInputArcComponent) arc).underlyingTimedInputArc();
+		if (arc instanceof TimedOutputArcComponent) return ((TimedOutputArcComponent) arc).underlyingArc();
+		return null;
+	}
+
 	private Element createCTLQueryElement(TAPNQuery query, Document document) {
 		Require.that(query != null, "Error: query was null");
 		Require.that(document != null, "Error: document was null");

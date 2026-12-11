@@ -2,6 +2,7 @@ package net.tapaal.gui.petrinet.verification;
 
 import dk.aau.cs.TCTL.*;
 import dk.aau.cs.TCTL.visitors.HasDeadlockVisitor;
+import dk.aau.cs.model.tapn.HasUid;
 import dk.aau.cs.translations.ReductionOption;
 import dk.aau.cs.verification.QueryType;
 import dk.aau.cs.verification.SMCSettings;
@@ -9,7 +10,7 @@ import dk.aau.cs.verification.SMCTraceType;
 
 import java.util.ArrayList;
 
-public class TAPNQuery {
+public class TAPNQuery implements HasUid {
     
 	public enum TraceOption {
 		FASTEST, SOME, NONE
@@ -44,6 +45,7 @@ public class TAPNQuery {
 	}
 
 	private String name;
+	private String uid;
 	private int capacity;
 	private Integer oldCapacity = null;
 	private TraceOption traceOption;
@@ -162,6 +164,14 @@ public class TAPNQuery {
 	public String getName() {
 		return name;
 	}
+
+	public String getUid() {
+		return uid;
+	}
+
+	public void setUid(String uid) {
+		this.uid = uid;
+	}
 	
 	public boolean isOverApproximationEnabled() {
 		return this.enableOverApproximation;
@@ -241,7 +251,7 @@ public class TAPNQuery {
 		this.capacity = capacity;
 	}
 
-	public void setOldCapacity(int capacity) {
+	public void setOldCapacity(Integer capacity) {
 		this.oldCapacity = capacity;
 	}
 
@@ -315,12 +325,21 @@ public class TAPNQuery {
 	public boolean useSymmetry() {
 		return symmetry;
 	}
+
+	public void setUseSymmetry(boolean useSymmetry) {
+		symmetry = useSymmetry;
+	}
 	
 	public boolean useGCD(){
 		return gcd && property != null && queryType() != QueryType.EG && queryType() != QueryType.AF
 			&& !new HasDeadlockVisitor().hasDeadLock(property);
 	}
 	
+	/** The GCD setting as chosen, whether or not this query's property allows GCD ({@link #useGCD()}). */
+	public boolean gcdSetting(){
+		return gcd;
+	}
+
 	public void setUseGCD(boolean useGCD){
 		gcd = useGCD;
 	}
@@ -601,6 +620,10 @@ public class TAPNQuery {
 		return inclusionPlaces;
 	}
 
+	public void setInclusionPlaces(InclusionPlaces inclusionPlaces) {
+		this.inclusionPlaces = inclusionPlaces;
+	}
+
 	public void setActive(boolean isActive) {
 		this.isActive = isActive;	
 	}
@@ -610,7 +633,10 @@ public class TAPNQuery {
 	}
 
 	public TAPNQuery copy() {
-		TAPNQuery copy = new TAPNQuery(name, capacity, property.copy(), traceOption, searchOption, reductionOption, symmetry, gcd, timeDart, pTrie, overApproximation, useReduction, hashTableSize, extrapolationOption, inclusionPlaces, enableOverApproximation, enableUnderApproximation, denominator, partitioning, colorFixpoint, symmetricVars, isColored, useColoredReduction);
+		// the copy gets its own list of inclusion places: TAPAAL changes the list in place when a place is deleted
+		InclusionPlaces inclusionPlacesCopy = inclusionPlaces == null ? null
+			: new InclusionPlaces(inclusionPlaces.inclusionOption(), new ArrayList<>(inclusionPlaces.inclusionPlaces()));
+		TAPNQuery copy = new TAPNQuery(name, capacity, property.copy(), traceOption, searchOption, reductionOption, symmetry, gcd, timeDart, pTrie, overApproximation, useReduction, hashTableSize, extrapolationOption, inclusionPlacesCopy, enableOverApproximation, enableUnderApproximation, denominator, partitioning, colorFixpoint, symmetricVars, isColored, useColoredReduction);
 		copy.setDiscreteInclusion(discreteInclusion);
 		copy.setActive(isActive);
 		copy.setCategory(queryCategory);

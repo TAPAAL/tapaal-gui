@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -54,6 +55,10 @@ public class TapnXmlLoader {
 	private boolean firstInhibitorIntervalWarning = true;
 	private boolean firstPlaceRenameWarning = true;
 	private final IdResolver idResolver = new IdResolver();
+	private static final Pattern UID_PATTERN = Pattern.compile("[ptsacqn][1-9][0-9]{0,8}");
+	/** Uid numbers from this one up are dropped, so the counter (at most this number) still fits the 9 digits accepted. */
+	private static final int MAX_UID_NUMBER = TimedArcPetriNetNetwork.MAX_UID_NUMBER;
+	private final Map<Arc, String> arcUids = new LinkedHashMap<>();
     private final Collection<String> messages = new ArrayList<>(10);
     int groupPlaceHolder = 1;
     private final LoadTACPN loadTACPN = new LoadTACPN();
@@ -110,7 +115,7 @@ public class TapnXmlLoader {
 	
 	private Document loadDocument(InputStream file) {
 		try {
-			DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(file);
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			return null;
@@ -119,7 +124,7 @@ public class TapnXmlLoader {
 
 	private Document loadDocument(File file) {
 		try {
-			DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			DocumentBuilder builder = XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(file);
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			return null;
@@ -162,6 +167,13 @@ public class TapnXmlLoader {
                 messages.add(message);
             }
         }
+		repairUids(network, loadedQueries != null ? loadedQueries.getQueries() : List.of(), templates, doc);
+		// The AI agent chat's conversation saved with the net: ignored unless both are plain names
+		String agentConversation = doc.getDocumentElement().getAttribute("agentConversation");
+		String agentClient = doc.getDocumentElement().getAttribute("agentClient");
+		if (TimedArcPetriNetNetwork.AgentConversation.valid(agentClient, agentConversation)) {
+			network.setAgentConversation(new TimedArcPetriNetNetwork.AgentConversation(agentClient, agentConversation));
+		}
 		network.buildConstraints();
         network.setDefaultBound(3); // Ignores k-bounds in .tapn files
 
@@ -268,6 +280,7 @@ public class TapnXmlLoader {
 			}
 		}
 		SharedPlace place = new SharedPlace(name, invariant);
+		place.setUid(uidAttribute(element));
         place.setCurrentMarking(network.marking());
         place.setColorType(parsePlaceColorType(element));
 		//place.addTokens(numbesrOfTokens);
@@ -311,6 +324,7 @@ public class TapnXmlLoader {
 		}
 
 		SharedTransition st = new SharedTransition(name);
+		st.setUid(uidAttribute(element));
 		st.setUrgent(urgent);
 		st.setUncontrollable(isUncontrollable);
         st.setDistribution(distribution);
@@ -424,6 +438,7 @@ public class TapnXmlLoader {
 		boolean active = getActiveStatus(tapnNode);
 
 		TimedArcPetriNet tapn = new TimedArcPetriNet(name);
+		tapn.setUid(uidAttribute((Element) tapnNode));
 		tapn.setActive(active);
 		network.add(tapn);
 		nameGenerator.add(tapn);
@@ -438,6 +453,14 @@ public class TapnXmlLoader {
 				parseElement((Element)node, template, network, constants);
 			}
 		}
+		// Transport arcs get their model arc only once both halves are parsed, so arc uids are set last
+		for (Map.Entry<Arc, String> entry : arcUids.entrySet()) {
+			HasUid arc = TimedArcPetriNetNetworkWriter.underlyingArc(entry.getKey());
+			if (arc != null && arc.getUid() == null) {
+				arc.setUid(entry.getValue());
+			}
+		}
+		arcUids.clear();
 
 		return template;
 	}
@@ -541,7 +564,9 @@ public class TapnXmlLoader {
 		} else {
 			borderInput = true;
 		}
-        return new AnnotationNote(text, positionXInput, positionYInput, widthInput, heightInput, borderInput);
+        AnnotationNote note = new AnnotationNote(text, positionXInput, positionYInput, widthInput, heightInput, borderInput);
+        note.setUid(uidAttribute(annotation));
+        return note;
 	}
 
 	private TimedTransitionComponent parseTransition(Element transition, TimedArcPetriNetNetwork network, TimedArcPetriNet tapn, ConstantStore constants) {
@@ -613,6 +638,7 @@ public class TapnXmlLoader {
         }
 		
 		TimedTransition t = new TimedTransition(nameInput, guardExpr);
+		t.setUid(uidAttribute(transition));
 		t.setUrgent(isUrgent);
 		t.setUncontrollable(player.equals("1"));
         t.setDistribution(distribution);
@@ -690,6 +716,7 @@ public class TapnXmlLoader {
             tapn.add(p);
 		}else{
 		    p = new LocalTimedPlace(nameInput, TimeInvariant.parse(invariant, constants), parsePlaceColorType(place));
+		    p.setUid(uidAttribute(place));
 		    tapn.add(p);
             addColoredDependencies(p, place, network, constants);
 		}
@@ -960,6 +987,11 @@ public class TapnXmlLoader {
 		}
 		tempArc.setNameOffsetX(nameOffsetXInput);
 		tempArc.setNameOffsetY(nameOffsetYInput);
+		String uid = uidAttribute(arc);
+		if (uid != null) {
+			arcUids.put(tempArc, uid);
+			if (tempArc2 != null) arcUids.put(tempArc2, uid);
+		}
 
 		parseArcPath(arc, tempArc);
 		if(tempArc2 != null){
@@ -1150,6 +1182,71 @@ public class TapnXmlLoader {
 		template.model().add(inhibArc);
 
 		return tempArc;
+	}
+
+	private static String uidAttribute(Element element) {
+		String uid = element.getAttribute("uid");
+		return uid.isEmpty() ? null : uid;
+	}
+
+	/**
+	 * Drops malformed uids and duplicates (the first holder in document order keeps the uid), moves the uid counter
+	 * past every uid in use and past the saved counter, and then gives every element without a uid a fresh one in a
+	 * fixed order, so loading an unsaved net again gives the same uids. Annotation notes of {@code templates} come last.
+	 */
+	static void repairUids(TimedArcPetriNetNetwork network, Iterable<? extends HasUid> queries, Iterable<Template> templates, Document doc) {
+		UidRepair repair = new UidRepair();
+		for (SharedPlace place : network.sharedPlaces()) repair.keep(place, 'p');
+		for (SharedTransition transition : network.sharedTransitions()) repair.keep(transition, 's');
+		for (TimedArcPetriNet tapn : network.allTemplates()) {
+			repair.keep(tapn, 'c');
+			for (TimedPlace place : tapn.places()) repair.keep(place, 'p');
+			for (TimedTransition transition : tapn.transitions()) repair.keep(transition, 't');
+			for (TimedInputArc arc : tapn.inputArcs()) repair.keep(arc, 'a');
+			for (TimedOutputArc arc : tapn.outputArcs()) repair.keep(arc, 'a');
+			for (TimedInhibitorArc arc : tapn.inhibitorArcs()) repair.keep(arc, 'a');
+			for (TransportArc arc : tapn.transportArcs()) repair.keep(arc, 'a');
+		}
+		for (HasUid query : queries) repair.keep(query, 'q');
+		for (Template template : templates) {
+			for (AnnotationNote note : template.guiModel().getLabels()) repair.keep(note, 'n');
+		}
+
+		int savedNextUid = 0;
+		String nextUid = doc.getDocumentElement().getAttribute("nextUid");
+		if (nextUid.matches("[0-9]{1,9}")) {
+			savedNextUid = Integer.parseInt(nextUid);
+		}
+		network.setNextUid(Math.max(savedNextUid, repair.maxNumber + 1));
+		network.assignMissingUids(queries);
+		for (Template template : templates) {
+			for (AnnotationNote note : template.guiModel().getLabels()) network.uidOf(note, 'n');
+		}
+	}
+
+	private static class UidRepair {
+		private final Map<String, HasUid> holders = new HashMap<>();
+		private int maxNumber = 0;
+
+		void keep(HasUid element, char kind) {
+			String uid = element.getUid();
+			if (uid == null) return;
+			if (uid.charAt(0) != kind || !UID_PATTERN.matcher(uid).matches()) {
+				element.setUid(null);
+				return;
+			}
+			int number = Integer.parseInt(uid.substring(1));
+			if (number >= MAX_UID_NUMBER) {
+				element.setUid(null);
+				return;
+			}
+			HasUid holder = holders.putIfAbsent(uid, element);
+			if (holder != null && holder != element) {
+				element.setUid(null);
+				return;
+			}
+			maxNumber = Math.max(maxNumber, number);
+		}
 	}
 
 	private void parseArcPath(Element arc, Arc tempArc) {

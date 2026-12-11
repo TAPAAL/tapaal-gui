@@ -6,7 +6,7 @@ import java.util.List;
 import net.tapaal.gui.petrinet.TAPNLens;
 import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
-import pipe.gui.TAPAALGUI;
+import net.tapaal.Preferences;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
 import pipe.gui.petrinet.undo.ArcTimeIntervalEditCommand;
@@ -88,7 +88,7 @@ public class TimedInputArcComponent extends TimedOutputArcComponent {
                 }
                 if (lens.isTimed()) {
                     arcPrint.append("\n");
-                    if (TAPAALGUI.getAppGui().showZeroToInfinityIntervals() || 
+                    if (Preferences.getInstance().getShowZeroInfIntervals() || 
                         !inputArc.interval().toString(showConstantNames).equals("[0,inf)")) {
                         arcPrint.append(inputArc.interval().toString(showConstantNames));
                         arcPrint.append("\n");
@@ -104,7 +104,7 @@ public class TimedInputArcComponent extends TimedOutputArcComponent {
                     }
                 }
                 getNameLabel().setText(arcPrint.toString());
-            } else if (!TAPAALGUI.getAppGui().showZeroToInfinityIntervals() || (lens != null && !lens.isTimed())) {
+            } else if (!Preferences.getInstance().getShowZeroInfIntervals() || (lens != null && !lens.isTimed())) {
                 if (inputArc.interval().toString(showConstantNames).equals("[0,inf)")){
                     getNameLabel().setText("");
                 }

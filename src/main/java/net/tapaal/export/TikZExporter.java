@@ -3,11 +3,13 @@ package net.tapaal.export;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.*;
 
 import dk.aau.cs.model.CPN.ColorType;
 import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.Constant;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedToken;
 
 import net.tapaal.gui.petrinet.Context;
@@ -29,11 +31,34 @@ public class TikZExporter {
 	private final DataLayer net;
 	private final String fullpath;
 	private final TikZOutputOption option;
+	/** The network whose constants, color types and variables are exported, and whether it is timed; null: the current tab's. */
+	private final TimedArcPetriNetNetwork network;
+	private final boolean timed;
 
 	public TikZExporter(DataLayer net, String fullpath, TikZOutputOption option) {
 		this.net = net;
 		this.fullpath = fullpath;
 		this.option = option;
+		this.network = null;
+		this.timed = false;
+	}
+
+	/** An exporter for {@link #exportToString()}, of a component of {@code network} that need not be in the current tab. */
+	public TikZExporter(DataLayer net, TimedArcPetriNetNetwork network, boolean timed, TikZOutputOption option) {
+		this.net = net;
+		this.fullpath = null;
+		this.option = option;
+		this.network = network;
+		this.timed = timed;
+	}
+
+	/** The TikZ text that {@link #ExportToTikZ()} writes to the file. */
+	public String exportToString() {
+		StringWriter text = new StringWriter();
+		try (PrintWriter out = new PrintWriter(text)) {
+			write(out);
+		}
+		return text.toString();
 	}
 
 	public void ExportToTikZ() {
@@ -42,7 +67,24 @@ public class TikZExporter {
 		try {
 			outFile = new FileWriter(fullpath);
 			out = new PrintWriter(outFile);
+			write(out);
+		} catch (IOException e) {
 
+		} finally {
+			if (out != null) {
+                out.close();
+            }
+			if (outFile != null) {
+                try {
+                    outFile.close();
+                } catch (IOException e2) {
+
+                }
+            }
+		}
+	}
+
+	private void write(PrintWriter out) {
 			if (option == TikZOutputOption.FULL_LATEX) {
 				out.println("\\documentclass[a4paper]{article}");
 				out.println("\\usepackage{tikz}");
@@ -70,21 +112,6 @@ public class TikZExporter {
 				out.println("\\end{document}");
 
 			}
-
-		} catch (IOException e) {
-
-		} finally {
-			if (out != null) {
-                out.close();
-            }
-			if (outFile != null) {
-                try {
-                    outFile.close();
-                } catch (IOException e2) {
-
-                }
-            }
-		}
 	}
 
 	private StringBuffer exportArcs(Arc[] arcs) {
@@ -265,7 +292,7 @@ public class TikZExporter {
         final double tTopY = 7;
         final double tBotY = 7;
 
-        boolean isTimed = TAPAALGUI.getCurrentTab().getLens().isTimed();
+        boolean isTimed = network != null ? timed : TAPAALGUI.getCurrentTab().getLens().isTimed();
 
         double placeXpos = (place.getPositionX());
         double placeYpos = (place.getPositionY() * (-1));
@@ -402,12 +429,12 @@ public class TikZExporter {
     private StringBuffer exportGlobalVariables() {
         StringBuffer out = new StringBuffer();
 
-	    Context context = new Context(TAPAALGUI.getCurrentTab());
-        List<ColorType> listColorTypes = context.network().colorTypes();
-        List<Constant> constantsList = new ArrayList<>(context.network().constants());
-        List<Variable> variableList = context.network().variables();
+	    TimedArcPetriNetNetwork network = this.network != null ? this.network : new Context(TAPAALGUI.getCurrentTab()).network();
+        List<ColorType> listColorTypes = network.colorTypes();
+        List<Constant> constantsList = new ArrayList<>(network.constants());
+        List<Variable> variableList = network.variables();
 
-        if(!context.network().isColored()) {
+        if(!network.isColored()) {
             if(constantsList.isEmpty()) {
                 return out;
             }

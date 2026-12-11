@@ -7,7 +7,7 @@ import java.util.List;
 import net.tapaal.gui.petrinet.TAPNLens;
 import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
-import pipe.gui.TAPAALGUI;
+import net.tapaal.Preferences;
 import pipe.gui.Constants;
 import pipe.gui.petrinet.graphicElements.Arc;
 import pipe.gui.petrinet.graphicElements.PlaceTransitionObject;
@@ -133,7 +133,7 @@ public class TimedTransportArcComponent extends TimedInputArcComponent {
 	@Override
 	public void updateLabel(boolean displayConstantNames) {
         if (isInPreSet && underlyingTransportArc != null) {
-            if (TAPAALGUI.getApp() != null && TAPAALGUI.getAppGui().showZeroToInfinityIntervals()) {
+            if (Preferences.getInstance().getShowZeroInfIntervals()) {
                 getNameLabel().setText(underlyingTransportArc.interval().toString(displayConstantNames) + groupSuffix());
 
                 if (getNameLabel().getText().contains("inf")) {

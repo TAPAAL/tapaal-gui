@@ -10,6 +10,7 @@ import java.awt.geom.RectangularShape;
 import java.awt.Point;
 
 import javax.swing.JTextArea;
+import javax.swing.text.DefaultCaret;
 import javax.swing.text.DefaultHighlighter;
 
 import pipe.gui.Constants;
@@ -43,6 +44,11 @@ public abstract class Note extends PetriNetObject {
 		);
 		note.setMinimumSize(note.getPreferredSize());
 		note.setHighlighter(new DefaultHighlighter());
+		// Setting the text on the EDT would move the caret to the end of the text, and Swing then scrolls the canvas
+		// to show it (on opening a net, the end of a long note). The note is edited in a dialog, never here.
+		DefaultCaret caret = new DefaultCaret();
+		caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+		note.setCaret(caret);
 		note.setDisabledTextColor(Constants.NOTE_DISABLED_COLOUR);
 		note.setForeground(Constants.NOTE_EDITING_COLOUR);
 		add(note);

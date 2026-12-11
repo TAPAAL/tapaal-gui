@@ -29,6 +29,8 @@ import org.apache.commons.cli.PosixParser;
 
 import net.tapaal.gui.petrinet.verification.TAPNQuery;
 import pipe.gui.TAPAALGUI;
+import net.tapaal.mcp.server.McpServerController;
+import javax.swing.SwingUtilities;
 import dk.aau.cs.debug.Logger;
 import net.tapaal.gui.petrinet.verification.Verifier;
 
@@ -93,6 +95,8 @@ public class TAPAAL {
 		// Create the TAPAAL GUI
 		TAPAALGUI.init();
 
+		startAgentEndpointIfEnabled();
+
 		// Open files
 		String[] files = commandline.getArgs();
 		Logger.log("Opening #files: " + files.length);
@@ -118,6 +122,23 @@ public class TAPAAL {
 			}
 		}
 
+	}
+
+	/**
+	 * Starts the agent (MCP) endpoint when the user turned it on; a failure is shown in the status bar, and a port in use
+	 * also in a warning that does not block. Never fatal.
+	 */
+	private static void startAgentEndpointIfEnabled() {
+		try {
+			if (Preferences.getInstance().getAgentEndpointEnabled()) {
+				McpServerController.getInstance().startFromPreferences();
+			}
+		} catch (Exception e) {
+			String message = "Could not start the agent endpoint: " + e.getMessage();
+			System.err.println(message);
+			SwingUtilities.invokeLater(() -> TAPAALGUI.getAppGui().setStatusBarText(message));
+			McpServerController.getInstance().warnIfPortInUse(e);
+		}
 	}
 
 	private static void batchProcessing(File batchFolder) throws Exception {

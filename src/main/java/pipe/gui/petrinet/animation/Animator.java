@@ -1,9 +1,11 @@
 package pipe.gui.petrinet.animation;
 
 import java.awt.MouseInfo;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.text.ParseException;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -97,7 +99,26 @@ public class Animator {
     }
 
     public void initializeInteractiveEngine() {
-        if (!tab.getLens().isColored()) return;
+        String error = startInteractiveEngine();
+        if (error != null) {
+            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), error, "Engine Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** The model file exported for the interactive engine, deleted when the engine is no longer used. */
+    private String interactiveModelFile;
+
+    private void deleteInteractiveModelFile() {
+        if (interactiveModelFile != null) {
+            File f = new File(interactiveModelFile);
+            if (!f.delete() && f.exists()) f.deleteOnExit();
+            interactiveModelFile = null;
+        }
+    }
+
+    /** Starts the interactive engine of a colored net without showing a dialog; returns why it failed, or null. */
+    public String startInteractiveEngine() {
+        if (!tab.getLens().isColored()) return null;
 
         integerDelaysOnly = tab.getLens().isTimed();
         tab.getAnimationController().setIntegerDelayInput(integerDelaysOnly);
@@ -114,19 +135,41 @@ public class Animator {
             }
 
             var exportedModel = exporter.exportModel(composedModel, composer.getGuiModel());
+            deleteInteractiveModelFile(); // of an engine started before
+            if (exportedModel != null) {
+                interactiveModelFile = exportedModel.modelFile();
+                new File(interactiveModelFile).deleteOnExit(); // also when the tab is closed or TAPAAL quits while simulating
+            }
 
             interactiveEngine = new InteractiveHandle(tab.network(), composer, composedModel.value2());
             isUsingInteractiveEngine = interactiveEngine.startInteractiveMode(exportedModel.modelFile(), tab.getLens().isTimed());
             if (!isUsingInteractiveEngine) {
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), 
-                    "Failed to start interactive mode", 
-                    "Engine Error", JOptionPane.ERROR_MESSAGE);
+                return "Failed to start interactive mode";
             }
         } catch (Exception e) {
-            JOptionPane.showMessageDialog(TAPAALGUI.getApp(), 
-            "Error initializing interactive engine: " + e.getMessage(), 
-            "Engine Error", JOptionPane.ERROR_MESSAGE);
+            return "Error initializing interactive engine: " + e.getMessage();
         }
+        return null;
+    }
+
+    /** Whether the interactive engine of a colored net was started and its process still runs. */
+    public boolean isUsingInteractiveEngine() {
+        return isUsingInteractiveEngine && interactiveEngine != null && interactiveEngine.isRunning();
+    }
+
+    /** Colored nets: the valid bindings of the transitions enabled now, from the interactive engine (null before it answered). */
+    public Map<TimedTransition, List<Map<Variable, Color>>> getValidBindings() {
+        return validBindingsMap;
+    }
+
+    /** Colored nets: the bindings of the transitions that become enabled after a delay. */
+    public Map<TimedTransition, List<Map<Variable, Color>>> getDelayEnabledBindings() {
+        return delayEnabledBindingsMap;
+    }
+
+    /** Colored timed nets: per transition and binding, the delay after which it becomes enabled. */
+    public Map<TimedTransition, Map<Map<Variable, Color>, BigDecimal>> getBindingDelays() {
+        return bindingDelayMap;
     }
 
     private NetworkMarking currentMarking() {
@@ -134,8 +177,10 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        // enter simulation mode first: entering it resets the animator, which forgets the trace map
+        tab.setAnimationMode(true, tab.getLens().isColored());
         this.traceMap = traceMap;
-        setTrace(trace);
+        setTrace(trace, 0);
         tab.getAnimationController().updateTraceBox(traceMap);
     }
 
@@ -148,7 +193,36 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace) {
+        forgetTraceMap();
         setTrace(trace, 0);
+    }
+
+    /** While set, an error in a trace being loaded is kept here instead of being shown in a dialog. */
+    private String quietTraceError;
+    private boolean quietTrace;
+
+    /**
+     * Loads {@code trace} (with the traces of {@code traceMap}, unless it is null) as {@link #setTrace} does, but an error
+     * in it opens no dialog: for the AI agent's tools, which must not block TAPAAL's window. Returns the error, or null.
+     */
+    public String setTraceWithoutDialogs(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        quietTrace = true;
+        quietTraceError = null;
+        try {
+            if (traceMap == null) setTrace(trace); else setTrace(trace, traceMap);
+            return quietTraceError;
+        } finally {
+            quietTrace = false;
+            quietTraceError = null;
+        }
+    }
+
+    /** Forgets the traces loaded together (and empties their box), so that a later trace or history is not exported under their names. */
+    private void forgetTraceMap() {
+        if (traceMap != null) {
+            traceMap = null;
+            tab.getAnimationController().resetTraceBox(true);
+        }
     }
 
     private void setTrace(TAPNNetworkTrace trace, int targetIndex) {
@@ -195,6 +269,10 @@ public class Animator {
             e.printStackTrace();
             disableTransitions();
             tab.setAnimationMode(false);
+            if (quietTrace) {
+                quietTraceError = String.valueOf(e.getMessage());
+                return;
+            }
             JOptionPane.showMessageDialog(TAPAALGUI.getApp(), "There was an error in the trace. Reason: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             return;
         }
@@ -386,7 +464,7 @@ public class Animator {
                 if (transition.isUrgent() && isEnabled) {
                     isUrgentTransitionEnabled = true;
                 }
-                boolean isDelayEnabled = !isEnabled && TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
+                boolean isDelayEnabled = !isEnabled && TAPAALGUI.isShowingDelayEnabledTransitions() && isColoredTransitionDelayEnabled(transition);
                 if (isEnabled || isDelayEnabled) {
                     var guiTransition = template.guiModel().getTransitionByName(transition.name());
                     if (guiTransition != null) {
@@ -431,7 +509,7 @@ public class Animator {
                     if (t.isTransitionEnabled()) {
                         t.markTransitionEnabled(true);
                         transFireComponent.addTransition(template, t);
-                    } else if (TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() &&
+                    } else if (TAPAALGUI.isShowingDelayEnabledTransitions() &&
                         t.isDelayEnabled() && !isUrgentTransitionEnabled
                     ) {
                         t.markTransitionDelayEnabled(true);
@@ -483,6 +561,7 @@ public class Animator {
                 interactiveEngine.stopInteractiveMode();
                 isUsingInteractiveEngine = false;
             }
+            deleteInteractiveModelFile(); // the engine has stopped (or never ran)
         }
     }
 
@@ -603,6 +682,15 @@ public class Animator {
             currentMarkingIndex--;
             restoreCurrentMarking();
         }
+    }
+
+    /** Takes back the current step for good: steps back and removes it (and any steps ahead) from the history. */
+    public void discardCurrentStep() {
+        if (currentMarkingIndex == 0) return;
+        stepBack();
+        tab.getAnimationHistorySidePanel().clearStepsForward(tab.getLens().isColored());
+        removeStoredActions(currentAction + 1);
+        updateAnimationButtonsEnabled();
     }
 
     /**
@@ -857,7 +945,7 @@ public class Animator {
             return;
         }
 
-        if (!TAPAALGUI.getAppGui().isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
+        if (!TAPAALGUI.isShowingDelayEnabledTransitions() || isUrgentTransitionEnabled()) {
             fireTransition(transition);
             return;
         }
@@ -967,25 +1055,45 @@ public class Animator {
                 }
             }
 
-            if (!clearStepsForward()) {
-                return;
-            }
-            
-            NetworkMarking newMarking;
-
-            newMarking = interactiveEngine.sendTransition(transition, bindings);
-            if (interactiveEngine.getLastBindingsResult() != null) {
-                validBindingsMap = interactiveEngine.getLastBindingsResult().validBindings;
-                delayEnabledBindingsMap = interactiveEngine.getLastBindingsResult().delayEnabledBindings;
-                bindingDelayMap = interactiveEngine.getLastBindingsResult().bindingDelayMap;
-            }
-            
-            addMarking(new TAPNNetworkColoredTransitionStep(transition, bindings, newMarking), newMarking);
-
-            updateColoredMarking();
-            refreshAnimation();
-            reportBlockingPlaces();
+            fireWithBindings(transition, bindings);
         }
+    }
+
+    /**
+     * Fires a colored transition enabled now with the given binding, without asking for one; with a loaded trace this
+     * asks whether to discard it, like firing in the simulator does.
+     */
+    public void fireColoredTransition(TimedTransition transition, Map<Variable, Color> bindings) {
+        if (isUsingInteractiveEngine) fireWithBindings(transition, bindings);
+    }
+
+    private void fireWithBindings(TimedTransition transition, Map<Variable, Color> bindings) {
+        if (!clearStepsForward()) {
+            return;
+        }
+
+        NetworkMarking newMarking;
+
+        newMarking = interactiveEngine.sendTransition(transition, bindings);
+        if (newMarking == null) {
+            return; // the engine did not answer (it stopped): nothing fired
+        }
+        if (interactiveEngine.getLastBindingsResult() != null) {
+            validBindingsMap = interactiveEngine.getLastBindingsResult().validBindings;
+            delayEnabledBindingsMap = interactiveEngine.getLastBindingsResult().delayEnabledBindings;
+            bindingDelayMap = interactiveEngine.getLastBindingsResult().bindingDelayMap;
+        }
+
+        addMarking(new TAPNNetworkColoredTransitionStep(transition, bindings, newMarking), newMarking);
+
+        updateColoredMarking();
+        refreshAnimation();
+        reportBlockingPlaces();
+    }
+
+    /** Fires a transition enabled now (not a colored one), with the firing mode's tokens and without a delay first. */
+    public void fireTransitionNow(TimedTransition transition) {
+        fireTransition(transition);
     }
 
     // TODO: Clean up this method
@@ -1310,10 +1418,7 @@ public class Animator {
             updateFireableTransitions();
         }
 
-        if(traceMap != null) {
-            tab.getAnimationController().resetTraceBox(true);
-        }
-
+        forgetTraceMap();
     }
 
     public void resetTraceBox() {
@@ -1355,6 +1460,10 @@ public class Animator {
         return answer;
     }
 
+    public boolean isDisplayingUntimedTrace() {
+        return isDisplayingUntimedTrace;
+    }
+
     private boolean isShowingTrace(){
         return isDisplayingUntimedTrace || trace != null;
     }
@@ -1364,8 +1473,15 @@ public class Animator {
     }
 
 
-    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui().stepforwardAction;
-    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui().stepbackwardAction;
+    // Headless (no main window) the animator gets inert step actions of its own.
+    public final GuiAction stepforwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepforwardAction : inertAction("Step forward");
+    public final GuiAction stepbackwardAction = TAPAALGUI.getAppGui() != null ? TAPAALGUI.getAppGui().stepbackwardAction : inertAction("Step backward");
+
+    private static GuiAction inertAction(String name) {
+        return new GuiAction(name, name) {
+            public void actionPerformed(ActionEvent e) {}
+        };
+    }
 
     public void updateAnimationButtonsEnabled() {
         AnimationHistoryList animationHistory = tab.getAnimationHistorySidePanel();

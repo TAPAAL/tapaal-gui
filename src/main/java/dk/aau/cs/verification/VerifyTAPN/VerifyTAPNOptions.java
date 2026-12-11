@@ -13,7 +13,6 @@ import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.util.Require;
 import dk.aau.cs.verification.VerificationArguments;
 import dk.aau.cs.verification.VerificationOptions;
-import pipe.gui.MessengerImpl;
 
 public class VerifyTAPNOptions extends VerificationOptions{
 
@@ -53,10 +52,10 @@ public class VerifyTAPNOptions extends VerificationOptions{
         if(isColor && trace() != TraceOption.NONE && !useRawVerification || enableOverApproximation || enableUnderApproximation) // we only force unfolding when traces are involved
         {
             try {
-                unfoldedModelPath = File.createTempFile("unfolded-", ".pnml").getAbsolutePath();
-                unfoldedQueriesPath = File.createTempFile("unfoldedQueries-", ".xml").getAbsolutePath();
+                unfoldedModelPath = dk.aau.cs.util.TempFiles.create("unfolded-", ".pnml").getAbsolutePath();
+                unfoldedQueriesPath = dk.aau.cs.util.TempFiles.create("unfoldedQueries-", ".xml").getAbsolutePath();
             } catch (IOException e) {
-                new MessengerImpl().displayErrorMessage(e.getMessage(), "Error");
+                dk.aau.cs.util.TempFiles.failed(e);
             }
         }
     }
