@@ -20,7 +20,7 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * TAPAAL's verification worker (translation, engine, trace mapped back by {@link RunVerificationBase#doInBackground})
- * for an agent run: instead of result or error dialogs it completes {@link #result}. When cancelled, it kills the engine
+ * for an agent run: instead of result or error dialogs it completes {@link #result}. When stopped, it kills the engine
  * and completes {@code result} with a {@link CancellationException}.
  */
 final class AgentVerificationWorker extends RunVerificationBase {
@@ -47,10 +47,21 @@ final class AgentVerificationWorker extends RunVerificationBase {
         }
     }
 
-    /** Stops the run: cancels the worker and kills the engine process. */
+    /**
+     * Stops the run: cancels the worker, kills the engine process and completes {@link #result} at once. Not only in
+     * {@link #done}: Swing calls that after doInBackground has ended, which may still be reading a large answer of an
+     * engine that has finished, and never when the worker had not begun. What it still does is thrown away.
+     */
     void stop() {
+        boolean begun = getState() != StateValue.PENDING;
         cancel(true);
-        modelChecker.kill();
+        try {
+            modelChecker.kill();
+        } finally {
+            result.completeExceptionally(new CancellationException());
+            // the files the options made; once begun, doInBackground deletes them when it ends
+            if (!begun) TempFiles.delete(tempFiles);
+        }
     }
 
     @Override
