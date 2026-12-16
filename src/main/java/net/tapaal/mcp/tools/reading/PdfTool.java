@@ -1,41 +1,34 @@
 package net.tapaal.mcp.tools.reading;
 
+import dk.aau.cs.verification.EngineProcesses;
 import net.tapaal.mcp.tools.ReadFile;
 import net.tapaal.mcp.tools.ThreadMark;
 import net.tapaal.mcp.tools.Tool;
 import net.tapaal.mcp.tools.ToolException;
 import net.tapaal.mcp.tools.ToolResult;
+import org.apache.commons.logging.LogFactory;
+import org.apache.fontbox.FontBoxFont;
 import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.contentstream.operator.Operator;
-import org.apache.pdfbox.cos.COSBase;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.common.PDRectangle;
-import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
-import org.apache.pdfbox.rendering.ImageType;
-import org.apache.pdfbox.rendering.PDFRenderer;
-import org.apache.pdfbox.rendering.PageDrawer;
-import org.apache.pdfbox.rendering.PageDrawerParameters;
-import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.io.RandomAccessRead;
+import org.apache.pdfbox.jbig2.JBIG2ImageReader;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * readPdf: the text of a PDF, or its pages as images (for the figures), that the agent downloaded (a paper whose protocol the user wants modelled). Agents fetch a PDF but
- * cannot always read it: Claude Code needs poppler for a longer one, and its chat conversation has no shell to
- * extract the text with. Reads no net, so it works also while none is open.
+ * readPdf: the text of a PDF, or its pages as images (for the figures), that the agent downloaded (a paper whose
+ * protocol the user wants modelled). Agents fetch a PDF but cannot always read it: Claude Code needs poppler for a
+ * longer one, and its chat conversation has no shell to extract the text with. Reads no net, so it works also while
+ * none is open. The PDF is read in another process, by {@link PdfReader}.
  * <p>
  * The tool runs without asking the user, so it reads only where agents put their downloads ({@link #isDownload}), not
  * the user's own documents.
@@ -51,26 +44,15 @@ public final class PdfTool {
     static final int MAX_IMAGES = 4;
     /** The longer side of a page's image in pixels: Claude scales larger ones down to this. */
     static final int IMAGE_PIXELS = 1568;
-    /** A page larger than this as PNG (one with photos) goes as JPEG. */
-    private static final int MAX_PNG_BYTES = 1024 * 1024;
-
-    /** How long one call may extract text. */
+    /** How long one call may read text or draw pages. */
     static final long MAX_MILLIS = 20_000;
+    /** The reading process's memory. */
+    private static final String MAX_HEAP = "-Xmx512m";
+    /** The exit code of Java's -XX:+ExitOnOutOfMemoryError. */
+    private static final int OUT_OF_MEMORY = 3;
 
-    private static final Pattern PAGES = Pattern.compile("(\\d{1,6})(?:\\s*-\\s*(\\d{1,6}))?");
-
-    /** PDFBox warns about every odd font; kept here, since the log manager holds loggers only weakly. */
-    private static final Logger PDFBOX_LOG = Logger.getLogger("org.apache.pdfbox");
-    private static final Logger FONTBOX_LOG = Logger.getLogger("org.apache.fontbox");
-
-    static {
-        PDFBOX_LOG.setLevel(Level.SEVERE);
-        FONTBOX_LOG.setLevel(Level.SEVERE);
-        // PDFBox caches its list of the system's fonts in a file, by default in the user's home folder
-        if (System.getProperty("pdfbox.fontcache") == null) {
-            System.setProperty("pdfbox.fontcache", System.getProperty("java.io.tmpdir"));
-        }
-    }
+    /** The chat agent's temporary folders start with this; readPdf reads what is in them. */
+    public static final String AGENT_FOLDER_PREFIX = "tapaal-agent-";
 
     public static Tool tool() {
         return new Tool("readPdf", ReadingTools.GROUP,
@@ -113,18 +95,79 @@ public final class PdfTool {
         } catch (IOException e) {
             throw new ToolException("TAPAAL could not read " + path + " (" + e.getMessage() + ").");
         }
-        try (PDDocument document = Loader.loadPDF(bytes)) {
-            return images ? images(document, pages, MAX_MILLIS) : ToolResult.ok(text(document, pages, MAX_MILLIS));
-        } catch (InvalidPasswordException e) {
-            throw new ToolException("The PDF is protected by a password, so TAPAAL cannot read it.");
-        } catch (TooSlow e) {
-            throw new ToolException("Reading the PDF took too long, so TAPAAL stopped. Ask for fewer pages with pages, or ask the user to "
-                + "paste the text.");
-        } catch (OutOfMemoryError e) {
-            throw new ToolException("The PDF needs more memory than TAPAAL has. Ask for fewer pages with pages.");
-        } catch (IOException | RuntimeException e) {
-            throw new ToolException("TAPAAL could not read " + path + " as a PDF (" + e.getMessage() + ").");
+        return inProcess(bytes, pages == null ? "" : pages, images, MAX_MILLIS);
+    }
+
+    /** {@link PdfReader}'s answer for {@code pdf}, from a process killed after {@code maxMillis}. */
+    static ToolResult inProcess(byte[] pdf, String pages, boolean images, long maxMillis) throws ToolException {
+        Process process;
+        try {
+            process = EngineProcesses.start(new ProcessBuilder(java(), MAX_HEAP, "-XX:+ExitOnOutOfMemoryError", "-Djava.awt.headless=true",
+                // PDFBox caches its list of the system's fonts in a file, by default in the user's home folder
+                "-Dpdfbox.fontcache=" + System.getProperty("java.io.tmpdir"), "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"),
+                "-cp", classpath(), PdfReader.class.getName(), String.valueOf(images), pages, String.valueOf(maxMillis))
+                .redirectError(ProcessBuilder.Redirect.DISCARD));
+        } catch (IOException | URISyntaxException e) {
+            throw new ToolException("TAPAAL could not start Java to read the PDF (" + e.getMessage() + ").");
         }
+        AtomicBoolean tooSlow = new AtomicBoolean();
+        Thread killer = new Thread(() -> {
+            try {
+                if (process.waitFor(maxMillis, TimeUnit.MILLISECONDS)) return;
+                tooSlow.set(true);
+            } catch (InterruptedException ignored) {
+                // the answer is read, or failed
+            }
+            process.destroyForcibly();
+        }, "readPdf-time-limit");
+        killer.setDaemon(true);
+        killer.start();
+        try (DataInputStream in = new DataInputStream(process.getInputStream())) {
+            try (OutputStream out = process.getOutputStream()) {
+                out.write(pdf);
+            }
+            ToolResult answer = PdfReader.readAnswer(in);
+            if (answer.isError()) throw new ToolException(answer.text());
+            return answer;
+        } catch (IOException e) {
+            if (tooSlow.get()) {
+                throw new ToolException("Reading the PDF took too long, so TAPAAL stopped. Ask for fewer pages with pages, or ask the user to "
+                    + "paste the text.");
+            }
+            if (exitCode(process) == OUT_OF_MEMORY) {
+                throw new ToolException("The PDF needs too much memory, so TAPAAL stopped. Ask for fewer pages with pages.");
+            }
+            throw new ToolException("TAPAAL's reading of the PDF ended without an answer. Ask the user to paste the text.");
+        } finally {
+            killer.interrupt();
+        }
+    }
+
+    /** The exit code of {@code process}, which has closed its output; -1 when it does not end. */
+    private static int exitCode(Process process) {
+        try {
+            return process.waitFor(2, TimeUnit.SECONDS) ? process.exitValue() : -1;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return -1;
+        }
+    }
+
+    /** The Java TAPAAL runs on; on Windows javaw, as java would open a console window. */
+    private static String java() {
+        Path bin = Path.of(System.getProperty("java.home"), "bin");
+        return (Files.exists(bin.resolve("javaw.exe")) ? bin.resolve("javaw.exe") : bin.resolve("java")).toString();
+    }
+
+    /** Where {@link PdfReader} and the libraries it uses were loaded from: works for every way TAPAAL is started. */
+    private static String classpath() throws URISyntaxException {
+        StringBuilder out = new StringBuilder();
+        for (Class<?> c : List.of(PdfReader.class, Loader.class, RandomAccessRead.class, FontBoxFont.class, LogFactory.class, JBIG2ImageReader.class)) {
+            String place = Path.of(c.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+            if (out.length() > 0) out.append(File.pathSeparatorChar);
+            out.append(place);
+        }
+        return out.toString();
     }
 
     /**
@@ -135,131 +178,12 @@ public final class PdfTool {
     static boolean isDownload(Path file, Path temp, Path home) {
         if (file.startsWith(temp)) {
             Path in = temp.relativize(file);
-            return in.getNameCount() > 1 && in.getName(0).toString().startsWith("tapaal-agent-");
+            return in.getNameCount() > 1 && in.getName(0).toString().startsWith(AGENT_FOLDER_PREFIX);
         }
         if (!file.startsWith(home)) return false;
         Path in = home.relativize(file);
         if (in.getNameCount() < 4 || !in.getName(0).toString().startsWith(".claude") || !in.getName(1).toString().equals("projects")) return false;
         for (Path folder : in.getParent()) if (folder.toString().equals("tool-results")) return true;
         return false;
-    }
-
-    /** Extracts text until a deadline: a small file can unpack to a page that takes minutes, while other tools wait. */
-    private static final class Stripper extends PDFTextStripper {
-        private final long end;
-
-        Stripper(long end) throws IOException {
-            this.end = end;
-        }
-
-        @Override
-        protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
-            checkTime(end);
-            super.processOperator(operator, operands);
-        }
-    }
-
-    /** Draws pages, until a deadline as {@link Stripper}. */
-    private static final class Renderer extends PDFRenderer {
-        private final long end;
-
-        Renderer(PDDocument document, long end) {
-            super(document);
-            this.end = end;
-            setSubsamplingAllowed(true); // a large photo is read at the size it is drawn
-        }
-
-        @Override
-        protected PageDrawer createPageDrawer(PageDrawerParameters parameters) throws IOException {
-            return new PageDrawer(parameters) {
-                @Override
-                protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
-                    checkTime(end);
-                    super.processOperator(operator, operands);
-                }
-            };
-        }
-    }
-
-    private static long deadline(long maxMillis) {
-        return System.nanoTime() + maxMillis * 1_000_000;
-    }
-
-    private static void checkTime(long end) throws TooSlow {
-        if (System.nanoTime() - end > 0 || Thread.currentThread().isInterrupted()) throw new TooSlow();
-    }
-
-    private static final class TooSlow extends IOException {
-    }
-
-    static String text(PDDocument document, String pages, long maxMillis) throws IOException, ToolException {
-        int count = document.getNumberOfPages();
-        int[] range = range(pages, count);
-        int first = range[0];
-        int last = range[1];
-        // in the order of the file, not by position: the columns of a paper stay apart
-        PDFTextStripper stripper = new Stripper(deadline(maxMillis));
-        StringBuilder out = new StringBuilder();
-        boolean any = false;
-        int page = first;
-        for (; page <= last; page++) {
-            stripper.setStartPage(page);
-            stripper.setEndPage(page);
-            String text = stripper.getText(document).strip();
-            if (any && out.length() + text.length() > MAX_CHARS) break;
-            any |= !text.isEmpty();
-            out.append("--- Page ").append(page).append(" of ").append(count).append(" ---\n");
-            if (text.length() > MAX_CHARS) {
-                out.append(text, 0, MAX_CHARS).append("\n(The rest of this page is left out: it is too long.)");
-            } else {
-                out.append(text.isEmpty() ? "(no text)" : text);
-            }
-            out.append("\n\n");
-        }
-        if (!any) {
-            return "Pages " + first + "-" + (page - 1) + " of " + count + " have no text: they are probably scanned images. "
-                + "Call readPdf with images true to see them.";
-        }
-        if (page <= last) out.append("The text goes on: call readPdf with pages \"").append(page).append('-').append(last).append("\".\n");
-        return out.toString();
-    }
-
-    /** The first and last page {@code pages} names ("5" or "5-12"); all {@code count} when it is null or blank. */
-    private static int[] range(String pages, int count) throws ToolException {
-        if (pages == null || pages.isBlank()) return new int[] {1, count};
-        Matcher m = PAGES.matcher(pages.strip());
-        if (!m.matches()) throw new ToolException("`pages` is \"" + pages + "\"; give one page or a range, like 5 or 5-12.");
-        int first = Integer.parseInt(m.group(1));
-        int last = m.group(2) == null ? first : Math.min(count, Integer.parseInt(m.group(2)));
-        if (first < 1 || first > count || last < first) {
-            throw new ToolException("There are no pages " + pages + "; the PDF has pages 1-" + count + ".");
-        }
-        return new int[] {first, last};
-    }
-
-    static ToolResult images(PDDocument document, String pages, long maxMillis) throws IOException, ToolException {
-        int count = document.getNumberOfPages();
-        int[] range = range(pages, count);
-        int first = range[0];
-        int last = Math.min(range[1], first + MAX_IMAGES - 1);
-        PDFRenderer renderer = new Renderer(document, deadline(maxMillis));
-        List<ToolResult.Image> images = new ArrayList<>();
-        for (int page = first; page <= last; page++) {
-            PDRectangle box = document.getPage(page - 1).getCropBox();
-            float scale = IMAGE_PIXELS / Math.max(1, Math.max(box.getWidth(), box.getHeight()));
-            images.add(encoded(renderer.renderImage(page - 1, scale, ImageType.RGB)));
-        }
-        String text = (first == last ? "Page " + first : "Pages " + first + "-" + last) + " of " + count + " as images, in order.";
-        if (last < range[1]) text += " For the next, call readPdf with images true and pages \"" + (last + 1) + "-" + range[1] + "\".";
-        return ToolResult.ok(text, images);
-    }
-
-    private static ToolResult.Image encoded(BufferedImage image) throws IOException {
-        ByteArrayOutputStream png = new ByteArrayOutputStream();
-        ImageIO.write(image, "png", png);
-        if (png.size() <= MAX_PNG_BYTES) return new ToolResult.Image("image/png", png.toByteArray());
-        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
-        ImageIO.write(image, "jpg", jpeg);
-        return new ToolResult.Image("image/jpeg", jpeg.toByteArray());
     }
 }

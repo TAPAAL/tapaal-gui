@@ -96,12 +96,112 @@ class PdfToolTest {
     }
 
     @Test
+    void manyEmptyPagesGiveAShortAnswer() throws Exception {
+        String[] pages = new String[3000];
+        java.util.Arrays.fill(pages, "");
+        pages[2999] = "the end";
+        String text = read(pdf(work.resolve("empty.pdf"), 1, pages), null);
+        assertTrue(text.length() < 1000, "length " + text.length());
+        assertTrue(text.contains("have no text") && text.contains("-3000\""), text);
+    }
+
+    @Test
     void stopsWhenThePdfTakesTooLong() throws Exception {
-        Path file = pdf(work.resolve("slow.pdf"), 10, "text");
-        try (PDDocument document = org.apache.pdfbox.Loader.loadPDF(file.toFile())) {
-            assertThrows(IOException.class, () -> PdfTool.text(document, null, -1));
-            assertThrows(IOException.class, () -> PdfTool.images(document, null, -1));
+        byte[] slow = Files.readAllBytes(pdf(work.resolve("slow.pdf"), 1, "text"));
+        for (boolean images : new boolean[] {false, true}) {
+            String said = assertThrows(ToolException.class, () -> PdfTool.inProcess(slow, "", images, 1)).getMessage();
+            assertTrue(said.contains("too long"), said);
         }
+    }
+
+    /** A page with the content {@code content}, compressed, and the form or image {@code x} as /X. */
+    private static Path page(Path file, byte[] content, org.apache.pdfbox.pdmodel.graphics.PDXObject x) throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            PDPage page = new PDPage();
+            document.addPage(page);
+            var resources = new org.apache.pdfbox.pdmodel.PDResources();
+            resources.put(org.apache.pdfbox.cos.COSName.getPDFName("F"), new PDType1Font(Standard14Fonts.FontName.HELVETICA));
+            if (x != null) resources.put(org.apache.pdfbox.cos.COSName.getPDFName("X"), x);
+            page.setResources(resources);
+            page.setContents(new org.apache.pdfbox.pdmodel.common.PDStream(document, new java.io.ByteArrayInputStream(content),
+                org.apache.pdfbox.cos.COSName.FLATE_DECODE));
+            document.save(file.toFile());
+        }
+        return file;
+    }
+
+    @Test
+    void aPdfThatNeedsTooMuchMemoryTakesNoneOfTapaals() throws Exception {
+        String text = "BT /F 1 Tf (" + "x".repeat(20_000_000) + ") Tj ET";
+        Path file = page(work.resolve("bomb.pdf"), text.getBytes(java.nio.charset.StandardCharsets.US_ASCII), null);
+        assertTrue(Files.size(file) < 100_000);
+        String said = refusal(file, null);
+        assertTrue(said.contains("too much memory") || said.contains("too long"), said);
+    }
+
+    private static org.apache.pdfbox.pdmodel.graphics.PDXObject image(byte[] data, String filter) throws IOException {
+        var stream = new org.apache.pdfbox.cos.COSStream();
+        try (var out = stream.createRawOutputStream()) {
+            out.write(data);
+        }
+        stream.setName(org.apache.pdfbox.cos.COSName.FILTER, filter);
+        stream.setName(org.apache.pdfbox.cos.COSName.COLORSPACE, "DeviceGray");
+        stream.setInt(org.apache.pdfbox.cos.COSName.WIDTH, 64);
+        stream.setInt(org.apache.pdfbox.cos.COSName.HEIGHT, 64);
+        stream.setInt(org.apache.pdfbox.cos.COSName.BITS_PER_COMPONENT, 1);
+        return new org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject(new org.apache.pdfbox.pdmodel.common.PDStream(stream), null);
+    }
+
+    private ToolResult drawn(String name, byte[] data, String filter) throws Exception {
+        Path file = page(work.resolve(name), "600 0 0 780 0 0 cm /X Do".getBytes(), image(data, filter));
+        return PdfTool.read(file.toString(), null, true, temp, home);
+    }
+
+    @Test
+    void drawsAScanCompressedWithJbig2() throws Exception {
+        // one segment, the page information: 64 x 64 pixels, all black
+        byte[] black = java.util.HexFormat.of().parseHex("00000000" + "30" + "00" + "01" + "00000013"
+            + "00000040" + "00000040" + "00000000" + "00000000" + "04" + "0000");
+        ToolResult scan = drawn("jbig2.pdf", black, "JBIG2Decode");
+        assertEquals("Page 1 of 1 as images, in order.", scan.text());
+        var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(scan.images().get(0).data()));
+        assertTrue((image.getRGB(image.getWidth() / 2, image.getHeight() / 2) & 0xFF) < 50, "the scan is drawn");
+    }
+
+    @Test
+    void saysWhenAnImageCannotBeDrawn() throws Exception {
+        for (String filter : new String[] {"JPXDecode", "DCTDecode", "JBIG2Decode"}) {
+            String said = drawn(filter + ".pdf", new byte[] {1, 2, 3}, filter).text();
+            assertTrue(said.contains("left out"), filter + ": " + said);
+        }
+    }
+
+    @Test
+    void aPageWithAPhotoGoesAsJpeg() throws Exception {
+        Path file = work.resolve("photo.pdf");
+        try (PDDocument document = new PDDocument()) {
+            PDPage page = new PDPage();
+            document.addPage(page);
+            var noise = new java.awt.image.BufferedImage(1200, 1500, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var random = new java.util.Random(1);
+            for (int y = 0; y < 1500; y++) for (int x = 0; x < 1200; x++) noise.setRGB(x, y, random.nextInt());
+            try (PDPageContentStream out = new PDPageContentStream(document, page)) {
+                out.drawImage(org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(document, noise), 0, 0, 612, 792);
+            }
+            document.save(file.toFile());
+        }
+        assertEquals("image/jpeg", PdfTool.read(file.toString(), null, true, temp, home).images().get(0).mimeType());
+    }
+
+    @Test
+    void saysThatAPdfHasAPassword() throws Exception {
+        Path file = pdf(work.resolve("locked.pdf"), 1, "secret");
+        try (PDDocument document = org.apache.pdfbox.Loader.loadPDF(file.toFile())) {
+            document.protect(new org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy("owner", "user",
+                new org.apache.pdfbox.pdmodel.encryption.AccessPermission()));
+            document.save(file.toFile());
+        }
+        assertTrue(refusal(file, null).contains("password"));
     }
 
     @Test

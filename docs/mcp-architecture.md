@@ -3,9 +3,9 @@
 This guide is for maintainers reviewing the AI agent support (PR #404) and maintaining it afterwards. The user's view is
 in [ai-agents.md](ai-agents.md).
 
-The change adds about 63,300 lines in 318 files (`git diff --stat 7d2b84fc1..HEAD`). Most of it is new code in
-[`net.tapaal.mcp`](../src/main/java/net/tapaal/mcp) and its tests. Outside that package, 98 files under `src/main` change
-by about 4,000 lines (added plus removed), listed in [Changes outside net.tapaal.mcp](#changes-outside-nettapaalmcp).
+The change adds about 69,700 lines in 351 files (`git diff --stat 7d2b84fc1..HEAD`). Most of it is new code in
+[`net.tapaal.mcp`](../src/main/java/net/tapaal/mcp) and its tests. Outside that package, 112 files under `src/main` change
+by about 5,700 lines (added plus removed), listed in [Changes outside net.tapaal.mcp](#changes-outside-nettapaalmcp).
 
 ## Overview
 
@@ -14,7 +14,8 @@ TAPAAL gets two connections to AI agents:
 - **The agent endpoint**, an MCP (Model Context Protocol) server inside the GUI. It is JSON-RPC 2.0 over streamable
   HTTP, stateless, and answers every `POST /mcp` with `application/json`. It listens on `127.0.0.1` only (port `7347` by
   default) and requires a bearer token. It is built on the JDK's `jdk.httpserver` (`com.sun.net.httpserver`) and an
-  in-house JSON parser and schema validator, so there are no new dependencies. It is off by default and turned on in
+  in-house JSON parser and schema validator, so the server needs no library; the only new dependencies are Apache PDFBox
+  and its JBIG2 plugin, for the `readPdf` tool. It is off by default and turned on in
   Tools > Connect an AI agent.
 - **The ACP client**, TAPAAL's chat panel. It starts an agent program as a child process and speaks the Agent Client
   Protocol (JSON-RPC over the child's stdin and stdout) to it. It hands the agent the endpoint's URL and token inside
@@ -59,14 +60,16 @@ JSON Schema the tools use, and checks each tool's schema at registration.
 - [`OnEdt`](../src/main/java/net/tapaal/mcp/tools/OnEdt.java) runs the EDT part of an `ENGINE` tool, with the modal
   dialog check and the change-tracking hooks in the same EDT task.
 - [`ReadFile`](../src/main/java/net/tapaal/mcp/tools/ReadFile.java) is the only way a tool reads a file the agent names:
-  absolute paths, regular files, at most 5 MiB (50 MiB for `readPdf`).
+  absolute paths, regular files, at most 5 MiB (`openNet` 64 MiB, `readPdf` 50 MiB).
 - `tools/reading`: [`ReadingTools`](../src/main/java/net/tapaal/mcp/tools/reading/ReadingTools.java) (`getContext`,
   `getModel`, `getComponent`, `checkSyntax`), [`ExportTool`](../src/main/java/net/tapaal/mcp/tools/reading/ExportTool.java)
   (`exportNet`), [`GuideTool`](../src/main/java/net/tapaal/mcp/tools/reading/GuideTool.java) (`getGuide`: the guides
   for agents, markdown resources in `src/main/resources/net/tapaal/mcp/guides/`, one per topic, listed in
   `GuideTool.TOPICS`; it reads no net and runs off the EDT), [`PdfTool`](../src/main/java/net/tapaal/mcp/tools/reading/PdfTool.java)
-  (`readPdf`: a downloaded PDF's text, or its pages as images, with Apache PDFBox; only files in Claude Code's `tool-results` folders
-  or the chat agent's temporary folder, as it runs without asking, and at most 20 s per call), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
+  (`readPdf`: a downloaded PDF's text, or its pages as images; only files in Claude Code's `tool-results` folders or the
+  chat agent's temporary folder, as it runs without asking), [`PdfReader`](../src/main/java/net/tapaal/mcp/tools/reading/PdfReader.java)
+  (reads that PDF with Apache PDFBox in a Java process of its own, with 512 MB and killed after 20 s, so that no PDF can
+  block TAPAAL or use up its memory), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
   changed since the agent last looked), and [`Workspace`](../src/main/java/net/tapaal/mcp/tools/reading/Workspace.java) /
   [`GuiWorkspace`](../src/main/java/net/tapaal/mcp/tools/reading/GuiWorkspace.java), the seam tests replace.
 - `tools/workspace`: [`WorkspaceTools`](../src/main/java/net/tapaal/mcp/tools/workspace/WorkspaceTools.java)
@@ -402,7 +405,7 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 
 - [`build.gradle`](../build.gradle): `--release 17` for Java and Kotlin; tests run headless with a test preferences node,
   the build JVM's temp directory and `tapaal.test.engineDir`; the `gui` tag is excluded and run by a new `guiTest` task;
-  Apache PDFBox for `readPdf`.
+  Apache PDFBox and its JBIG2 plugin for `readPdf`.
 - [`.github/workflows/build.yml`](../.github/workflows/build.yml): fetches the engines for the engine tests when it can,
   else warns and skips them; actions v5.
 - [`.github/workflows/release.yml`](../.github/workflows/release.yml): actions v5.
@@ -508,6 +511,10 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 - `VerifyPN`, `VerifyTAPN`, `VerifyDTAPN`, `RunVerificationBase`, `KBoundAnalyzer`: use the given messenger and lens.
 - [`Verifier`](../src/main/java/net/tapaal/gui/petrinet/verification/Verifier.java): `--trace-original-net` for verifydtapn
   only on colored nets; helpers for the boundedness check; `hasNonzeroTokenAges` for a given marking.
+- `VerifyPNOutputParser`, `VerifyTAPNOutputParser`, `VerifyDTAPNOutputParser`: the transition and place statistics are
+  read in linear time.
+- `VerificationOptions`: the paths of the unfolded net and queries belong to the options object (they were static);
+  with custom engine options they are read from the options' text.
 - [`ColorBindingParser`](../src/main/java/dk/aau/cs/verification/VerifyTAPN/ColorBindingParser.java): the colors of an
   engine's binding are read in the variable's own color type.
 - [`UnfoldNet`](../src/main/java/net/tapaal/gui/petrinet/verification/UnfoldNet.java),
@@ -526,6 +533,7 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
   versions ignore them; without the chat nothing changes.
 - Loading a single trace clears an earlier HyperLTL trace list.
 - verifydtapn on an uncolored timed net no longer gets `--trace-original-net`, so its traces are timed traces again.
+- The statistics of a large unfolded net are read in milliseconds instead of minutes to hours after the engine ended.
 - Undoing the sharing of a place restores the SMC observations the sharing rewrote.
 - The side panels left of the canvas (components, shared places and transitions, queries, constants) start 260 pixels
   wide and may be dragged down to 230, taking the width they get instead of being cut off at the right; before, they
@@ -605,7 +613,7 @@ Start from a small existing tool, such as `checkSyntax` in
 4. To change the net, wrap the change in `EditTransaction.run(tab, tx -> …)` and make every change through
    `GuiModelManager` or a command passed to `tx.execute`. Use the group `editing` or `simulating` so the change
    tracking does not report the agent's change as the user's.
-5. Never write a file; return text. Read files only with `ReadFile`.
+5. Never write a file; return text, with images (`ToolResult.ok(text, images)`) only where text cannot do. Read files only with `ReadFile`.
 6. Register it in [`ToolCatalog.build`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java), and mention it in
    `ToolCatalog.instructions()` if the agent needs to know when to use it. The chat's refusal policy allows it by name
    automatically (`McpServerController.toolNames`). Classify it in `ToolCatalog.READS_ONLY` or

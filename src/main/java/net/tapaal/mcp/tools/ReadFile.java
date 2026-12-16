@@ -7,8 +7,8 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 
 /**
- * Reads a file the agent names, for the tools that import text (importQueries, importTrace). Only reads: the tools never
- * write, create or overwrite a file. Refuses a relative path, a missing or unreadable file, anything but a regular file,
+ * Reads a file the agent names, for the tools that import text (importQueries, importTrace), and for openNet and readPdf,
+ * which set larger limits. Only reads: the tools never write, create or overwrite a file. Refuses a relative path, a missing or unreadable file, anything but a regular file,
  * and a file over the size limit.
  */
 public final class ReadFile {

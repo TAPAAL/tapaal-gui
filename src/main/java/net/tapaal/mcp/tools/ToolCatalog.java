@@ -103,8 +103,8 @@ public final class ToolCatalog {
      * window (tabs, view, highlights, simulation mode) or an engine run. None is destructive: no tool writes a file or
      * saves, and closeTab refuses a tab with unsaved changes. None is open-world: they reach no network and no service, only
      * TAPAAL and the engines it starts as local processes (verifyQueries, checkBoundedness, analyzeWorkflow, unfoldNet,
-     * batchVerify). openNet (with a path), importQueries, importTrace and batchVerify read local files the user points to;
-     * that is the user's own environment, not an open world.
+     * batchVerify). openNet (with a path), importQueries, importTrace and batchVerify read local files the user points to,
+     * as readPdf (which changes nothing) reads those the agent downloaded; that is the user's own environment, not an open world.
      */
     public static final java.util.Set<String> CHANGE_ONLY_TAPAAL = java.util.Set.of("editNet", "editQueries", "replaceText",
         "replaceComponent", "replaceModel", "improveLayout", "setQueryOptions", "importQueries", "undo", "redo", "verifyQueries",

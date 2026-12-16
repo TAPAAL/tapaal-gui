@@ -30,6 +30,7 @@ It can:
   trace into the simulator while you watch. A colored net's trace that the engine made on the unfolded net (the query's
   "Show trace in unfolded net") opens, as in TAPAAL, with the unfolded net in a new tab, which then has its own chat
   conversation; with "Show trace in original net" (the default) it plays in the colored net itself.
+- **Read papers**: the text and figures of a PDF it downloaded, for instance to model a protocol described there.
 - **Explain**: put numbered badges ("highlights") with notes on elements, components, queries and parts of query
   text, zoom, fit the net to the window, and bring an element into view.
 - **Open, convert, merge and unfold nets**: open a shipped example or a file, create a new net, switch and close tabs,
@@ -42,7 +43,8 @@ It can:
   Exports (TikZ, PNML, XML queries) and traces come back to the agent as text, which you can paste and save yourself.
 - **It cannot close a tab with unsaved changes**, or one whose chat conversation is not saved. It may close an
   untouched tab it opened itself.
-- It may *read* files you point it to: nets, MCC query files, trace files and batch models.
+- It may *read* files you point it to: nets, MCC query files, trace files and batch models. It may also
+  read PDFs it downloaded itself.
 
 **You** save. When you save a net the agent opened from a file, TAPAAL first asks
 "Save a net the AI agent opened" and names the file, with the choices Save, Save As… and Cancel (and Don't Save when
@@ -242,12 +244,12 @@ The box **Refuse the agent's requests to change files or run commands** is on by
 - When the agent asks to do something, TAPAAL answers **no** at once unless the request only reads, searches, thinks
   or fetches, or it is one of TAPAAL's own tools. The chat shows "Refused: … (TAPAAL does not let the agent change
   files or run commands)".
-- TAPAAL's own tools run without asking. They never touch files, and their edits can be undone.
+- TAPAAL's own tools run without asking. They never write files, and their edits can be undone.
 - The agent asks before it fetches a web page. **Yes, and don't ask again for** a web site (or another tool that only
   reads) holds for all chats with that agent until you exit TAPAAL.
 - TAPAAL offers the agent no file or terminal access of its own. Its tool `readPdf` gives the agent the text of a PDF it
-  downloaded, or its pages as images to see the figures: it reads only what Claude Code's fetch tool saved (`~/.claude/projects/…/tool-results`) and the chat agent's own
-  temporary folder. To give the agent a PDF of your own, drop it on the chat.
+  downloaded, or its pages as images to see the figures: it reads only what Claude Code's fetch tool saved
+  (`~/.claude/projects/…/tool-results`) and the chat agent's own temporary folder. To give the agent a PDF of your own, drop it on the chat.
 - The agent runs in an **empty temporary folder**, so it does not load settings, instructions or MCP servers from the
   folder of a net you downloaded. With the box off, it runs in the open net's folder (or your home folder).
 - **For Claude Code** TAPAAL also forbids its file, shell and subagent tools (such as Bash, Write and Edit) for the
