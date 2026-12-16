@@ -295,7 +295,7 @@ public final class AcpSession {
     static synchronized File emptyFolder() {
         if (emptyFolder == null || !emptyFolder.isDirectory()) {
             try {
-                emptyFolder = java.nio.file.Files.createTempDirectory("tapaal-agent-").toFile();
+                emptyFolder = java.nio.file.Files.createTempDirectory(net.tapaal.mcp.tools.reading.PdfTool.AGENT_FOLDER_PREFIX).toFile();
                 emptyFolder.deleteOnExit();
             } catch (IOException e) {
                 emptyFolder = new File(System.getProperty("java.io.tmpdir"));
@@ -845,7 +845,8 @@ public final class AcpSession {
             ALLOWED.add(new Allowed(launch.command(), permission.kind(), option.name()));
             // the same question may be open already, from calls the agent made together
             for (Permission other : model.openPermissions()) {
-                if (allowed(other.kind(), other.options())) answer(other, allowOption(other.options()));
+                Option again = allowedOption(other.kind(), other.options());
+                if (again != null) answer(other, again);
             }
         }
     }
@@ -856,9 +857,12 @@ public final class AcpSession {
             && DONT_ASK_AGAIN.matcher(option.name()).matches();
     }
 
-    /** Whether the user has chosen one of {@code options} before, for good, in this or another conversation. */
-    private boolean allowed(String kind, List<Option> options) {
-        return options.stream().anyMatch(o -> remembered(kind, o) && ALLOWED.contains(new Allowed(launch.command(), kind, o.name())));
+    /** The option to answer with when the user has chosen one of {@code options} before, for good, in this or another conversation; else null. */
+    private Option allowedOption(String kind, List<Option> options) {
+        Option agreed = options.stream().filter(o -> remembered(kind, o) && ALLOWED.contains(new Allowed(launch.command(), kind, o.name())))
+            .findFirst().orElse(null);
+        // never another "allow always" option: that may allow more than the user agreed to
+        return agreed == null ? null : options.stream().filter(o -> "allow_once".equals(o.kind())).findFirst().orElse(agreed);
     }
 
     /** Answers a permission request cancelled (for one that offers no options). */
@@ -1168,13 +1172,14 @@ public final class AcpSession {
         Option allow = tapaalTool(title, launch.tapaalTools()) != null && !NEVER_TAPAAL_KINDS.contains(kind)
             ? allowOption(options) : null;
         if (allow != null) {
-            // TAPAAL's own tools: they never touch files, and their edits of the net can be undone; asking each time is
+            // TAPAAL's own tools: they never write files, and their edits of the net can be undone; asking each time is
             // only noise. The tool call shows in the transcript and in the Agent activity log.
             request.respond(selected(allow.id()));
             return;
         }
-        if (allowed(kind, options)) {
-            request.respond(selected(allowOption(options).id()));
+        Option again = allowedOption(kind, options);
+        if (again != null) {
+            request.respond(selected(again.id()));
             return;
         }
         Object key = ++nextPermissionKey;

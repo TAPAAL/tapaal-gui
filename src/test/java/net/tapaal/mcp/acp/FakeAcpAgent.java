@@ -24,6 +24,7 @@ import net.tapaal.mcp.json.Json;
  * then answers), load-fails (replays the same, then session/load is an error), load-silent (never answers session/load),
  * load-slow (as load, and a turn runs like slow-no-permission's). attachments: as normal, and takes images and embedded files
  * in a message (the others take neither). permission-fetch: each turn asks to fetch from arxiv.org, the third from example.org.
+ * permission-fetch-twice: a turn asks for two pages of arxiv.org at once, without "allow once" but with a broader option first.
  */
 public final class FakeAcpAgent {
     private final String behaviour;
@@ -203,6 +204,17 @@ public final class FakeAcpAgent {
                         Map.of("optionId", "allow-always", "name", "Yes, and don't ask again for " + host, "kind", "allow_always"),
                         Map.of("optionId", "reject-once", "name", "No", "kind", "reject_once")))));
             }
+            case "permission-fetch-twice" -> {
+                for (int i = 0; i < 2; i++) {
+                    send(Map.of("jsonrpc", "2.0", "id", 1000 + i, "method", "session/request_permission", "params", Map.of(
+                        "sessionId", sessionId,
+                        "toolCall", Map.of("toolCallId", "fetch-" + i, "title", "Fetch https://arxiv.org/" + i, "kind", "fetch"),
+                        "options", List.of(
+                            Map.of("optionId", "allow-all", "name", "Always allow", "kind", "allow_always"),
+                            Map.of("optionId", "allow-host", "name", "Yes, and don't ask again for arxiv.org", "kind", "allow_always"),
+                            Map.of("optionId", "reject-once", "name", "No", "kind", "reject_once")))));
+                }
+            }
             case "slow-no-permission", "load-slow" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
             case "modes", "modes-fixed", "modes-sticky", "modes-slow" -> {
                 update(Map.of("sessionUpdate", "current_mode_update", "currentModeId", "acceptEdits"));
@@ -256,13 +268,15 @@ public final class FakeAcpAgent {
     }
 
     private void answered(Map<?, ?> message) {
-        if (!Integer.valueOf(1000).equals(asInt(message.get("id")))) return;
+        Integer id = asInt(message.get("id"));
+        if (id == null || id != 1000 && id != 1001) return;
         Map<?, ?> outcome = message.get("result") instanceof Map<?, ?> r && r.get("outcome") instanceof Map<?, ?> o ? o : Map.of();
         if ("cancelled".equals(outcome.get("outcome"))) {
             endTurn("cancelled");
             return;
         }
         update(chunk("agent_message_chunk", "m3", "outcome: " + outcome.get("optionId")));
+        if (behaviour.equals("permission-fetch-twice") && ++fetches < 2) return; // the other is still open
         endTurn("end_turn");
     }
 

@@ -284,6 +284,23 @@ class AcpSessionTest {
     }
 
     @Test
+    void anAnswerForGoodAlsoAnswersTheSameQuestionOpenAlreadyAndGrantsNoMore() throws Exception {
+        start("permission-fetch-twice", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Fetch both"));
+        await("both permission cards", () -> model.openPermissions().size() == 2);
+        on(() -> {
+            ChatModel.Permission p = model.openPermissions().get(0);
+            session.answer(p, p.options().get(1));
+            return null;
+        });
+        awaitTurnEnd(); // would wait for the second answer
+        assertTrue(on(() -> model.openPermissions().isEmpty()));
+        String transcript = on(this::transcript);
+        assertFalse(transcript.contains("outcome: allow-all"), transcript);
+    }
+
+    @Test
     void aHostAllowedForGoodIsNotAskedAboutAgainEvenInAnotherConversation() throws Exception {
         start("permission-fetch", true);
         await("ready", () -> model.state() == State.READY);
