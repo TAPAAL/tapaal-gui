@@ -18,10 +18,11 @@ public class VerifyPNOutputParser extends VerifyTAPNOutputParser{
 	private static final Pattern discoveredPattern = Pattern.compile("\\s*discovered states:\\s*(\\d+)\\s*");
 	private static final Pattern exploredPattern = Pattern.compile("\\s*explored states:\\s*(\\d+)\\s*");
 	private static final Pattern maxUsedTokensPattern = Pattern.compile("\\s*max tokens:\\s*(\\d+)\\s*");
-	private static final Pattern transitionStatsPattern = Pattern.compile("<([^:\\s]+):(\\d+)>");
-	private static final Pattern transitionStatsPatternUnknown = Pattern.compile("<([^:\\s]+):\\?>");
-	private static final Pattern placeBoundPattern = Pattern.compile("<([^;\\s]+);(\\d+)>");
-	private static final Pattern placeBoundPatternUnknown = Pattern.compile("<([^;\\s]+);\\?>");
+	// Names exclude < and >: else each < is searched to the end of the line, and the statistics of a large unfolded net take hours
+	private static final Pattern transitionStatsPattern = Pattern.compile("<([^<>:\\s]+):(\\d+)>");
+	private static final Pattern transitionStatsPatternUnknown = Pattern.compile("<([^<>:\\s]+):\\?>");
+	private static final Pattern placeBoundPattern = Pattern.compile("<([^<>;\\s]+);(\\d+)>");
+	private static final Pattern placeBoundPatternUnknown = Pattern.compile("<([^<>;\\s]+);\\?>");
         
 	/* Reductions */
 	private static final Pattern reductionsUsedPattern = Pattern.compile("\\s*Net reduction is enabled.\\s*");

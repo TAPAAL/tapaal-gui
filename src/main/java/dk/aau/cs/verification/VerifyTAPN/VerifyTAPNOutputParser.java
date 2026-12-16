@@ -20,7 +20,8 @@ public class VerifyTAPNOutputParser {
 	private static final Pattern exploredPattern = Pattern.compile("\\s*explored markings:\\s*(\\d+)\\s*");
 	private static final Pattern storedPattern = Pattern.compile("\\s*stored markings:\\s*(\\d+)\\s*");
 	private static final Pattern maxUsedTokensPattern = Pattern.compile("\\s*Max number of tokens found in any reachable marking:\\s*(>)?(\\d+)\\s*");
-	private static final Pattern transitionStatsPattern = Pattern.compile("<([^:\\s]+):(\\d+)>");
+	// Names exclude < and >: else each < is searched to the end of the line, and the statistics of a large unfolded net take hours
+	private static final Pattern transitionStatsPattern = Pattern.compile("<([^<>:\\s]+):(\\d+)>");
 
 	protected final int totalTokens;
 	protected final TAPNQuery query;
