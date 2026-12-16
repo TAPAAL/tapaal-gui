@@ -57,8 +57,7 @@ class AgentVerificationWorkerTest {
                     new dk.aau.cs.model.tapn.TAPNQuery(query.getProperty(), query.getCapacity()), query, tab.getLens());
             });
             assertTrue(verifying.await(30, TimeUnit.SECONDS), "the engine's answer is being read");
-            TestTabs.runOnEdt(worker::stop);
-            assertThrows(CancellationException.class, () -> worker.result.get(5, TimeUnit.SECONDS));
+            stopEndsIt(worker);
         } finally {
             release.countDown();
         }
@@ -71,8 +70,16 @@ class AgentVerificationWorkerTest {
         File made = file();
         AgentVerificationWorker worker = new AgentVerificationWorker(busyReading(), new VerificationRunner.AgentMessenger(), new HashMap<>(), "",
             new ArrayList<>(List.of(made)));
-        TestTabs.runOnEdt(worker::stop);
-        assertThrows(CancellationException.class, () -> worker.result.get(5, TimeUnit.SECONDS));
+        stopEndsIt(worker);
         assertFalse(made.exists());
+    }
+
+    /** By itself: before Swing can call done(), which older JDKs do soon after and newer ones late or never. */
+    private static void stopEndsIt(AgentVerificationWorker worker) throws Exception {
+        TestTabs.runOnEdt(() -> {
+            worker.stop();
+            assertTrue(worker.result.isDone());
+        });
+        assertThrows(CancellationException.class, worker.result::get);
     }
 }

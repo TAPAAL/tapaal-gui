@@ -49,7 +49,7 @@ final class AgentVerificationWorker extends RunVerificationBase {
 
     /**
      * Stops the run: cancels the worker, kills the engine process and completes {@link #result} at once. Not only in
-     * {@link #done}: Swing calls that after doInBackground has ended, which may still be reading a large answer of an
+     * {@link #done}: newer JDKs (25, not 11) call that only after doInBackground has ended, which may still be reading a large answer of an
      * engine that has finished, and never when the worker had not begun. What it still does is thrown away.
      */
     void stop() {
@@ -66,13 +66,7 @@ final class AgentVerificationWorker extends RunVerificationBase {
 
     @Override
     protected void done() {
-        if (isCancelled()) {
-            modelChecker.kill();
-            // stopped before doInBackground began: the files the options made are deleted here (else it deletes them)
-            TempFiles.delete(tempFiles);
-            result.completeExceptionally(new CancellationException());
-            return;
-        }
+        if (isCancelled()) return; // stop() has done the rest
         try {
             result.complete(get());
         } catch (ExecutionException e) {
