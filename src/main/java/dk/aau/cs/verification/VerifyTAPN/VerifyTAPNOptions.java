@@ -58,6 +58,7 @@ public class VerifyTAPNOptions extends VerificationOptions{
                 dk.aau.cs.util.TempFiles.failed(e);
             }
         }
+        if (useRawVerification) useUnfoldedPathsOf(rawVerificationOptions);
     }
 
 	public VerifyTAPNOptions(int extraTokens, TraceOption traceOption, SearchOption search, boolean symmetry, boolean useStateEquationCheck, boolean discreteInclusion, InclusionPlaces inclusionPlaces, boolean enableOverApproximation, boolean enableUnderApproximation, int approximationDenominator, boolean tarOption) {

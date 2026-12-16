@@ -340,7 +340,9 @@ public class VerifyPN implements ModelChecker {
                     (query.getProperty() instanceof LTLENode && queryResult.value1().isQuerySatisfied()) ||
                     (query.getProperty() instanceof LTLANode && !queryResult.value1().isQuerySatisfied());
 
-                if (options.traceOption() != TraceOption.NONE && isColored && showTrace
+                boolean withoutTrace = isColored && showTrace && options.lacksUnfoldedNet() && !options.traceInOriginalNet()
+                    && !options.useExplicitSearch(); // the answer still counts
+                if (!withoutTrace && options.traceOption() != TraceOption.NONE && isColored && showTrace
                     && options.unfoldedModelPath() != null && !options.traceInOriginalNet()) {
                     PNMLoader tapnLoader = new PNMLoader();
                     File fileOut = new File(options.unfoldedModelPath());
@@ -383,7 +385,7 @@ public class VerifyPN implements ModelChecker {
                     return result;
                 }
 
-                if (tapnTrace == null) {
+                if (tapnTrace == null && !withoutTrace) {
                     tapnTrace = trace(errorOutput, standardOutput, options, model, exportedModel, query, queryResult);
                 }
 

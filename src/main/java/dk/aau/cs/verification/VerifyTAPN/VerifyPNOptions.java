@@ -107,6 +107,7 @@ public class VerifyPNOptions extends VerifyTAPNOptions{
                 dk.aau.cs.util.TempFiles.failed(e);
             }
         }
+        if (useRawVerification) useUnfoldedPathsOf(rawVerificationOptions);
 	}
 
     public VerifyPNOptions(

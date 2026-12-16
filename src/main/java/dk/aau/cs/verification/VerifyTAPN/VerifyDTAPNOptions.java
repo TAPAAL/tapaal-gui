@@ -178,6 +178,7 @@ public class VerifyDTAPNOptions extends VerifyTAPNOptions {
                 dk.aau.cs.util.TempFiles.failed(e);
             }
         }
+        if (useRawVerification) useUnfoldedPathsOf(rawVerificationOptions);
 	}
 	
 	@Override

@@ -331,7 +331,9 @@ public class VerifyTAPN implements ModelChecker {
                     (query.getProperty() instanceof TCTLEGNode && queryResult.value1().isQuerySatisfied()) ||
                     (query.getProperty() instanceof TCTLAFNode && !queryResult.value1().isQuerySatisfied()));
 
-                if(options.traceOption() != TraceOption.NONE && isColored && showTrace) {
+                boolean onUnfoldedNet = options.traceOption() != TraceOption.NONE && isColored && showTrace;
+                boolean withoutTrace = onUnfoldedNet && options.lacksUnfoldedNet(); // the answer still counts
+                if (onUnfoldedNet && !withoutTrace) {
                     TapnEngineXmlLoader tapnLoader = new TapnEngineXmlLoader();
                     File fileOut = new File(options.unfoldedModelPath());
                     File queriesOut = new File(options.unfoldedQueriesPath());
@@ -362,7 +364,7 @@ public class VerifyTAPN implements ModelChecker {
                     }
                 }
 
-                if (tapnTrace == null) {
+                if (tapnTrace == null && !withoutTrace) {
                     tapnTrace = parseTrace(!errorOutput.contains("Trace:") ? errorOutput : (errorOutput.split("Trace:")[1]), options, model, exportedModel, query, queryResult.value1());
                 }
 				//return new VerificationResult<TimedArcPetriNetTrace>(queryResult.value1(), tapnTrace, runner.getRunningTime(), queryResult.value2(), standardOutput);

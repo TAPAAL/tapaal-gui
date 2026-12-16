@@ -343,7 +343,9 @@ public class VerifyDTAPN implements ModelChecker{
                     (query.getProperty() instanceof TCTLEGNode && queryResult.value1().isQuerySatisfied()) ||
                     (query.getProperty() instanceof TCTLAFNode && !queryResult.value1().isQuerySatisfied()));
             
-                if ((options.traceOption() != TraceOption.NONE && isColored && showTrace || isSMC && options.isSimulate() && isColored) && !options.traceInOriginalNet()) {
+                boolean onUnfoldedNet = (options.traceOption() != TraceOption.NONE && isColored && showTrace || isSMC && options.isSimulate() && isColored) && !options.traceInOriginalNet();
+                boolean withoutTrace = onUnfoldedNet && options.lacksUnfoldedNet(); // the answer still counts
+                if (onUnfoldedNet && !withoutTrace) {
                     TapnEngineXmlLoader tapnLoader = new TapnEngineXmlLoader();
                     File fileOut = new File(options.unfoldedModelPath());
                     File queriesOut = new File(options.unfoldedQueriesPath());
@@ -388,7 +390,7 @@ public class VerifyDTAPN implements ModelChecker{
                     }
                 }
 
-                if (tapnTrace == null) {
+                if (tapnTrace == null && !withoutTrace) {
                     tapnTrace = parseTrace(!errorOutput.contains("Trace:") ? errorOutput : (errorOutput.split("Trace:")[1]), options, model, exportedModel, query, queryResult.value1());
                 }
 
