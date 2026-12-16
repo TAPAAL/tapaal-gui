@@ -17,6 +17,7 @@ import net.tapaal.mcp.tools.reading.ChangeTracker;
 import net.tapaal.mcp.tools.reading.ExportTool;
 import net.tapaal.mcp.tools.reading.GuiWorkspace;
 import net.tapaal.mcp.tools.reading.GuideTool;
+import net.tapaal.mcp.tools.reading.PdfTool;
 import net.tapaal.mcp.tools.reading.ReadingTools;
 import net.tapaal.mcp.tools.reading.Workspace;
 import net.tapaal.mcp.tools.verifying.GetTraceTool;
@@ -59,6 +60,7 @@ public final class ToolCatalog {
         for (Tool tool : ReadingTools.all(workspace, changes)) add.accept(tool);
         add.accept(ExportTool.tool(workspace));
         add.accept(GuideTool.tool());
+        add.accept(PdfTool.tool());
         for (Tool tool : WorkspaceTools.all(workspace)) add.accept(tool);
         add.accept(EditNet.tool(workspace));
         for (Tool tool : LayoutAndReplaceTools.all(workspace)) add.accept(tool);
@@ -93,7 +95,7 @@ public final class ToolCatalog {
      * dialog (which applies its changes only on OK); every other tool waits for the dialog to close (McpServer).
      */
     public static final java.util.Set<String> READS_ONLY = java.util.Set.of("getContext", "getModel", "getComponent",
-        "checkSyntax", "exportNet", "getGuide", "getQueryOptions", "getTrace", "getVerificationResults", "getSimulationState",
+        "checkSyntax", "exportNet", "getGuide", "readPdf", "getQueryOptions", "getTrace", "getVerificationResults", "getSimulationState",
         "exportTrace", "askUser");
 
     /**
@@ -166,6 +168,7 @@ public final class ToolCatalog {
             + "call it again when the user says \"this\" or \"here\" or may have changed things: it reports what the user "
             + "changed since your last call. "
             + GuideTool.WHEN_TO_READ + " "
+            + "When a PDF you fetch is only saved as a file, read it with readPdf. "
             + "Never edit a .tapn file on disk while the net is open in TAPAAL: the user would not see it and a save from "
             + "TAPAAL would overwrite it. You cannot save or write files: when work should be kept, ask the user to save. "
             + "Ids such as p12, t3, s2, a7, c1 and q1 name elements in every output and stay the same while the net is open; "

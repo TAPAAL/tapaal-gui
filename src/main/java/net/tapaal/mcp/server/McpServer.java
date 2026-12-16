@@ -421,8 +421,17 @@ public final class McpServer {
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("type", "text");
         content.put("text", r.text() == null ? "" : r.text());
+        List<Object> blocks = new ArrayList<>();
+        blocks.add(content);
+        for (ToolResult.Image image : r.images()) {
+            Map<String, Object> block = new LinkedHashMap<>();
+            block.put("type", "image");
+            block.put("data", java.util.Base64.getEncoder().encodeToString(image.data()));
+            block.put("mimeType", image.mimeType());
+            blocks.add(block);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("content", List.of(content));
+        result.put("content", blocks);
         result.put("isError", r.isError());
         return result;
     }

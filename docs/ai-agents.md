@@ -243,7 +243,11 @@ The box **Refuse the agent's requests to change files or run commands** is on by
   or fetches, or it is one of TAPAAL's own tools. The chat shows "Refused: … (TAPAAL does not let the agent change
   files or run commands)".
 - TAPAAL's own tools run without asking. They never touch files, and their edits can be undone.
-- TAPAAL offers the agent no file or terminal access of its own.
+- The agent asks before it fetches a web page. **Yes, and don't ask again for** a web site (or another tool that only
+  reads) holds for all chats with that agent until you exit TAPAAL.
+- TAPAAL offers the agent no file or terminal access of its own. Its tool `readPdf` gives the agent the text of a PDF it
+  downloaded, or its pages as images to see the figures: it reads only what Claude Code's fetch tool saved (`~/.claude/projects/…/tool-results`) and the chat agent's own
+  temporary folder. To give the agent a PDF of your own, drop it on the chat.
 - The agent runs in an **empty temporary folder**, so it does not load settings, instructions or MCP servers from the
   folder of a net you downloaded. With the box off, it runs in the open net's folder (or your home folder).
 - **For Claude Code** TAPAAL also forbids its file, shell and subagent tools (such as Bash, Write and Edit) for the

@@ -67,6 +67,8 @@ class McpServerTest {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new Tool("edtTool", "reading", "Runs on the EDT.", EDT_SCHEMA, ThreadMark.EDT,
             args -> ToolResult.ok("edt=" + SwingUtilities.isEventDispatchThread() + " format=" + args.get("format"))));
+        registry.register(new Tool("imageTool", "reading", "Answers with an image.", "{\"type\":\"object\"}", ThreadMark.ENGINE,
+            args -> ToolResult.ok("a picture", java.util.List.of(new ToolResult.Image("image/png", new byte[] {1, 2, 3})))));
         registry.register(new Tool("engineTool", "verifying", "Runs on the server thread.", "{\"type\":\"object\"}", ThreadMark.ENGINE,
             args -> ToolResult.ok("edt=" + SwingUtilities.isEventDispatchThread())));
         registry.register(new Tool("slowTool", "simulating", "Waits until released.", "{\"type\":\"object\"}", ThreadMark.ENGINE,
@@ -255,7 +257,7 @@ class McpServerTest {
     void toolsListShape() throws Exception {
         Map<?, ?> result = (Map<?, ?>) rpc("tools/list", null).get("result");
         List<?> tools = (List<?>) result.get("tools");
-        assertEquals(List.of("edtTool", "engineTool", "slowTool", "failingTool"), tools.stream().map(t -> ((Map<?, ?>) t).get("name")).toList());
+        assertEquals(List.of("edtTool", "imageTool", "engineTool", "slowTool", "failingTool"), tools.stream().map(t -> ((Map<?, ?>) t).get("name")).toList());
         for (Object t : tools) {
             Map<?, ?> tool = (Map<?, ?>) t;
             assertEquals(List.of("name", "description", "inputSchema"), List.copyOf(tool.keySet()));
@@ -288,7 +290,7 @@ class McpServerTest {
         assertFalse(response.containsKey("error"));
         Object[] r = toolResult(response);
         assertEquals(true, r[1]);
-        assertEquals("Unknown tool `getModle`. The tools are `edtTool`, `engineTool`, `slowTool`, `failingTool`.", r[0]);
+        assertEquals("Unknown tool `getModle`. The tools are `edtTool`, `imageTool`, `engineTool`, `slowTool`, `failingTool`.", r[0]);
     }
 
     @Test
@@ -420,6 +422,13 @@ class McpServerTest {
         Object[] r = call("edtTool", "{\"format\":\"xml\"}");
         stopper.join();
         assertEquals(McpServer.STOPPED_MESSAGE, r[0], "the user's Stop ends the wait at once, not after a minute");
+    }
+
+    @Test
+    void imagesOfAnAnswerFollowItsTextAsImageBlocks() throws Exception {
+        Map<?, ?> result = (Map<?, ?>) rpc("tools/call", "{\"name\":\"imageTool\"}").get("result");
+        assertEquals(java.util.List.of(Map.of("type", "text", "text", "a picture"),
+            Map.of("type", "image", "data", "AQID", "mimeType", "image/png")), result.get("content"));
     }
 
     @Test

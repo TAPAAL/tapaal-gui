@@ -23,11 +23,12 @@ import net.tapaal.mcp.json.Json;
  * loadSession: load (session/load replays an earlier user message, answer, a finished and an unfinished tool call,
  * then answers), load-fails (replays the same, then session/load is an error), load-silent (never answers session/load),
  * load-slow (as load, and a turn runs like slow-no-permission's). attachments: as normal, and takes images and embedded files
- * in a message (the others take neither).
+ * in a message (the others take neither). permission-fetch: each turn asks to fetch from arxiv.org, the third from example.org.
  */
 public final class FakeAcpAgent {
     private final String behaviour;
     private final Path log;
+    private int fetches;
     private final PrintStream out;
     private Object promptId;
     private String sessionId;
@@ -191,6 +192,16 @@ public final class FakeAcpAgent {
                         Map.of("optionId", "allow-always", "name", "Always allow", "kind", "allow_always"),
                         Map.of("optionId", "reject-always", "name", "Always reject", "kind", "reject_always"),
                         Map.of("optionId", "reject-once", "name", "Reject", "kind", "reject_once")))));
+            }
+            case "permission-fetch" -> {
+                String host = ++fetches == 3 ? "example.org" : "arxiv.org";
+                send(Map.of("jsonrpc", "2.0", "id", 1000, "method", "session/request_permission", "params", Map.of(
+                    "sessionId", sessionId,
+                    "toolCall", Map.of("toolCallId", "fetch-" + fetches, "title", "Fetch https://" + host + "/" + fetches, "kind", "fetch"),
+                    "options", List.of(
+                        Map.of("optionId", "allow-once", "name", "Yes", "kind", "allow_once"),
+                        Map.of("optionId", "allow-always", "name", "Yes, and don't ask again for " + host, "kind", "allow_always"),
+                        Map.of("optionId", "reject-once", "name", "No", "kind", "reject_once")))));
             }
             case "slow-no-permission", "load-slow" -> update(chunk("agent_message_chunk", "m1", "Working on it"));
             case "modes", "modes-fixed", "modes-sticky", "modes-slow" -> {

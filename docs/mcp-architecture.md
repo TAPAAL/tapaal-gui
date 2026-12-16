@@ -54,17 +54,19 @@ JSON Schema the tools use, and checks each tool's schema at registration.
   handler. It is the single source for `tools/list` and `tools/call`.
 - [`ToolRegistry`](../src/main/java/net/tapaal/mcp/tools/ToolRegistry.java) checks each tool at registration (name,
   group, description, schema), so a broken tool fails at startup. It also holds the before/after-call hooks.
-- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 44 tools and writes the
+- [`ToolCatalog`](../src/main/java/net/tapaal/mcp/tools/ToolCatalog.java) registers all 46 tools and writes the
   server instructions sent at `initialize`.
 - [`OnEdt`](../src/main/java/net/tapaal/mcp/tools/OnEdt.java) runs the EDT part of an `ENGINE` tool, with the modal
   dialog check and the change-tracking hooks in the same EDT task.
 - [`ReadFile`](../src/main/java/net/tapaal/mcp/tools/ReadFile.java) is the only way a tool reads a file the agent names:
-  absolute paths, regular files, at most 5 MiB.
+  absolute paths, regular files, at most 5 MiB (50 MiB for `readPdf`).
 - `tools/reading`: [`ReadingTools`](../src/main/java/net/tapaal/mcp/tools/reading/ReadingTools.java) (`getContext`,
   `getModel`, `getComponent`, `checkSyntax`), [`ExportTool`](../src/main/java/net/tapaal/mcp/tools/reading/ExportTool.java)
   (`exportNet`), [`GuideTool`](../src/main/java/net/tapaal/mcp/tools/reading/GuideTool.java) (`getGuide`: the guides
   for agents, markdown resources in `src/main/resources/net/tapaal/mcp/guides/`, one per topic, listed in
-  `GuideTool.TOPICS`; it reads no net and runs off the EDT), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
+  `GuideTool.TOPICS`; it reads no net and runs off the EDT), [`PdfTool`](../src/main/java/net/tapaal/mcp/tools/reading/PdfTool.java)
+  (`readPdf`: a downloaded PDF's text, or its pages as images, with Apache PDFBox; only files in Claude Code's `tool-results` folders
+  or the chat agent's temporary folder, as it runs without asking, and at most 20 s per call), [`ChangeTracker`](../src/main/java/net/tapaal/mcp/tools/reading/ChangeTracker.java) (what the user
   changed since the agent last looked), and [`Workspace`](../src/main/java/net/tapaal/mcp/tools/reading/Workspace.java) /
   [`GuiWorkspace`](../src/main/java/net/tapaal/mcp/tools/reading/GuiWorkspace.java), the seam tests replace.
 - `tools/workspace`: [`WorkspaceTools`](../src/main/java/net/tapaal/mcp/tools/workspace/WorkspaceTools.java)
@@ -345,7 +347,8 @@ replaced by text: messengers that collect instead of showing, `NameTransformer.c
 have `readOnlyHint: true`; the `ToolCatalog.CHANGE_ONLY_TAPAAL` tools have `readOnlyHint: false` and
 `destructiveHint: false`, as every change is an undo step in TAPAAL, no tool writes or saves a file, and closeTab
 refuses a tab with unsaved changes; all have `openWorldHint: false`, as the tools reach only TAPAAL, the engines it
-starts as local processes, and local files the user points to (openNet, importQueries, importTrace, batchVerify).
+starts as local processes, and local files the user points to (openNet, importQueries, importTrace, batchVerify) or the agent
+downloaded (readPdf).
 `idempotentHint: true` is set only for clearHighlights, setView, selectTab and stopSimulation. Without annotations a
 client must take the spec's defaults (destructive, open-world): Codex then sends every call to its reviewer, which
 costs seconds per call. `ToolAnnotationsTest` fails for a tool in neither set.
@@ -381,6 +384,10 @@ files or run commands" is on (the default):
 - For claude-agent-acp, `session/new` `_meta` sets `disallowedTools` (`CLAUDE_CHANGING_TOOLS`: Bash, PowerShell, Monitor,
   Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Agent, Task), `allowDangerouslySkipPermissions`
   false, `settingSources` `["user"]` and `strictMcpConfig`. Other agents ignore this `_meta`.
+- Claude Code saves "don't ask again for …" in its working folder's local settings, which `settingSources` leaves out. So
+  `AcpSession` keeps these answers itself (`ALLOWED`, for all conversations until TAPAAL exits) and gives them again when the
+  same agent offers the same option; only for the kinds `read`, `search` and `fetch`, and only for options that name
+  what they allow.
 - A session mode that acts without asking (`doesNotAsk`: bypass, accept, auto, yolo, …) is switched to one that asks
   (`default`, for claude-agent-acp named "Manual"); when that fails, the chat warns.
 - The agent runs in an empty temporary folder (`workFolder`), not the net's folder.
@@ -394,7 +401,8 @@ From `git diff --stat 7d2b84fc1..HEAD -- ':!src/main/java/net/tapaal/mcp' ':!src
 **Build and CI**
 
 - [`build.gradle`](../build.gradle): `--release 17` for Java and Kotlin; tests run headless with a test preferences node,
-  the build JVM's temp directory and `tapaal.test.engineDir`; the `gui` tag is excluded and run by a new `guiTest` task.
+  the build JVM's temp directory and `tapaal.test.engineDir`; the `gui` tag is excluded and run by a new `guiTest` task;
+  Apache PDFBox for `readPdf`.
 - [`.github/workflows/build.yml`](../.github/workflows/build.yml): fetches the engines for the engine tests when it can,
   else warns and skips them; actions v5.
 - [`.github/workflows/release.yml`](../.github/workflows/release.yml): actions v5.

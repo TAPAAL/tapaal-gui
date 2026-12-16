@@ -66,7 +66,7 @@ class ReadingToolsTest {
         ToolRegistry registry = ToolCatalog.build(new FakeWorkspace(null));
         List<String> names = new ArrayList<>();
         for (Tool tool : registry.all()) {
-            if (!tool.group().equals(ReadingTools.GROUP) || tool.name().equals("getGuide")) continue; // see GuideToolTest
+            if (!tool.group().equals(ReadingTools.GROUP) || tool.name().equals("getGuide") || tool.name().equals("readPdf")) continue; // see GuideToolTest, PdfToolTest
             names.add(tool.name());
             assertEquals(ThreadMark.EDT, tool.mark());
             assertTrue(tool.description().length() > 80, tool.name());
@@ -90,6 +90,7 @@ class ReadingToolsTest {
             if (tool.name().equals("batchVerify")) continue; // verifies model files, like TAPAAL's batch processing, without a net
             if (tool.name().equals("getContext")) continue; // answers normally: see the test below
             if (tool.name().equals("getGuide")) continue; // reads no net: see GuideToolTest
+            if (tool.name().equals("readPdf")) continue; // reads no net: see PdfToolTest
             if (tool.name().equals("askUser")) continue; // asks in the chat, with or without a net: see AskUserTest
             Map<String, Object> args = tool.name().equals("getComponent") ? Map.of("component", "c1") : Map.of();
             ToolException e = assertThrows(ToolException.class, () -> tool.handler().call(args), tool.name());

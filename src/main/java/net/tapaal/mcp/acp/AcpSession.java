@@ -58,6 +58,28 @@ public final class AcpSession {
         List.of("Bash", "PowerShell", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "EnterWorktree", "ExitWorktree",
             // Subagents ("helper agents"), which could have tools of their own that write files.
             "Agent", "Task");
+    /**
+     * The kinds of tool calls for which TAPAAL itself keeps an answer "don't ask again for ...": those that only read, and
+     * not switch_mode.
+     */
+    private static final Set<String> REMEMBERED_KINDS = Set.of("read", "search", "fetch");
+    /**
+     * An option that names what it allows from now on ("Yes, and don't ask again for arxiv.org"), unlike "Always allow" or
+     * "... for this command in this session" (Codex), which would match other calls too.
+     */
+    private static final Pattern DONT_ASK_AGAIN = Pattern.compile("(?i).*\\bdon['\u2019]t ask again for (?!(?:this|these|that|those|the|all|any)\\b)\\S+(?!.*\\b(?:session|conversation)\\b).*");
+
+    /** An "allow always" option the user chose: the same option, offered again by the same agent, needs no new answer. */
+    private record Allowed(List<String> command, String kind, String option) {
+    }
+
+    /**
+     * What the user allowed for good, in any conversation, until TAPAAL exits. Claude Code keeps such an answer in
+     * .claude/settings.local.json of its working folder, which it does not read while changes are refused (see
+     * {@link #sessionMeta}: only the user's settings), so it would ask again at each call.
+     */
+    private static final Set<Allowed> ALLOWED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public static final String REFUSED_SUFFIX = " (TAPAAL does not let the agent change files or run commands)";
     /** How long the agent may take to start and to open a session (npx may first download the adapter). */
     public static final long STARTUP_TIMEOUT_MILLIS = 120_000;
@@ -819,6 +841,24 @@ public final class AcpSession {
         if (request == null || permission.answer() != null) return;
         request.respond(selected(option.id()));
         model.answered(permission, option.name());
+        if (remembered(permission.kind(), option)) {
+            ALLOWED.add(new Allowed(launch.command(), permission.kind(), option.name()));
+            // the same question may be open already, from calls the agent made together
+            for (Permission other : model.openPermissions()) {
+                if (allowed(other.kind(), other.options())) answer(other, allowOption(other.options()));
+            }
+        }
+    }
+
+    /** Whether TAPAAL keeps the answer {@code option} to a request of {@code kind} for the next requests that offer it. */
+    static boolean remembered(String kind, Option option) {
+        return kind != null && REMEMBERED_KINDS.contains(kind) && "allow_always".equals(option.kind())
+            && DONT_ASK_AGAIN.matcher(option.name()).matches();
+    }
+
+    /** Whether the user has chosen one of {@code options} before, for good, in this or another conversation. */
+    private boolean allowed(String kind, List<Option> options) {
+        return options.stream().anyMatch(o -> remembered(kind, o) && ALLOWED.contains(new Allowed(launch.command(), kind, o.name())));
     }
 
     /** Answers a permission request cancelled (for one that offers no options). */
@@ -1131,6 +1171,10 @@ public final class AcpSession {
             // TAPAAL's own tools: they never touch files, and their edits of the net can be undone; asking each time is
             // only noise. The tool call shows in the transcript and in the Agent activity log.
             request.respond(selected(allow.id()));
+            return;
+        }
+        if (allowed(kind, options)) {
+            request.respond(selected(allowOption(options).id()));
             return;
         }
         Object key = ++nextPermissionKey;

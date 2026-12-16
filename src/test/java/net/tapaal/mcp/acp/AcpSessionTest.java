@@ -284,6 +284,52 @@ class AcpSessionTest {
     }
 
     @Test
+    void aHostAllowedForGoodIsNotAskedAboutAgainEvenInAnotherConversation() throws Exception {
+        start("permission-fetch", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Fetch it"));
+        await("the permission card", () -> model.openPermissions().size() == 1);
+        on(() -> {
+            ChatModel.Permission p = model.openPermissions().get(0);
+            session.answer(p, p.options().get(1));
+            return null;
+        });
+        awaitTurnEnd();
+        on(() -> session.prompt("Fetch another page of it"));
+        awaitTurnEnd(); // would wait for an answer if it were asked
+        assertEquals(1, items(ChatModel.Permission.class).size(), "asked once: " + on(this::transcript));
+        on(() -> session.prompt("Fetch from elsewhere"));
+        await("another host's card", () -> model.openPermissions().size() == 1);
+
+        on(() -> {
+            session.close();
+            return null;
+        });
+        model = new ChatModel();
+        session = new AcpSession(model, events::execute);
+        start("permission-fetch", true);
+        await("ready", () -> model.state() == State.READY);
+        on(() -> session.prompt("Fetch it"));
+        awaitTurnEnd();
+        assertTrue(items(ChatModel.Permission.class).isEmpty(), "not asked: " + on(this::transcript));
+    }
+
+    @Test
+    void onlyAnAnswerThatNamesWhatItAllowsAndOnlyReadsIsRemembered() {
+        ChatModel.Option host = new ChatModel.Option("a", "Yes, and don't ask again for arxiv.org", "allow_always");
+        assertTrue(AcpSession.remembered("fetch", host));
+        assertFalse(AcpSession.remembered("edit", host));
+        assertFalse(AcpSession.remembered("execute", host));
+        assertFalse(AcpSession.remembered(null, host));
+        assertFalse(AcpSession.remembered("fetch", new ChatModel.Option("a", "Always allow", "allow_always")));
+        assertFalse(AcpSession.remembered("fetch", new ChatModel.Option("a", "Yes", "allow_once")));
+        for (String unnamed : List.of("this command in this session", "these files", "reads during this session")) {
+            assertFalse(AcpSession.remembered("read", new ChatModel.Option("a", "Yes, and don't ask again for " + unnamed, "allow_always")), unnamed);
+        }
+        assertTrue(AcpSession.remembered("fetch", new ChatModel.Option("a", "Yes, and don't ask again for Web Search commands", "allow_always")));
+    }
+
+    @Test
     void whileChangesAreRefusedAToolCallOfAnUnknownKindIsRefused() throws Exception {
         // "other", not one of the read-only kinds, and not one of TAPAAL's tools (none is registered here)
         start("permission-other", true);
