@@ -51,7 +51,7 @@ public class EngineHelperFunctions {
             InputStream stream = null;
             Process child = null;
             try {
-                child = Runtime.getRuntime().exec(command);
+                child = EngineProcesses.register(Runtime.getRuntime().exec(command));
                 stream = child.getInputStream();
 
                 child.waitFor(2, TimeUnit.SECONDS);

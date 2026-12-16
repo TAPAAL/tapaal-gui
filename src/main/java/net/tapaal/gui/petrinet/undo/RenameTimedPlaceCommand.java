@@ -31,7 +31,7 @@ public class RenameTimedPlaceCommand implements Command {
     }
 	
 	private void updateQueries(String nameToFind, String nameToInsert){
-		RenamePlaceTCTLVisitor renameVisitor = new RenamePlaceTCTLVisitor(nameToFind, nameToInsert);
+		RenamePlaceTCTLVisitor renameVisitor = new RenamePlaceTCTLVisitor(place.model() == null ? null : place.model().name(), nameToFind, nameToInsert);
 		for (TAPNQuery q : tabContent.queries()) {
 			q.getProperty().accept(renameVisitor, null);
 		}

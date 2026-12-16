@@ -59,6 +59,7 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 	private boolean isSoundnessCheck;
 	private boolean isModelCheckOnly;
 	private ArrayList<File> filesProcessed;
+	private volatile File currentFile;
 
     public BatchProcessingWorker(List<File> files, BatchProcessingResultsTableModel tableModel, List<BatchProcessingVerificationOptions> options) {
 		this(files, tableModel, options, null);
@@ -106,6 +107,7 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
         isSoundnessCheck = false;
         filesProcessed = new ArrayList<>();
         for (File file : files) {
+            currentFile = file;
             fireFileChanged(file.getName());
 			var model = resolveModel(file);
             this.model = model;
@@ -231,6 +233,12 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 	private void processQuery(File file, Tuple<TimedArcPetriNet, NameMapping> composedModel,
                               net.tapaal.gui.petrinet.verification.TAPNQuery queryToVerify,
                               BatchProcessingVerificationOptions option) throws Exception {
+		if (exiting()) return;
+		String skip = skipReason(queryToVerify, option);
+		if (skip != null) {
+			publishResult(file.getName(), queryToVerify, "Skipped - " + skip, 0, null, new NullStats(), option.getNumber());
+			return;
+		}
 		try {
 			VerificationResult<TimedArcPetriNetTrace> verificationResult = verifyQuery(file, composedModel, queryToVerify, option);
 			if (verificationResult != null) {
@@ -353,8 +361,22 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 		} else {
 			result = new BatchProcessingVerificationResult(fileName, query, verificationResult, verificationTime, MemoryMonitor.getPeakMemory(), rawOutput, stats, optionNumber);
 		}
+		resultFound(result);
 		publish(result);
 	}
+
+	/** Why {@code query} is not to be verified with {@code option}, which then gives a skipped result; null to verify it. */
+	protected String skipReason(net.tapaal.gui.petrinet.verification.TAPNQuery query, BatchProcessingVerificationOptions option) {
+		return null;
+	}
+
+	/** The model file being processed, or null before the first. */
+	protected File currentFile() {
+		return currentFile;
+	}
+
+	/** Called on the worker's thread with each result as it is found, before it is published to the table. */
+	protected void resultFound(BatchProcessingVerificationResult result) { }
 
     private VerificationResult<TimedArcPetriNetTrace> verify(Tuple<TimedArcPetriNet, NameMapping> composedModel, net.tapaal.gui.petrinet.verification.TAPNQuery query, BatchProcessingVerificationOptions option) throws Exception {
         TAPNQuery queryToVerify = getTAPNQuery(query);
@@ -396,17 +418,11 @@ public class BatchProcessingWorker extends SwingWorker<Void, BatchProcessingVeri
 	}
 
 	private ModelChecker getModelChecker(net.tapaal.gui.petrinet.verification.TAPNQuery query) {
-		if (query.getReductionOption() == ReductionOption.VerifyTAPN)
-			return getVerifyTAPN();
-		else if (query.getReductionOption() == ReductionOption.VerifyDTAPN)
-			return getVerifyTAPNDiscreteVerification();
-		else if (query.getReductionOption() == ReductionOption.VerifyPN || query.getReductionOption() == ReductionOption.VerifyPNApprox || query.getReductionOption() == ReductionOption.VerifyPNReduce)
-			return getVerifyPN();
-		else
-			return getVerifyta();
+		return getModelChecker(query.getReductionOption());
 	}
 
-    private ModelChecker getModelChecker(ReductionOption reductionOption) {
+    /** The engine for {@code reductionOption}, set up (TAPAAL asks the user to locate it when it is not). */
+    protected ModelChecker getModelChecker(ReductionOption reductionOption) {
         if (reductionOption == ReductionOption.VerifyTAPN)
             return getVerifyTAPN();
         else if (reductionOption == ReductionOption.VerifyDTAPN)

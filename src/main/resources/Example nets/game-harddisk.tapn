@@ -4,9 +4,9 @@
   <shared-place initialMarking="1" invariant="&lt; inf" name="R_2"/>
   <shared-place initialMarking="0" invariant="&lt;= 10" name="Buffer"/>
   <shared-place initialMarking="1" invariant="&lt; inf" name="R_1"/>
-  <constant name="D" value="9"/>
+  <constant name="D" value="17"/>
   <net active="true" id="harddisk_drive" type="P/T net">
-    <labels border="true" height="53" positionX="634" positionY="349" width="150">If the global constant D is set to 8 or lower, then the "Never Fail" query will fail. </labels>
+    <labels border="true" height="53" positionX="634" positionY="349" width="150">If the global constant D is set to 16 or lower, then the "Never Fail" query will fail. </labels>
     <place displayName="true" id="R_3" initialMarking="1" invariant="&lt; inf" name="R_3" nameOffsetX="-15" nameOffsetY="17" positionX="360" positionY="75"/>
     <place displayName="true" id="W_3" initialMarking="0" invariant="&lt;= 4" name="W_3" nameOffsetX="44" nameOffsetY="-18" positionX="225" positionY="165"/>
     <place displayName="true" id="track_3" initialMarking="0" invariant="&lt; inf" name="track_3" nameOffsetX="75" nameOffsetY="14" positionX="480" positionY="165"/>
@@ -163,10 +163,10 @@
       <arcpath arcPointType="false" id="0" xCoord="507" yCoord="486"/>
       <arcpath arcPointType="false" id="1" xCoord="599" yCoord="424"/>
     </arc>
-    <arc id="A33" inscription="[0,inf)" nameOffsetX="0" nameOffsetY="0" source="Buffer" target="T1" type="timed" weight="1">
-      <arcpath arcPointType="false" id="0" xCoord="150" yCoord="570"/>
+    <arc id="A33" inscription="1" nameOffsetX="0" nameOffsetY="0" source="T1" target="Buffer" type="normal" weight="1">
+      <arcpath arcPointType="false" id="0" xCoord="234" yCoord="270"/>
       <arcpath arcPointType="false" id="1" xCoord="155" yCoord="273"/>
-      <arcpath arcPointType="false" id="2" xCoord="234" yCoord="270"/>
+      <arcpath arcPointType="false" id="2" xCoord="150" yCoord="570"/>
     </arc>
     <arc id="A34" inscription="1" nameOffsetX="0" nameOffsetY="0" source="T13" target="Buffer" type="normal" weight="1">
       <arcpath arcPointType="false" id="0" xCoord="234" yCoord="900"/>

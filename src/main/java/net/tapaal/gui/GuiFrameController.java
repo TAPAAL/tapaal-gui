@@ -1,6 +1,7 @@
 package net.tapaal.gui;
 
 import dk.aau.cs.debug.Logger;
+import dk.aau.cs.util.Require;
 import net.tapaal.gui.petrinet.dialog.BatchProcessingDialog;
 import net.tapaal.gui.petrinet.smartdraw.SmartDrawDialog;
 import net.tapaal.resourcemanager.ResourceManager;
@@ -10,6 +11,9 @@ import dk.aau.cs.verification.VerifyTAPN.VerifyTAPN;
 import dk.aau.cs.verification.VerifyTAPN.VerifyDTAPN;
 import net.tapaal.Preferences;
 import net.tapaal.TAPAAL;
+import net.tapaal.mcp.server.McpServerController;
+import net.tapaal.mcp.ui.AgentChat;
+import net.tapaal.mcp.ui.ConnectAgentDialog;
 import net.tapaal.helpers.Reference.MutableReference;
 import net.tapaal.versioncheck.VersionChecker;
 import net.tapaal.gui.petrinet.animation.DelayEnabledTransitionControl;
@@ -142,19 +146,29 @@ public final class GuiFrameController implements GuiFrameControllerActions{
     public void closeTab(PetriNetTab tab) {
         if(tab != null) {
             boolean closeNet = true;
-            if (tab.getNetChanged()) {
+            if (tab.getNetChanged() || conversationNotSaved(tab)) {
                 closeNet = showSavePendingChangesDialog(tab);
             }
 
             if (closeNet) {
-                tab.setSafeGuiFrameActions(null);
-                tab.setGuiFrameControllerActions(null);
-                //Close the gui part first, else we get an error bug #826578
-                guiFrame.detachTabFromGuiFrame(tab);
-                tabs.remove(tab);
+                detachTab(tab);
             }
         }
 
+    }
+
+    /** Closes a tab that has no unsaved changes, without asking anything (for the MCP server, which never saves). */
+    public void closeUnchangedTab(PetriNetTab tab) {
+        Require.that(!tab.getNetChanged(), "the tab has unsaved changes");
+        detachTab(tab);
+    }
+
+    private void detachTab(PetriNetTab tab) {
+        tab.setSafeGuiFrameActions(null);
+        tab.setGuiFrameControllerActions(null);
+        //Close the gui part first, else we get an error bug #826578
+        guiFrame.detachTabFromGuiFrame(tab);
+        tabs.remove(tab);
     }
 
     //TODO: 2018-05-07 //kyrke Create CloseTab function, used to close a tab
@@ -177,8 +191,13 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
     @Override
     public void clearPreferences() {
+        // The agent endpoint's token and settings are cleared too, so agents must not stay connected
+        McpServerController.getInstance().stop();
         // Clear persistent storage
         Preferences.getInstance().clear();
+        ConnectAgentDialog.refreshFromPreferences();
+        // A running chat agent was started with the old token and settings
+        AgentChat.settingsChanged();
         // Engines reset individually to remove preferences for already setup engines
         Verifyta.reset();
         VerifyTAPN.reset();
@@ -275,7 +294,8 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
     @Override
     public void exit() {
-        if (showSavePendingChangesDialogForAllTabs()) {
+        if (showSavePendingChangesDialogForAllTabs(true)) {
+            McpServerController.getInstance().stop();
             guiFrameDirectAccess.dispose();
             System.exit(0);
         }
@@ -553,26 +573,78 @@ public final class GuiFrameController implements GuiFrameControllerActions{
 
     @Override
     public void showBatchProcessingDialog() {
-        if (showSavePendingChangesDialogForAllTabs()) {
+        if (showSavePendingChangesDialogForAllTabs(false)) {
             BatchProcessingDialog.showBatchProcessingDialog();
         }
     }
 
-    private boolean save(TabActions tab) {
-        File modelFile = tab.getFile();
-        boolean result;
-        if (modelFile != null ) { // ordinary save
-            tab.saveNet(modelFile);
-            result = true;
-        } else {
-            result = saveAs(tab);
-        }
-        return result;
+    /**
+     * What to do with a net the AI agent opened from a file: save into that file, save as another, close it without
+     * saving (only offered when it is closed with changes), or nothing.
+     */
+    enum AgentSaveChoice { SAVE, SAVE_AS, DONT_SAVE, CANCEL }
+
+    /**
+     * Asks the user what to do with a net the AI agent opened from the given file: on Save (false) Save, Save As… or
+     * Cancel; when it is closed with changes (true) also Don't Save. Tests replace it, so that no dialog opens.
+     */
+    static java.util.function.BiFunction<File, Boolean, AgentSaveChoice> askAgentSave = GuiFrameController::showAgentSaveDialog;
+
+    /** Save As's file chooser: from the folder (or null) and the suggested name to the chosen path, or null. Tests replace it. */
+    static java.util.function.BiFunction<String, String, String> chooseSaveFile =
+        (folder, name) -> FileBrowser.constructor("Timed-Arc Petri Net", "tapn", folder).saveFile(name);
+
+    /** The file the AI agent opened {@code tab}'s net from, while the user has not saved it; else null. */
+    private static File openedByAgentFrom(TabActions tab) {
+        return tab.getFile() != null && tab instanceof PetriNetTab t ? t.openedByAgentFrom() : null;
     }
 
-    private boolean saveAs(TabActions tab) {
-        boolean result;
-        // save as
+    /**
+     * What Save does with {@code tab}: as usual ({@link AgentSaveChoice#SAVE}), except for a net the AI agent opened from
+     * a file and the user has not saved yet, where the user is asked first (the agent may have opened a file the user
+     * never did, and its edits would be written into it).
+     */
+    static AgentSaveChoice saveChoice(TabActions tab) {
+        File agentFile = openedByAgentFrom(tab);
+        return agentFile == null ? AgentSaveChoice.SAVE : askAgentSave.apply(agentFile, false);
+    }
+
+    private static AgentSaveChoice showAgentSaveDialog(File file, boolean closing) {
+        Object[] options = closing ? new Object[]{"Save", "Save As\u2026", "Don't Save", "Cancel"} : new Object[]{"Save", "Save As\u2026", "Cancel"};
+        String message = closing
+            ? "This net was opened by the AI agent from " + file.getPath() + " and has changes.\nSave them into that file?"
+            : "This net was opened by the AI agent from " + file.getPath() + ".\nSave the changes into that file?";
+        int answer = JOptionPane.showOptionDialog(TAPAALGUI.getApp(), message, "Save a net the AI agent opened",
+            JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        if (answer < 0) return AgentSaveChoice.CANCEL;
+        return switch ((String) options[answer]) {
+            case "Save" -> AgentSaveChoice.SAVE;
+            case "Don't Save" -> AgentSaveChoice.DONT_SAVE;
+            case "Cancel" -> AgentSaveChoice.CANCEL;
+            default -> AgentSaveChoice.SAVE_AS;
+        };
+    }
+
+    /** Save: true when the net was saved. */
+    static boolean save(TabActions tab) {
+        switch (saveChoice(tab)) {
+            case SAVE_AS: return saveAs(tab);
+            case CANCEL:
+            case DONT_SAVE: return false;
+            default: return saveWithoutAsking(tab);
+        }
+    }
+
+    private static boolean saveWithoutAsking(TabActions tab) {
+        File modelFile = tab.getFile();
+        if (modelFile != null) { // ordinary save
+            return tab.saveNet(modelFile);
+        }
+        return saveAs(tab);
+    }
+
+    /** Save As: true when the net was saved. */
+    static boolean saveAs(TabActions tab) {
         String suggestedName = tab.getTabTitle();
         String path = null;
         if (tab.getFile() != null) {
@@ -580,16 +652,8 @@ public final class GuiFrameController implements GuiFrameControllerActions{
             suggestedName = tab.getFile().getName();
         }
 
-        String filename = FileBrowser.constructor("Timed-Arc Petri Net", "tapn", path).saveFile(suggestedName);
-        if (filename != null) {
-            File modelFile = new File(filename);
-            tab.saveNet(modelFile);
-            result = true;
-        }else{
-            result = false;
-        }
-
-        return result;
+        String filename = chooseSaveFile.apply(path, suggestedName);
+        return filename != null && tab.saveNet(new File(filename));
     }
 
     /**
@@ -601,28 +665,83 @@ public final class GuiFrameController implements GuiFrameControllerActions{
     private boolean showSavePendingChangesDialog(TabActions tab) {
         if(null == tab) return false;
 
-        if (tab.getNetChanged()) {
+        if (tab.getNetChanged() || conversationNotSaved(tab)) {
             //XXX: this cast should not be done, its a quick fix while refactoring //kyrke 2019-12-31
             changeToTab((PetriNetTab) tab);
-
-            int result = JOptionPane.showConfirmDialog(TAPAALGUI.getApp(),
-                    "The net has been modified. Save the current net?",
-                    "Confirm Save Current File",
-                    JOptionPane.YES_NO_CANCEL_OPTION,
-                    JOptionPane.WARNING_MESSAGE);
-
-            switch (result) {
-                case JOptionPane.YES_OPTION:
-                    boolean saved = save(tab);
-                    return saved;
-                case JOptionPane.NO_OPTION:
-                    return true;
-                case JOptionPane.CLOSED_OPTION:
-                case JOptionPane.CANCEL_OPTION:
-                    return false;
-            }
+            return saveBeforeClosing(tab);
         }
         return true;
+    }
+
+    /** Whether {@code tab} has an AI agent chat conversation that its Save would store and that is not stored yet. */
+    static boolean conversationNotSaved(TabActions tab) {
+        return tab instanceof PetriNetTab t && PetriNetTab.agentConversationNotSaved.test(t);
+    }
+
+    /**
+     * Before {@code tab} closes: asks about its changes ({@link #savePendingChanges}), or, for an unchanged net, about
+     * its AI agent conversation that is not saved with it ({@link #saveConversation}), and saves as answered.
+     *
+     * @return true if it may close, false if cancelled (or the save failed)
+     */
+    static boolean saveBeforeClosing(TabActions tab) {
+        if (tab.getNetChanged()) return savePendingChanges(tab);
+        if (conversationNotSaved(tab)) return saveConversation(tab);
+        return true;
+    }
+
+    /**
+     * Asks whether to save the unchanged net of {@code tab} to keep its AI agent conversation (Save, Don't Save, Cancel),
+     * and saves it: as Save does, for a net the AI agent opened from a file into that file.
+     *
+     * @return true if it may close, false if cancelled (or the save failed)
+     */
+    static boolean saveConversation(TabActions tab) {
+        int answer = askConversationSave.apply(tab.getTabTitle());
+        if (answer == JOptionPane.YES_OPTION) return openedByAgentFrom(tab) != null ? saveWithoutAsking(tab) : save(tab);
+        return answer == JOptionPane.NO_OPTION;
+    }
+
+    /** Asks the question of {@link #saveConversation} about the net titled as given: YES (Save), NO (Don't Save) or CANCEL. Tests replace it. */
+    static java.util.function.Function<String, Integer> askConversationSave = title -> {
+        Object[] options = {"Save", "Don't Save", "Cancel"};
+        int answer = JOptionPane.showOptionDialog(TAPAALGUI.getApp(), "The AI agent conversation about " + title
+                + " is not saved with the net.\nSave the net to keep the conversation?", "Keep the AI agent conversation",
+            JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        return answer == 0 ? JOptionPane.YES_OPTION : answer == 1 ? JOptionPane.NO_OPTION : JOptionPane.CANCEL_OPTION;
+    };
+
+    /** TAPAAL's question about a net's changes before it closes, with the given message: a YES_NO_CANCEL answer. Tests replace it. */
+    static java.util.function.Function<String, Integer> askSaveChanges = message -> JOptionPane.showConfirmDialog(TAPAALGUI.getApp(),
+        message, "Confirm Save Current File", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+
+    /**
+     * Asks whether to save the changes of {@code tab} before it is closed, and does: for a net the AI agent opened from a
+     * file in one question that says so (see {@link #askAgentSave}), else in TAPAAL's own.
+     *
+     * @return true if handled, false if cancelled (or the save failed)
+     */
+    static boolean savePendingChanges(TabActions tab) {
+        File agentFile = openedByAgentFrom(tab);
+        if (agentFile != null) {
+            switch (askAgentSave.apply(agentFile, true)) {
+                case SAVE: return saveWithoutAsking(tab);
+                case SAVE_AS: return saveAs(tab);
+                case DONT_SAVE: return true;
+                default: return false;
+            }
+        }
+        int result = askSaveChanges.apply("The net has been modified. Save the current net?"
+            + (conversationNotSaved(tab) ? "\nSaving also keeps its AI agent conversation." : ""));
+
+        switch (result) {
+            case JOptionPane.YES_OPTION:
+                return save(tab);
+            case JOptionPane.NO_OPTION:
+                return true;
+            default:
+                return false;
+        }
     }
 
     /**
@@ -631,13 +750,21 @@ public final class GuiFrameController implements GuiFrameControllerActions{
      *
      * @return true if handled, false if cancelled
      */
-    private boolean showSavePendingChangesDialogForAllTabs() {
-        // Loop through all tabs and check if they have been saved
-        for (PetriNetTab tab : getTabs()) {
-            if (tab.getNetChanged()) {
-                if (!(showSavePendingChangesDialog(tab))) {
-                    return false;
-                }
+    private boolean showSavePendingChangesDialogForAllTabs(boolean conversationsToo) {
+        return saveBeforeClosingAll(getTabs(), conversationsToo, this::changeToTab);
+    }
+
+    /**
+     * Asks, tab by tab (each selected first), about the changes and, with {@code conversationsToo} (quitting), the AI
+     * agent conversations not saved with their nets, and saves as answered.
+     *
+     * @return true if all may close, false at the first Cancel (or failed save)
+     */
+    static boolean saveBeforeClosingAll(List<PetriNetTab> tabs, boolean conversationsToo, java.util.function.Consumer<PetriNetTab> select) {
+        for (PetriNetTab tab : tabs) {
+            if (tab.getNetChanged() || conversationsToo && conversationNotSaved(tab)) {
+                select.accept(tab);
+                if (!saveBeforeClosing(tab)) return false;
             }
         }
         return true;

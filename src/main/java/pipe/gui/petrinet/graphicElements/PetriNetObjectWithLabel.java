@@ -41,9 +41,10 @@ public abstract class PetriNetObjectWithLabel extends PetriNetObject {
 
     protected void updateLabelLocation(boolean alignToGrid) {
         if(alignToGrid) {
+            // on the grid at the current zoom (at 100% the grid's own spacing), so a zoomed label stays where it is at 100%
             this.getNameLabel().setPosition(
-                    Grid.align(positionX + Zoomer.getZoomedValue(nameOffsetX, getZoom()), 100),
-                    Grid.align(positionY + Zoomer.getZoomedValue(nameOffsetY, getZoom()), 100)
+                    Grid.align(positionX + Zoomer.getZoomedValue(nameOffsetX, getZoom()), getZoom()),
+                    Grid.align(positionY + Zoomer.getZoomedValue(nameOffsetY, getZoom()), getZoom())
             );
         } else {
             this.getNameLabel().setPosition(

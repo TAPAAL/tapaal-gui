@@ -343,13 +343,15 @@ public class VerifyDTAPN implements ModelChecker{
                     (query.getProperty() instanceof TCTLEGNode && queryResult.value1().isQuerySatisfied()) ||
                     (query.getProperty() instanceof TCTLAFNode && !queryResult.value1().isQuerySatisfied()));
             
-                if ((options.traceOption() != TraceOption.NONE && isColored && showTrace || isSMC && options.isSimulate() && isColored) && !options.traceInOriginalNet()) {
+                boolean onUnfoldedNet = (options.traceOption() != TraceOption.NONE && isColored && showTrace || isSMC && options.isSimulate() && isColored) && !options.traceInOriginalNet();
+                boolean withoutTrace = onUnfoldedNet && options.lacksUnfoldedNet(); // the answer still counts
+                if (onUnfoldedNet && !withoutTrace) {
                     TapnEngineXmlLoader tapnLoader = new TapnEngineXmlLoader();
                     File fileOut = new File(options.unfoldedModelPath());
                     File queriesOut = new File(options.unfoldedQueriesPath());
                     try {
                         LoadedModel loadedModel = tapnLoader.load(fileOut);
-                        TAPNComposer newComposer = new TAPNComposer(new MessengerImpl(), true);
+                        TAPNComposer newComposer = new TAPNComposer(messenger, true);
                         model = newComposer.transformModel(loadedModel.network());
                         
                         if (queryResult.value1() != null) {
@@ -360,7 +362,7 @@ public class VerifyDTAPN implements ModelChecker{
                             newTab = new PetriNetTab(loadedModel.network(), loadedModel.templates(), loadedModel.queries(), new TAPNLens(lens.isTimed(), lens.isGame(), false, lens.isStochastic()));
 
                             //The query being verified should be the only query
-                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory())) {
+                            for (net.tapaal.gui.petrinet.verification.TAPNQuery loadedQuery : UnfoldNet.getQueries(queriesOut, loadedModel.network(), query.getCategory(), lens)) {
                                 newTab.setInitialName(loadedQuery.getName() + " - unfolded");
                                 loadedQuery.copyOptions(dataLayerQuery);
                                 newTab.addQuery(loadedQuery);
@@ -388,7 +390,7 @@ public class VerifyDTAPN implements ModelChecker{
                     }
                 }
 
-                if (tapnTrace == null) {
+                if (tapnTrace == null && !withoutTrace) {
                     tapnTrace = parseTrace(!errorOutput.contains("Trace:") ? errorOutput : (errorOutput.split("Trace:")[1]), options, model, exportedModel, query, queryResult.value1());
                 }
 

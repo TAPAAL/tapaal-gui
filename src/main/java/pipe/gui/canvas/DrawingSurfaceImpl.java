@@ -33,6 +33,11 @@ public class DrawingSurfaceImpl extends JLayeredPane implements Printable, Canva
 
 	private static final boolean showDebugBounds = false;
 
+	/** Above every element and the selection rectangle. */
+	public static final int OVERLAY_LAYER = 100;
+	/** Drawn above the net (an agent's highlight badges), or null; not part of the net or its bounds. */
+	private JComponent overlay;
+
 	public DrawingSurfaceImpl(DataLayer dataLayer, PetriNetTab tabContent, Reference<AbstractDrawingSurfaceManager> managerRef) {
 		this.guiModel = dataLayer;
 		this.tabContent = tabContent;
@@ -70,6 +75,9 @@ public class DrawingSurfaceImpl extends JLayeredPane implements Printable, Canva
 		for (PetriNetObject pnObject : guiModel.getPetriNetObjectsWithArcPathPoint()) {
 			addNewPetriNetObject(pnObject);
 		}
+		if (overlay != null) {
+			addOverlay();
+		}
 
 		validate();
 		repaint();
@@ -104,6 +112,39 @@ public class DrawingSurfaceImpl extends JLayeredPane implements Printable, Canva
         updatePreferredSize();
         validate();
 		repaint();
+	}
+
+	/**
+	 * Sets the component drawn above the net, sized to the whole surface and kept when another component of the net
+	 * is shown; null removes it. It should not take mouse events (contains returns false) nor paint when printing.
+	 */
+	public void setOverlay(JComponent newOverlay) {
+		if (overlay != null) {
+			remove(overlay);
+		}
+		overlay = newOverlay;
+		if (overlay != null) {
+			addOverlay();
+		}
+		repaint();
+	}
+
+	public JComponent getOverlay() {
+		return overlay;
+	}
+
+	private void addOverlay() {
+		add(overlay);
+		setLayer(overlay, OVERLAY_LAYER);
+		overlay.setBounds(0, 0, getWidth(), getHeight());
+	}
+
+	@Override
+	public void setBounds(int x, int y, int width, int height) {
+		super.setBounds(x, y, width, height);
+		if (overlay != null) {
+			overlay.setBounds(0, 0, width, height);
+		}
 	}
 
 	public int print(Graphics g, PageFormat pageFormat, int pageIndex) throws PrinterException {
@@ -144,8 +185,8 @@ public class DrawingSurfaceImpl extends JLayeredPane implements Printable, Canva
 		Component[] components = getComponents();
 		Dimension d = new Dimension(0, 0);
 		for (Component component : components) {
-			if (component.getClass() == SelectionManager.class) {
-				continue; // SelectionObject not included
+			if (component.getClass() == SelectionManager.class || component == overlay) {
+				continue; // SelectionObject and overlay not included
 			}
 			Rectangle r = component.getBounds();
 			int x = r.x + r.width + DRAWING_SURFACE_GROW;
@@ -171,8 +212,8 @@ public class DrawingSurfaceImpl extends JLayeredPane implements Printable, Canva
 
 		Component[] components = getComponents();
 		for (Component component : components) {
-			if (component.getClass() == SelectionManager.class) {
-				continue; // SelectionObject not included
+			if (component.getClass() == SelectionManager.class || component == overlay) {
+				continue; // SelectionObject and overlay not included
 			}
 			rect.add(component.getBounds());
 		}

@@ -417,6 +417,14 @@ public class SharedPlacesAndTransitionsPanel extends JPanel implements SidePane 
 		guiDialog.setVisible(true);
 	}
 
+	public SharedPlacesListModel sharedPlacesListModel() {
+		return sharedPlacesListModel;
+	}
+
+	public SharedTransitionsListModel sharedTransitionsListModel() {
+		return sharedTransitionsListModel;
+	}
+
 	public void removeSharedPlace(SharedPlace place){
 		if(sharedPlacesListModel.network.getSharedPlaceByName(place.name()) != null){
 			sharedPlacesListModel.removeElement(place);

@@ -10,6 +10,7 @@ import dk.aau.cs.TCTL.visitors.MakePlaceSharedVisitor;
 import pipe.gui.petrinet.PetriNetTab;
 import dk.aau.cs.model.tapn.SharedPlace;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
+import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedInhibitorArc;
 import dk.aau.cs.model.tapn.TimedInputArc;
 import dk.aau.cs.model.tapn.TimedOutputArc;
@@ -29,6 +30,12 @@ public class MakePlaceSharedCommand implements Command {
 	private final Hashtable<TAPNQuery, TAPNQuery> newQueryToOldQueryMapping;
 	private final List<TimedToken> oldTokens;
 	private final PetriNetTab currentTab;
+	private final InclusionPlacesChange inclusion = new InclusionPlacesChange();
+	/**
+	 * The SMC observations the share rewrote, with what they watched before: TAPNQuery.copy() shares the SMC settings,
+	 * so the query copies kept for undo do not hold the old observations.
+	 */
+	private final java.util.Map<Observation, dk.aau.cs.verification.observations.expressions.ObsExpression> oldObservations = new java.util.IdentityHashMap<>();
 
 	public MakePlaceSharedCommand(TimedArcPetriNet tapn, SharedPlace sharedPlace, TimedPlace place, TimedPlaceComponent placeComponent, PetriNetTab currentTab, boolean multishare){
 		Require.that(tapn != null, "tapn cannot be null");
@@ -52,6 +59,11 @@ public class MakePlaceSharedCommand implements Command {
 	
 	@Override
 	public void redo() {
+		// The place's uid is retired; it now names the shared place
+		TimedArcPetriNetNetwork network = tapn.parentNetwork();
+		if (network != null) {
+			network.retireUid(network.uidOf(place, 'p'), network.uidOf(sharedPlace, 'p'));
+		}
 		updateArcs(place, sharedPlace);
 		
 		tapn.remove(place);
@@ -59,10 +71,14 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(sharedPlace);
 		
 		updateQueries(place, sharedPlace);
+		inclusion.apply(currentTab.queries(), place, sharedPlace);
 	}
 
 	@Override
 	public void undo() {
+		if (tapn.parentNetwork() != null && place.getUid() != null) {
+			tapn.parentNetwork().restoreUid(place.getUid());
+		}
 		updateArcs(sharedPlace, place);
 		tapn.remove(sharedPlace);
 		tapn.add(place, multishare);
@@ -70,6 +86,7 @@ public class MakePlaceSharedCommand implements Command {
 		placeComponent.setUnderlyingPlace(place);
 		
 		undoQueryChanges(sharedPlace, place);
+		inclusion.restore();
 	}
 
 	private void updateArcs(TimedPlace toReplace, TimedPlace replacement) {
@@ -115,8 +132,10 @@ public class MakePlaceSharedCommand implements Command {
 			query.getProperty().accept(visitor, isQueryAffected);
 
 			for (Observation obs : query.getSmcSettings().getObservations()) {
+				dk.aau.cs.verification.observations.expressions.ObsExpression watched = obs.getExpression();
 				if(obs.replacePlace(toReplace, replacement, tapn)) {
 					isQueryAffected.setResult(true);
+					oldObservations.putIfAbsent(obs, watched);
 				}
 			}
 			
@@ -133,5 +152,7 @@ public class MakePlaceSharedCommand implements Command {
 		}
 		
 		newQueryToOldQueryMapping.clear();
+		oldObservations.forEach(Observation::setExpression);
+		oldObservations.clear();
 	}
 }

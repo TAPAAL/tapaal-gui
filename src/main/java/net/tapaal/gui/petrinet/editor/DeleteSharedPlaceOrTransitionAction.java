@@ -208,14 +208,14 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
                     }
                     arcsToDelete.forEach(arc->deleteArc(arc, template));
 
-					Command cmd = new DeleteTimedPlaceCommand(place, template.model(), template.guiModel());
+					Command cmd = new DeleteTimedPlaceCommand(place, template.model(), template.guiModel(), tab.queries());
 					cmd.redo();
 					undoManager.addEdit(cmd);
 				}
 			}
 			tab.drawingSurface().repaint();
 			sharedPlacesListModel.removeElement(placeToRemove);
-			undoManager.addEdit(new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel));
+			undoManager.addEdit(new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries));
 		}else{
 			Hashtable<LocalTimedPlace, String> createdPlaces = new Hashtable<LocalTimedPlace, String>();
 			for(Template template : tab.allTemplates()){
@@ -225,12 +225,12 @@ public final class DeleteSharedPlaceOrTransitionAction implements ActionListener
 					String name = nameGenerator.getNewPlaceName(template.model());
 					LocalTimedPlace localPlace = new LocalTimedPlace(name);
 					createdPlaces.put(localPlace, name);
-					Command cmd = new UnsharePlaceCommand(template.model(), placeToRemove, localPlace, component);
+					Command cmd = new UnsharePlaceCommand(template.model(), placeToRemove, localPlace, component, tab::queries);
 					cmd.redo();
 					undoManager.addEdit(cmd);
 				}
 			}
-			Command deleteCmd = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel);
+			Command deleteCmd = new DeleteSharedPlaceCommand(placeToRemove, sharedPlacesListModel, tab::queries);
 			deleteCmd.redo();
 			undoManager.addEdit(deleteCmd);
 			

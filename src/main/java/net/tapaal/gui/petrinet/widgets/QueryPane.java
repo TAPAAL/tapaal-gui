@@ -373,6 +373,7 @@ public class QueryPane extends JPanel implements SidePane {
 
 	private void updateQuery(TAPNQuery oldQuery, TAPNQuery newQuery) {
 		newQuery.setActive(oldQuery.isActive());
+		newQuery.setUid(oldQuery.getUid());
 		listModel.set(listModel.indexOf(oldQuery), newQuery);
 	}
 
@@ -400,15 +401,99 @@ public class QueryPane extends JPanel implements SidePane {
 		listModel.removeElement(queryToRemove);
 	}
 
-	private static class QueryCellRenderer extends DefaultListCellRenderer {
+	/** The last result an agent got for a query (shown in its tooltip) while the query is unchanged, or null. Set by the agent tools; call on the EDT. */
+	private static java.util.function.Function<TAPNQuery, String> agentResultNote = query -> null;
+
+	public static void setAgentResultNote(java.util.function.Function<TAPNQuery, String> note) {
+		agentResultNote = note == null ? query -> null : note;
+	}
+
+	/** An agent's highlight of a query: its badge numbers (like "2" or "2, 5") and the passages of its text to emphasise. */
+	public record AgentMark(String badges, List<String> passages) {
+	}
+
+	/** The agent's highlight of a query, or null. Set by the agent tools; call on the EDT. */
+	private java.util.function.Function<TAPNQuery, AgentMark> agentMarks = query -> null;
+
+	public void setAgentMarks(java.util.function.Function<TAPNQuery, AgentMark> marks) {
+		agentMarks = marks == null ? query -> null : marks;
+		queryList.repaint();
+	}
+
+	/** Repaints the agent's marks after the net changed (they may now show differently). */
+	public void repaintAgentMarks() {
+		queryList.repaint();
+	}
+
+	/**
+	 * The query as HTML (without the html tags) with every occurrence of the passages in bold and underlined, wrapped
+	 * like TAPAAL's query tooltip (a line break at the first space after every 100 characters). The passages are found
+	 * in the raw text and overlapping ones merged, so a passage never matches the markup or splits an entity.
+	 */
+	/**
+	 * Where {@code passage} occurs in {@code query} from {@code from} on, or -1. A passage starting or ending with a name
+	 * matches only whole names: "Sender_A" is not found in "Sender.Sender_A", nor "P1" in "P10".
+	 */
+	public static int passageAt(String query, String passage, int from) {
+		if (passage == null || passage.isEmpty()) return -1;
+		for (int at = query.indexOf(passage, from); at >= 0; at = query.indexOf(passage, at + 1)) {
+			int end = at + passage.length();
+			boolean start = !isNameChar(passage.charAt(0)) || at == 0 || !isNameChar(query.charAt(at - 1));
+			boolean finish = !isNameChar(passage.charAt(passage.length() - 1)) || end == query.length() || !isNameChar(query.charAt(end));
+			if (start && finish) return at;
+		}
+		return -1;
+	}
+
+	/** Whether {@code passage} occurs in {@code query} (see {@link #passageAt}). */
+	public static boolean containsPassage(String query, String passage) {
+		return passageAt(query, passage, 0) >= 0;
+	}
+
+	private static boolean isNameChar(char c) {
+		return Character.isLetterOrDigit(c) || c == '_' || c == '.';
+	}
+
+	static String markedQueryHtml(String query, List<String> passages) {
+		boolean[] marked = new boolean[query.length()];
+		for (String passage : passages) {
+			if (passage == null || passage.isEmpty()) continue;
+			for (int at = passageAt(query, passage, 0); at >= 0; at = passageAt(query, passage, at + 1)) {
+				java.util.Arrays.fill(marked, at, at + passage.length(), true);
+			}
+		}
+		java.util.Set<Integer> breaks = new java.util.HashSet<>();
+		for (int i = 1; i <= query.length() / 100; i++) {
+			int at = query.indexOf(' ', 100 * i);
+			if (at > 0) breaks.add(at);
+		}
+		StringBuilder html = new StringBuilder();
+		boolean open = false;
+		for (int i = 0; i < query.length(); i++) {
+			if (marked[i] != open) {
+				html.append(open ? "</u></b>" : "<b><u>");
+				open = marked[i];
+			}
+			if (breaks.contains(i)) html.append("<br>");
+			char c = query.charAt(i);
+			html.append(c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : String.valueOf(c));
+		}
+		if (open) html.append("</u></b>");
+		return html.toString();
+	}
+
+	private class QueryCellRenderer extends DefaultListCellRenderer {
 
 		@Override
 		public Component getListCellRendererComponent(JList list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
 			Component superRenderer = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+			AgentMark mark = value instanceof TAPNQuery ? agentMarks.apply((TAPNQuery)value) : null;
 			if(value instanceof TAPNQuery)
 				setText(((TAPNQuery)value).getName());
 			else
 				setText("");
+			// The agent's highlight badges, drawn as on the canvas
+			setIcon(mark == null ? null : new net.tapaal.mcp.explain.BadgeIcon(mark.badges(), 16));
 			if (isSelected) {
 				setBackground(list.getSelectionBackground());
 				setForeground(list.getSelectionForeground());
@@ -423,6 +508,16 @@ public class QueryPane extends JPanel implements SidePane {
                 setToolTipText("This query is disabled because it contains propositions involving places from a deactivated component");
             } else {
 			    String queryToolTipString = getFormattedQueryToolTipString(((TAPNQuery)value).getQuery());
+			    if (mark != null && !mark.passages().isEmpty()) {
+			        queryToolTipString = "<html>" + markedQueryHtml(((TAPNQuery)value).getQuery(), mark.passages()) + "</html>";
+			    }
+			    String note = agentResultNote.apply((TAPNQuery)value);
+			    if (note != null) {
+			        String query = queryToolTipString.startsWith("<html>")
+			            ? queryToolTipString.substring("<html>".length(), queryToolTipString.length() - "</html>".length())
+			            : escapeHtml(queryToolTipString);
+			        queryToolTipString = "<html>" + query + "<br>Agent: " + escapeHtml(note) + "</html>";
+			    }
                 setToolTipText(queryToolTipString);
             }
 
@@ -430,6 +525,10 @@ public class QueryPane extends JPanel implements SidePane {
 			setOpaque(true);
 			return superRenderer;
 		}
+
+        private static String escapeHtml(String text) {
+            return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        }
 
         private String getFormattedQueryToolTipString(String qString) {
 		    int stringLength = qString.length();

@@ -172,6 +172,17 @@ public class ProductType extends ColorType {
         return getColor(colors);
     }
 
+    // ColorType.copy copies the colors list, which a product leaves empty (its colors
+    // are the combinations of its constituents), so the inherited copy had no colors.
+    @Override
+    public ProductType copy() {
+        ProductType ct = new ProductType(name);
+        for (ColorType constituent : constituents) {
+            ct.addType(constituent.copy());
+        }
+        return ct;
+    }
+
     public Vector<ColorType> getConstituents(){
         return constituents;
     }

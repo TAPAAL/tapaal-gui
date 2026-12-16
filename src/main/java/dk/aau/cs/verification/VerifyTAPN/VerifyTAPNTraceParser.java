@@ -164,7 +164,8 @@ public class VerifyTAPNTraceParser {
             StringBuilder allContent = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.contains("Trace")) continue;
+                // the engine's "Trace" lines around the XML; an XML line may name a place or transition like TraceStart
+                if (line.contains("Trace") && !line.contains("<")) continue;
                 Matcher matcher = missingQueryIndexPattern.matcher(line);
                 if (matcher.find()) continue;
 
@@ -270,7 +271,8 @@ public class VerifyTAPNTraceParser {
 
 	private Document loadDocument(String xml) {
 		try {
-			var builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+			// Traces may come from agents or files: no external entities or DTDs.
+			var builder = dk.aau.cs.io.XmlUtil.safeDocumentBuilderFactory().newDocumentBuilder();
 			return builder.parse(new InputSource(new StringReader(xml)));
 		} catch (ParserConfigurationException | IOException | SAXException e) {
 			e.printStackTrace();

@@ -36,7 +36,12 @@ public class TimedArcPetriNetNetwork {
 	private final List<ConstantsListener> constantsListeners = new ArrayList<ConstantsListener>();
 	
 	private boolean paintNet = true;
-	
+
+	private int nextUid = 1;
+	// In memory only, for messages about elements that are gone: uids handed out, and uids replaced by another element's
+	private final Set<String> seenUids = new HashSet<>();
+	private final Map<String, String> retiredUids = new HashMap<>();
+
 	public TimedArcPetriNetNetwork() {
 		this(new ConstantStore(), List.of(ColorType.COLORTYPE_DOT));
 	}
@@ -47,6 +52,159 @@ public class TimedArcPetriNetNetwork {
         buildConstraints();
 	}
 	
+	/** The number the next assigned uid gets; uid numbers below it are taken. */
+	public int nextUid() {
+		return nextUid;
+	}
+
+	/** Raises the uid counter to {@code nextUid}; the counter never decreases, so uids are never reused. */
+	public void setNextUid(int nextUid) {
+		this.nextUid = Math.max(this.nextUid, nextUid);
+	}
+
+	/**
+	 * The AI agent chat's conversation stored with this net (saved as the agentConversation and agentClient attributes
+	 * of the .tapn's root), or null. Set when the user saves while a conversation is open; not an edit of the net.
+	 */
+	private AgentConversation agentConversation;
+
+	/**
+	 * A conversation of the AI agent chat: the agent it ran with (the name of one of net.tapaal.mcp's agent setups) and
+	 * the agent's session id. Both are checked to be plain names, as they come from files.
+	 */
+	public record AgentConversation(String client, String sessionId) {
+		public AgentConversation {
+			if (!valid(client, sessionId)) throw new IllegalArgumentException("not a stored agent conversation");
+		}
+
+		/** Whether {@code client} is a plain constant name and {@code sessionId} at most 200 of [A-Za-z0-9._:-]. */
+		public static boolean valid(String client, String sessionId) {
+			return client != null && client.matches("[A-Z][A-Z0-9_]{0,39}")
+				&& sessionId != null && sessionId.matches("[A-Za-z0-9._:-]{1,200}");
+		}
+	}
+
+	public AgentConversation agentConversation() {
+		return agentConversation;
+	}
+
+	public void setAgentConversation(AgentConversation conversation) {
+		this.agentConversation = conversation;
+	}
+
+	/** Uid numbers stay below this, the largest the loader keeps (9 digits), so a saved uid is never dropped and reused. */
+	public static final int MAX_UID_NUMBER = 999_999_999;
+
+	/**
+	 * The uid of {@code element}, first assigning it {@code kind} followed by the next counter value if it has none.
+	 *
+	 * @throws IllegalStateException when every uid number below {@link #MAX_UID_NUMBER} is taken
+	 */
+	public String uidOf(HasUid element, char kind) {
+		if (element.getUid() == null) {
+			element.setUid(newUid(kind));
+		}
+		seenUids.add(element.getUid());
+		return element.getUid();
+	}
+
+	/** A fresh uid of {@code kind}, not given to any element yet. */
+	public String newUid(char kind) {
+		if (nextUid >= MAX_UID_NUMBER) {
+			throw new IllegalStateException("The net has used up its element ids.");
+		}
+		String uid = kind + Integer.toString(nextUid++);
+		seenUids.add(uid);
+		return uid;
+	}
+
+	/** True if {@code uid} was handed out while this net is open (so if no element has it now, the element was removed). */
+	public boolean wasUidSeen(String uid) {
+		return seenUids.contains(uid);
+	}
+
+	/** Records that the element with uid {@code retired} was replaced by (merged into) the element with uid {@code current}. */
+	public void retireUid(String retired, String current) {
+		retiredUids.put(retired, current);
+	}
+
+	/** Undoes {@link #retireUid}. */
+	public void restoreUid(String retired) {
+		retiredUids.remove(retired);
+	}
+
+	/** The uid of the element {@code uid} was last merged into (following merges), or null if it was not merged. */
+	public String mergedInto(String uid) {
+		String current = retiredUids.get(uid);
+		for (int i = 0; current != null && retiredUids.containsKey(current) && i < retiredUids.size(); i++) {
+			current = retiredUids.get(current);
+		}
+		return current;
+	}
+
+	/**
+	 * Gives every element without a uid one, in a fixed order (shared places, shared transitions, then per component:
+	 * the component, its places, transitions and arcs, then the queries), so a net loaded twice gets the same uids.
+	 */
+	public void assignMissingUids(Iterable<? extends HasUid> queries) {
+		for (SharedPlace place : sharedPlaces) uidOf(place, 'p');
+		for (SharedTransition transition : sharedTransitions) uidOf(transition, 's');
+		for (TimedArcPetriNet tapn : tapns) {
+			uidOf(tapn, 'c');
+			for (TimedPlace place : tapn.places()) uidOf(place, 'p');
+			for (TimedTransition transition : tapn.transitions()) uidOf(transition, 't');
+			for (TimedInputArc arc : tapn.inputArcs()) uidOf(arc, 'a');
+			for (TimedOutputArc arc : tapn.outputArcs()) uidOf(arc, 'a');
+			for (TimedInhibitorArc arc : tapn.inhibitorArcs()) uidOf(arc, 'a');
+			for (TransportArc arc : tapn.transportArcs()) uidOf(arc, 'a');
+		}
+		for (HasUid query : queries) uidOf(query, 'q');
+	}
+
+	/**
+	 * Everything a network holds, by reference. {@link #content()} takes it and {@link #setContent} installs it again,
+	 * or installs another network's (a loaded file's): this is how a tab's net is replaced in place, undoably.
+	 */
+	public record Content(List<TimedArcPetriNet> tapns, List<SharedPlace> sharedPlaces, List<SharedTransition> sharedTransitions,
+						  Map<String, SMCUserDefinedDistribution> distributions, NetworkMarking marking, List<Constant> constants,
+						  List<RealConstant> realConstants, List<ColorType> colorTypes, List<Variable> variables, int defaultBound) {
+	}
+
+	public Content content() {
+		return new Content(new ArrayList<>(tapns), new ArrayList<>(sharedPlaces), new ArrayList<>(sharedTransitions),
+			new LinkedHashMap<>(userDefinedDistributions), currentMarking, new ArrayList<>(constants.getConstants()),
+			new ArrayList<>(constants.getRealConstants()), new ArrayList<>(colorTypes), new ArrayList<>(variables), defaultBound);
+	}
+
+	/** Replaces everything this network holds by {@code content}; the uid counter stays as it is (it never decreases). */
+	public void setContent(Content content) {
+		tapns.clear();
+		sharedPlaces.clear();
+		sharedTransitions.clear();
+		userDefinedDistributions.clear();
+		userDefinedDistributions.putAll(content.distributions());
+		constants.setAll(content.constants(), content.realConstants());
+		colorTypes = new ArrayList<>(content.colorTypes());
+		variables = new ArrayList<>(content.variables());
+		defaultBound = content.defaultBound();
+		currentMarking = content.marking();
+		for (SharedPlace place : content.sharedPlaces()) {
+			place.setNetwork(this);
+			place.setCurrentMarking(currentMarking);
+			sharedPlaces.add(place);
+		}
+		for (SharedTransition transition : content.sharedTransitions()) {
+			transition.setNetwork(this);
+			sharedTransitions.add(transition);
+		}
+		for (TimedArcPetriNet tapn : content.tapns()) {
+			tapn.setParentNetwork(this);
+			tapn.setMarking(currentMarking);
+			tapns.add(tapn);
+		}
+		buildConstraints();
+	}
+
 	public void addConstantsListener(ConstantsListener listener){
 		constantsListeners.add(listener);
 	}
@@ -187,9 +345,20 @@ public class TimedArcPetriNetNetwork {
 
 	public void remove(TimedArcPetriNet tapn) {
 		if (tapn != null) {
-			tapn.setParentNetwork(null);
+			LocalTimedMarking marking = currentMarking.getMarkingFor(tapn);
 			tapns.remove(tapn);
 			currentMarking.removeMarkingFor(tapn);
+			// the component keeps its tokens, so adding it again (undo of a delete, redo of an add) brings them back;
+			// shared places stay in the network's marking
+			if (marking != null) {
+				marking.setNetworkMarking(currentMarking);
+				tapn.setMarking(marking);
+				for (TimedPlace p : tapn.places()) {
+					if (p.isShared()) p.setCurrentMarking(currentMarking);
+				}
+			}
+			// last: setting the marking redraws the places, which evaluate colored markings in this network's context
+			tapn.setParentNetwork(null);
 		}
 	}
 	
@@ -308,6 +477,8 @@ public class TimedArcPetriNetNetwork {
 			for(ConstantsListener listener : constantsListeners){
 				listener.constantChanged(new ConstantChangedEvent(old, constant, index));
 			}
+			// as the edit's undo and redo do: the editor's labels show the constant's name
+			constants.constantEditUndoneOrRedone();
 		}
 
 		return edit;
@@ -327,10 +498,12 @@ public class TimedArcPetriNetNetwork {
 
 			for (TimedInputArc inputArc : tapn.inputArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, inputArc.interval(), inputArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, inputArc.getColorTimeIntervals());
 			}
 
 			for (TransportArc transArc : tapn.transportArcs()) {
 				updateTimeIntervalAndWeight(oldName, newConstant, transArc.interval(), transArc.getWeight());
+				updateColorTimeIntervals(oldName, newConstant, transArc.getColorTimeIntervals());
 			}
 
 			for (TimedInhibitorArc inhibArc : tapn.inhibitorArcs()) {
@@ -346,6 +519,19 @@ public class TimedArcPetriNetNetwork {
 
 	private void updatePlaceInvariant(String oldName, Constant newConstant, TimedPlace place) {
 		updateBound(oldName, newConstant, place.invariant().upperBound());
+		// the color-specific invariants too: they keep the old constant otherwise (its old name and value)
+		if (place.getCtiList() == null) return;
+		for (ColoredTimeInvariant cti : place.getCtiList()) {
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
+	}
+
+	private void updateColorTimeIntervals(String oldName, Constant newConstant, java.util.List<ColoredTimeInterval> intervals) {
+		if (intervals == null) return;
+		for (ColoredTimeInterval cti : intervals) {
+			updateBound(oldName, newConstant, cti.lowerBound());
+			updateBound(oldName, newConstant, cti.upperBound());
+		}
 	}
 
 	private void updateTimeIntervalAndWeight(String oldName, Constant newConstant, TimeInterval interval, Weight weight) {
@@ -946,6 +1132,16 @@ public class TimedArcPetriNetNetwork {
             }
         }
         return null;
+    }
+
+    /** The color of the variable's type with this name. The name alone is ambiguous when two types share
+     *  color names, as integer ranges 1..20 and 1..3 do; then the first type would win. */
+    public Color getColorOfVariable(Variable variable, String name) {
+        if (variable != null && variable.getColorType() != null) {
+            Color color = variable.getColorType().getColorByName(name);
+            if (color != null) return color;
+        }
+        return getColorByName(name);
     }
 
     public Color getProductColorByConstituents(Vector<Color> constituents) {

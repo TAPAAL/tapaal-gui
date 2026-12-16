@@ -3,6 +3,9 @@ package dk.aau.cs.verification;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.SearchOption;
 import net.tapaal.gui.petrinet.verification.TAPNQuery.TraceOption;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 public abstract class VerificationOptions {
 
 	protected SearchOption searchOption;
@@ -14,8 +17,9 @@ public abstract class VerificationOptions {
 	protected int extraTokens;
 
 	protected String reducedModelPath;
-    protected static String unfoldedModelPath;
-    protected static String unfoldedQueriesPath;
+    protected String unfoldedModelPath;
+    protected String unfoldedQueriesPath;
+    private boolean rawOptions;
     protected boolean isSimulate;
     protected boolean useExplicitSearch;
     protected boolean traceInOriginalNet;
@@ -55,6 +59,31 @@ public abstract class VerificationOptions {
     }
     public String unfoldedQueriesPath(){
         return unfoldedQueriesPath;
+    }
+
+    private static final Pattern UNFOLDED_NET = writtenTo("--write-unfolded-net");
+    private static final Pattern UNFOLDED_QUERIES = writtenTo("--write-unfolded-queries");
+
+    private static Pattern writtenTo(String option) {
+        return Pattern.compile("(?:^|\\s)" + option + "[\\s=]+(?:\"+([^\"]+)\"+|([^\"\\s]+))");
+    }
+
+    /** Takes the paths of the unfolded net and queries from the options the user wrote: the engine writes the files there. */
+    protected void useUnfoldedPathsOf(String rawVerificationOptions) {
+        rawOptions = true;
+        unfoldedModelPath = path(UNFOLDED_NET, rawVerificationOptions);
+        unfoldedQueriesPath = path(UNFOLDED_QUERIES, rawVerificationOptions);
+    }
+
+    /** Whether these are options the user wrote that do not say where the unfolded net goes, so that no trace on it can be read. */
+    public boolean lacksUnfoldedNet() {
+        return rawOptions && (unfoldedModelPath == null || unfoldedQueriesPath == null);
+    }
+
+    private static String path(Pattern option, String rawVerificationOptions) {
+        Matcher m = option.matcher(rawVerificationOptions == null ? "" : rawVerificationOptions);
+        if (!m.find()) return null;
+        return m.group(1) != null ? m.group(1) : m.group(2);
     }
 
     public boolean isSimulate(){

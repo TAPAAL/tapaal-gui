@@ -39,3 +39,9 @@ List of commands (see gradlew tasks --all for all)
   * jar - make a jar file
   * assemble - make a release build
   * distZip - make a distribution zip file
+
+## AI agents
+TAPAAL can let an AI agent (Claude Code, Codex CLI, Gemini CLI or any MCP client) read, edit, verify and simulate the open net, through Tools > Connect an AI agent and Tools > Open AI agent.
+
+  * [docs/ai-agents.md](docs/ai-agents.md) - user guide: turning it on, connecting an agent, the chat panel, safety and troubleshooting
+  * [docs/mcp-architecture.md](docs/mcp-architecture.md) - architecture and review guide for developers

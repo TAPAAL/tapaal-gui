@@ -42,6 +42,8 @@ public class XMLQueryLoader extends QueryLoader{
     private final File file;
     private final List<TAPNQuery.QueryCategory> queryCategories;
     private final ArrayList<QueryWrapper> faultyQueries = new ArrayList<QueryWrapper>();
+    // the lens of the net the queries are for; null for that of TAPAAL's current tab
+    private final TAPNLens lens;
 
     public XMLQueryLoader(File file, TimedArcPetriNetNetwork network){
         this(file, network, null);
@@ -52,9 +54,14 @@ public class XMLQueryLoader extends QueryLoader{
 	}
 
     public XMLQueryLoader(File file, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories, boolean isColored){
+        this(file, network, queryCategories, isColored, null);
+    }
+
+    public XMLQueryLoader(File file, TimedArcPetriNetNetwork network, List<TAPNQuery.QueryCategory> queryCategories, boolean isColored, TAPNLens lens){
 		super(network, isColored);
         this.file = file;
         this.queryCategories = queryCategories;
+        this.lens = lens;
     }
 
     @Override
@@ -62,7 +69,7 @@ public class XMLQueryLoader extends QueryLoader{
         ArrayList<TAPNQuery> queries = new ArrayList<TAPNQuery>();
 
         // Instantiate DOM builder components and build DOM
-        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        DocumentBuilderFactory dbf = dk.aau.cs.io.XmlUtil.safeDocumentBuilderFactory();
         DocumentBuilder db;
         Document doc;
         
@@ -86,7 +93,7 @@ public class XMLQueryLoader extends QueryLoader{
         });
             
         try{
-            doc = db.parse(file);
+            doc = parse(db);
         } catch (SAXException | IllegalArgumentException | IOException e){
             Logger.log(e);
             createDialogBox(e.getMessage(), "Parse Exception");
@@ -104,7 +111,7 @@ public class XMLQueryLoader extends QueryLoader{
             // Save query for later use in dialog window
             this.faultyQueries.add(queryWrapper);
 
-            TAPNLens lens = TAPAALGUI.getCurrentTab().getLens();
+            TAPNLens lens = this.lens != null ? this.lens : TAPAALGUI.getCurrentTab().getLens();
             boolean isTimed = (lens != null && lens.isTimed()) || network.isTimed();
             boolean isKnownGame = (lens != null && lens.isGame()); // XXX: This is a hack, not sure why network does not know if it a game, also control tag should used to check if query is a game
             boolean isStochastic = (lens != null && lens.isStochastic());
@@ -120,17 +127,9 @@ public class XMLQueryLoader extends QueryLoader{
             if (canBeHyperLTL) counter += 1;
 
             if (counter > 1 && choice == -1 && queryCategories == null && !isSmc) {
-                choice = JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
-                    "There were some queries that can be classified as CTL, LTL or HyperLTL. \nHow do you want to import them?",
-                    "Choose query category",
-                    JOptionPane.YES_NO_CANCEL_OPTION,
-                    JOptionPane.QUESTION_MESSAGE,
-                    null,
-                    new Object[]{"Import all as CTL", "Import all as LTL", "Import all as HyperLTL", "Cancel"},
-                    0);
+                choice = chooseCategory();
             } else if (!canBeCTL && !canBeLTL && !canBeHyperLTL) {
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
-                    "One or more queries do not have the correct format.");
+                showWrongFormat();
             }
             if (choice == 3) return null;
 
@@ -209,6 +208,44 @@ public class XMLQueryLoader extends QueryLoader{
         }
 
         return queries;
+    }
+
+    /** The XML document of the queries; subclasses may read it from elsewhere than {@link #file}. */
+    protected Document parse(DocumentBuilder db) throws SAXException, IOException {
+        return db.parse(file);
+    }
+
+    /**
+     * Asks how to import queries that can be CTL, LTL or HyperLTL: 0 all as CTL, 1 all as LTL, 2 all as HyperLTL,
+     * 3 cancel the import.
+     */
+    protected int chooseCategory() {
+        return JOptionPane.showOptionDialog(TAPAALGUI.getApp(),
+            "There were some queries that can be classified as CTL, LTL or HyperLTL. \nHow do you want to import them?",
+            "Choose query category",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            new Object[]{"Import all as CTL", "Import all as LTL", "Import all as HyperLTL", "Cancel"},
+            0);
+    }
+
+    protected void showWrongFormat() {
+        JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
+            "One or more queries do not have the correct format.");
+    }
+
+    /** The queries of the file, parsed or not; after {@link #parseQueries}, importQueries removes the imported ones. */
+    public List<QueryWrapper> getFaultyQueries() {
+        return faultyQueries;
+    }
+
+    /** Why a query in {@link #getFaultyQueries} was not imported, as the error dialog says it, or null. */
+    public String skipReason(QueryWrapper q) {
+        if (q.hasException()) return q.getException().getMessage();
+        if (queryUsingNonexistentPlaceFound) return "place not found in model";
+        if (queryUsingNonexistentTransitionFound) return "transition not found in model";
+        return null;
     }
 
     public static boolean canBeCTL(Node prop) {
@@ -356,7 +393,7 @@ public class XMLQueryLoader extends QueryLoader{
         }
     }
 
-    private void createDialogBox(String text, String header){
+    protected void createDialogBox(String text, String header){
         JOptionPane.showMessageDialog(TAPAALGUI.getApp(), text,
             header, JOptionPane.ERROR_MESSAGE);
     }

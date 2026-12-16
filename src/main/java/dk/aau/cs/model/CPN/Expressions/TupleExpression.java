@@ -52,7 +52,7 @@ public class TupleExpression extends ColorExpression {
             tuples = expanded;
         }
 
-        var pt = context.findProductColorType(colorTypes);
+        var pt = context.findProductColorType(colorTypes, colorType);
         List<Color> result = new ArrayList<>();
         for (var tuple : tuples) {
             result.add(pt.getColor(tuple));

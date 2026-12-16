@@ -11,7 +11,7 @@ import dk.aau.cs.model.tapn.simulation.RandomFiringMode;
 import dk.aau.cs.util.IntervalOperations;
 import dk.aau.cs.util.Require;
 
-public class SharedTransition {
+public class SharedTransition implements HasUid {
 	private static final Pattern namePattern = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_]*$");
 	
 	private String name;
@@ -24,11 +24,20 @@ public class SharedTransition {
 	private GuardExpression guard = null;
 
 	private TimedArcPetriNetNetwork network;
+	private String uid;
 	
 	public SharedTransition(String name){
 		setName(name);
 	}
 	
+	public String getUid() {
+		return uid;
+	}
+
+	public void setUid(String uid) {
+		this.uid = uid;
+	}
+
 	public TimedArcPetriNetNetwork network() {
 		return network;
 	}

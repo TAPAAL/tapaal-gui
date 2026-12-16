@@ -173,123 +173,127 @@ class CopyPastImportExport {
             tab.drawingSurface().selectionObject.clearSelection()
             tab.guiModelManager.startTransaction()
             val nameToElementMap = HashMap<String, PlaceTransitionObject>()
+            // a failed paste must not leave the transaction open: the tab would never get undo steps again
+            try {
 
-            for (a in model.annotations) {
-                val note = AnnotationNote(a.text, a.x + Constants.PLACE_TRANSITION_HEIGHT, a.y + Constants.PLACE_TRANSITION_HEIGHT, a.width, a.height, a.border)
-                if (!a.filled) {
-                    note.changeBackground()
+                for (a in model.annotations) {
+                    val note = AnnotationNote(a.text, a.x + Constants.PLACE_TRANSITION_HEIGHT, a.y + Constants.PLACE_TRANSITION_HEIGHT, a.width, a.height, a.border)
+                    if (!a.filled) {
+                        note.changeBackground()
+                    }
+
+                    tab.guiModelManager.addAnnotationNote(tab.model, note)
+                    note.select()
                 }
 
-                tab.guiModelManager.addAnnotationNote(tab.model, note)
-                note.select()
-            }
+                for ( p in model.places) {
+                    val tokens = p.tokens
+                    val invariant = if (tab.lens.isTimed) {
+                        TimeInvariant.parse(p.invariant, tab.network().constantStore)
+                    } else {
+                        TimeInvariant.LESS_THAN_INFINITY
+                    }
 
-            for ( p in model.places) {
-                val tokens = p.tokens
-                val invariant = if (tab.lens.isTimed) {
-                    TimeInvariant.parse(p.invariant, tab.network().constantStore)
-                } else {
-                    TimeInvariant.LESS_THAN_INFINITY
-                }
-
-                val r = tab.guiModelManager.addNewTimedPlace(tab.model, Point(p.x + Constants.PLACE_TRANSITION_HEIGHT, p.y + Constants.PLACE_TRANSITION_HEIGHT))
-                if (!r.hasErrors) {
-                    r.result.underlyingPlace().addTokens(tokens)
-                    r.result.invariant = invariant
-                    nameToElementMap[p.name] = r.result
-                }
-            }
-
-            for (t in model.transitions) {
-                val r = tab.guiModelManager.addNewTimedTransitions(tab.model, Point(t.x + Constants.PLACE_TRANSITION_HEIGHT, t.y + Constants.PLACE_TRANSITION_HEIGHT), t.urgent && tab.lens.isTimed, t.uncontrollable && tab.lens.isGame)
-                if (!r.hasErrors) {
-                    nameToElementMap[t.name] = r.result
-                    r.result.rotate(t.rotation)
-                }
-            }
-
-            for (a in model.inputArcs) {
-
-                val from = nameToElementMap[a.source] as? TimedPlaceComponent
-                val to = nameToElementMap[a.target] as? TimedTransitionComponent
-                val guard = findGuard(a.guard, tab)
-
-                val weight = findWeight(a.weight, tab)
-
-                if (from != null && to != null && guard != null) {
-                    val r = tab.guiModelManager.addTimedInputArc(tab.model, from, to, null)
+                    val r = tab.guiModelManager.addNewTimedPlace(tab.model, Point(p.x + Constants.PLACE_TRANSITION_HEIGHT, p.y + Constants.PLACE_TRANSITION_HEIGHT))
                     if (!r.hasErrors) {
-                        r.result.setGuardAndWeight(guard, weight)
-                        addArcPath(a.path, r.result)
+                        r.result.underlyingPlace().addTokens(tokens)
+                        r.result.invariant = invariant
+                        nameToElementMap[p.name] = r.result
                     }
                 }
 
-            }
-
-            for (a in model.outputArc) {
-
-                val to = nameToElementMap[a.source] as? TimedTransitionComponent
-                val from = nameToElementMap[a.target] as? TimedPlaceComponent
-
-                val weight = findWeight(a.weight, tab)
-
-                if (from != null && to != null) {
-                    val r = tab.guiModelManager.addTimedOutputArc(tab.model, to, from, null)
+                for (t in model.transitions) {
+                    val r = tab.guiModelManager.addNewTimedTransitions(tab.model, Point(t.x + Constants.PLACE_TRANSITION_HEIGHT, t.y + Constants.PLACE_TRANSITION_HEIGHT), t.urgent && tab.lens.isTimed, t.uncontrollable && tab.lens.isGame)
                     if (!r.hasErrors) {
-                        r.result.weight = weight
-                        addArcPath(a.path, r.result)
+                        nameToElementMap[t.name] = r.result
+                        r.result.rotate(t.rotation)
                     }
                 }
 
-            }
+                for (a in model.inputArcs) {
 
-            for (a in model.inhibitorArc) {
-                val from = nameToElementMap[a.source] as? TimedPlaceComponent
-                val to = nameToElementMap[a.target] as? TimedTransitionComponent
+                    val from = nameToElementMap[a.source] as? TimedPlaceComponent
+                    val to = nameToElementMap[a.target] as? TimedTransitionComponent
+                    val guard = findGuard(a.guard, tab)
 
-                val weight = findWeight(a.weight, tab)
+                    val weight = findWeight(a.weight, tab)
 
-                if (from != null && to != null) {
-                    val r = tab.guiModelManager.addInhibitorArc(tab.model, from, to, null)
-                    if (!r.hasErrors) {
-                        r.result.setGuardAndWeight(TimeInterval.ZERO_INF, weight)
-                        addArcPath(a.path, r.result)
-                    }
-                }
-            }
-
-            for (a in model.transportArcs) {
-                val from = nameToElementMap[a.source] as? TimedPlaceComponent
-                val mid = nameToElementMap[a.mid] as? TimedTransitionComponent
-                val to = nameToElementMap[a.target] as? TimedPlaceComponent
-
-                val guard = findGuard(a.guard, tab)
-
-                val weight = findWeight(a.weight, tab)
-
-                if (from != null && mid != null && to != null && guard != null && weight != null) {
-                    if (tab.lens.isTimed) {
-                        val r = tab.guiModelManager.addTimedTransportArc(tab.model, from, mid, to, null, null)
+                    if (from != null && to != null && guard != null) {
+                        val r = tab.guiModelManager.addTimedInputArc(tab.model, from, to, null)
                         if (!r.hasErrors) {
                             r.result.setGuardAndWeight(guard, weight)
-                            addArcPath(a.path1, r.result)
-                            addArcPath(a.path2, r.result.connectedTo)
-                        }
-                    } else {
-                        val r = tab.guiModelManager.addTimedInputArc(tab.model, from, mid, null)
-                        val r2 = tab.guiModelManager.addTimedOutputArc(tab.model, mid, to, null)
-
-                        if (!r.hasErrors && !r2.hasErrors) {
-                            r.result.setGuardAndWeight(guard, weight)
-                            r2.result.weight = weight
-                            addArcPath(a.path1, r.result)
-                            addArcPath(a.path2, r2.result)
+                            addArcPath(a.path, r.result)
                         }
                     }
 
                 }
+
+                for (a in model.outputArc) {
+
+                    val to = nameToElementMap[a.source] as? TimedTransitionComponent
+                    val from = nameToElementMap[a.target] as? TimedPlaceComponent
+
+                    val weight = findWeight(a.weight, tab)
+
+                    if (from != null && to != null) {
+                        val r = tab.guiModelManager.addTimedOutputArc(tab.model, to, from, null)
+                        if (!r.hasErrors) {
+                            r.result.weight = weight
+                            addArcPath(a.path, r.result)
+                        }
+                    }
+
+                }
+
+                for (a in model.inhibitorArc) {
+                    val from = nameToElementMap[a.source] as? TimedPlaceComponent
+                    val to = nameToElementMap[a.target] as? TimedTransitionComponent
+
+                    val weight = findWeight(a.weight, tab)
+
+                    if (from != null && to != null) {
+                        val r = tab.guiModelManager.addInhibitorArc(tab.model, from, to, null)
+                        if (!r.hasErrors) {
+                            r.result.setGuardAndWeight(TimeInterval.ZERO_INF, weight)
+                            addArcPath(a.path, r.result)
+                        }
+                    }
+                }
+
+                for (a in model.transportArcs) {
+                    val from = nameToElementMap[a.source] as? TimedPlaceComponent
+                    val mid = nameToElementMap[a.mid] as? TimedTransitionComponent
+                    val to = nameToElementMap[a.target] as? TimedPlaceComponent
+
+                    val guard = findGuard(a.guard, tab)
+
+                    val weight = findWeight(a.weight, tab)
+
+                    if (from != null && mid != null && to != null && guard != null && weight != null) {
+                        if (tab.lens.isTimed) {
+                            val r = tab.guiModelManager.addTimedTransportArc(tab.model, from, mid, to, null, null)
+                            if (!r.hasErrors) {
+                                r.result.setGuardAndWeight(guard, weight)
+                                addArcPath(a.path1, r.result)
+                                addArcPath(a.path2, r.result.connectedTo)
+                            }
+                        } else {
+                            val r = tab.guiModelManager.addTimedInputArc(tab.model, from, mid, null)
+                            val r2 = tab.guiModelManager.addTimedOutputArc(tab.model, mid, to, null)
+
+                            if (!r.hasErrors && !r2.hasErrors) {
+                                r.result.setGuardAndWeight(guard, weight)
+                                r2.result.weight = weight
+                                addArcPath(a.path1, r.result)
+                                addArcPath(a.path2, r2.result)
+                            }
+                        }
+
+                    }
+                }
+            } finally {
+                tab.guiModelManager.commit()
             }
-            tab.guiModelManager.commit()
             nameToElementMap.values.forEach { it.select() }
         }
 

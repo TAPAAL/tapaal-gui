@@ -25,6 +25,7 @@ import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNetNetwork;
 import dk.aau.cs.model.tapn.TimedTransition;
+import dk.aau.cs.verification.EngineProcesses;
 import dk.aau.cs.verification.ModelChecker;
 import dk.aau.cs.verification.NameMapping;
 import dk.aau.cs.verification.TAPNComposer;
@@ -41,7 +42,8 @@ public class InteractiveHandle {
     private NameMapping nameMapping;
     private boolean isTimed;
 
-    private boolean isShutdownHookRegistered;
+    /** Set by stopInteractiveMode; failures after it are expected and not printed. */
+    private volatile boolean stopped;
 
     public InteractiveHandle(TimedArcPetriNetNetwork network, TAPNComposer composer, NameMapping nameMapping) {
         this.network = network;
@@ -59,21 +61,31 @@ public class InteractiveHandle {
                 : List.of(engine.getPath(), modelPath, "-C", "--interactive-mode");
 
             var pb = new ProcessBuilder(initCommand);
-            engineProcess = pb.start();
+            Process process = EngineProcesses.start(pb);
+            synchronized (this) {
+                stopped = false;
+                engineProcess = process;
+            }
 
             if (shouldLog()) {
                 Logger.log("Running: " + String.join(" ", initCommand));
             }
 
             Thread.sleep(100);
-            if (!engineProcess.isAlive()) {
+            if (!process.isAlive()) {
+                stopInteractiveMode();
                 return false;
             }
 
-            writer = new BufferedWriter(new OutputStreamWriter(engineProcess.getOutputStream()));
-            reader = new BufferedReader(new InputStreamReader(engineProcess.getInputStream()));
-            errorReader = new BufferedReader(new InputStreamReader(engineProcess.getErrorStream()));
-            var errorStream = errorReader;
+            var errorStream = new BufferedReader(new InputStreamReader(process.getErrorStream()));
+            synchronized (this) {
+                if (stopped) {
+                    return false; // stopped meanwhile, by stopInteractiveMode
+                }
+                writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
+                reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+                errorReader = errorStream;
+            }
             var errorDrainer = new Thread(() -> {
                 try {
                     String line;
@@ -87,13 +99,17 @@ public class InteractiveHandle {
             errorDrainer.setDaemon(true);
             errorDrainer.start();
 
-            registerShutdownHook();
-
             return true;
         } catch (IOException | InterruptedException e) {
-            e.printStackTrace();
+            if (!stopped) e.printStackTrace();
+            stopInteractiveMode(); // a process already started is not left running
             return false;
         }
+    }
+
+    /** Whether the engine's process was started and still runs. */
+    public synchronized boolean isRunning() {
+        return engineProcess != null && engineProcess.isAlive();
     }
 
     // Run with -Ddebug.interactive=true to enable logging
@@ -136,7 +152,7 @@ public class InteractiveHandle {
             lastBindingsResult = parseBindingsResult(xmlResponse);
             return lastBindingsResult;
         } catch (Exception e) {
-            e.printStackTrace();
+            if (!stopped) e.printStackTrace();
             return new BindingsResult(new HashMap<>(), new HashMap<>());
         }
     }
@@ -149,7 +165,7 @@ public class InteractiveHandle {
             lastBindingsResult = parseBindingsResult(xmlResponse);
             return parseMarking(xmlResponse);
         } catch (Exception e) {
-            e.printStackTrace();
+            if (!stopped) e.printStackTrace();
             return null;
         }
     }
@@ -164,7 +180,7 @@ public class InteractiveHandle {
 
             return parseMarking(xmlResponse);
         } catch (Exception e) {
-            e.printStackTrace();
+            if (!stopped) e.printStackTrace();
             return null;
         }
     }
@@ -174,6 +190,16 @@ public class InteractiveHandle {
             Logger.log("--- Sending to Engine ---");
             Logger.log(message);
             Logger.log("-------------------------");
+        }
+
+        BufferedWriter writer;
+        BufferedReader reader;
+        synchronized (this) {
+            writer = this.writer;
+            reader = this.reader;
+        }
+        if (writer == null || reader == null) {
+            throw new IOException("The interactive engine has been stopped.");
         }
 
         // Clear leftover lines in the reader
@@ -310,7 +336,7 @@ public class InteractiveHandle {
                     var colorName = colorElement.getTextContent();
 
                     var variable = network.getVariableById(variableId);
-                    var color = network.getColorByName(colorName);
+                    var color = network.getColorOfVariable(variable, colorName);
 
                     singleBinding.put(variable, color);
                 }
@@ -330,45 +356,49 @@ public class InteractiveHandle {
         }
     }
 
-    private void registerShutdownHook() {
-        if (!isShutdownHookRegistered) {
-            Runtime.getRuntime().addShutdownHook(new Thread(this::stopInteractiveMode));
-            isShutdownHookRegistered = true;
+    /**
+     * Stops the engine and closes its streams. Safe to call more than once and from several threads at the same
+     * time: only the first caller does the work. The process is destroyed before the streams are closed, so a
+     * thread blocked reading the engine's output is released instead of keeping the close waiting.
+     */
+    public void stopInteractiveMode() {
+        Process process;
+        BufferedWriter oldWriter;
+        BufferedReader oldReader;
+        BufferedReader oldErrorReader;
+        synchronized (this) {
+            stopped = true;
+            process = engineProcess;
+            oldWriter = writer;
+            oldReader = reader;
+            oldErrorReader = errorReader;
+            engineProcess = null;
+            writer = null;
+            reader = null;
+            errorReader = null;
         }
+
+        if (process != null) {
+            process.destroy();
+            try {
+                process.waitFor(3, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+
+        closeQuietly(oldWriter);
+        closeQuietly(oldReader);
+        closeQuietly(oldErrorReader);
     }
 
-    public void stopInteractiveMode() {
+    private static void closeQuietly(java.io.Closeable closeable) {
+        if (closeable == null) return;
         try {
-            if (writer != null) {
-                writer.close();
-                writer = null;
-            }
-
-            if (reader != null) {
-                reader.close();
-                reader = null;
-            }
-
-            if (errorReader != null) {
-                errorReader.close();
-                errorReader = null;
-            }
-
-            if (engineProcess != null) {
-                engineProcess.destroy();
-
-                try {
-                    engineProcess.waitFor(3, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-
-                if (engineProcess.isAlive()) {
-                    engineProcess.destroyForcibly();
-                }
-
-                engineProcess = null;
-            }
+            closeable.close();
         } catch (IOException e) {
             e.printStackTrace();
         }
