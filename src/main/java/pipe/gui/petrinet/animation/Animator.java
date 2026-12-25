@@ -6,11 +6,10 @@ import java.math.BigDecimal;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Vector;
-import java.util.stream.Collectors;
 
 import javax.swing.BoxLayout;
 import javax.swing.JOptionPane;
@@ -36,15 +35,12 @@ import dk.aau.cs.model.CPN.Expressions.AllExpression;
 import dk.aau.cs.model.CPN.Expressions.Expression;
 import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColorType;
-import dk.aau.cs.model.CPN.ProductType;
 import dk.aau.cs.model.CPN.Variable;
 import dk.aau.cs.model.CPN.Expressions.AddExpression;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.CPN.Expressions.ColorExpression;
-import dk.aau.cs.model.CPN.Expressions.DotConstantExpression;
 import dk.aau.cs.model.CPN.Expressions.NumberOfExpression;
 import dk.aau.cs.model.CPN.Expressions.TupleExpression;
-import dk.aau.cs.model.CPN.Expressions.UserOperatorExpression;
 import dk.aau.cs.model.tapn.NetworkMarking;
 import dk.aau.cs.model.tapn.TimedArcPetriNet;
 import dk.aau.cs.model.tapn.TimedInputArc;
@@ -81,6 +77,8 @@ public class Animator {
     private static boolean isUrgentTransitionEnabled = false;
 
     private Map<String, TAPNNetworkTrace> traceMap;
+    // The trace of traceMap that was shown when the user left it by firing or delaying: its steps are the action history
+    private String editedTraceName;
 
     private InteractiveHandle interactiveEngine;
     private boolean isUsingInteractiveEngine;
@@ -134,8 +132,10 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
-        this.traceMap = traceMap;
-        setTrace(trace);
+        setTrace(trace, 0);
+        // Entering simulation mode resets the trace list, so store it afterwards. The trace box shows no list of one trace
+        this.traceMap = traceMap.size() > 1 ? traceMap : null;
+        editedTraceName = null;
         tab.getAnimationController().updateTraceBox(traceMap);
     }
 
@@ -143,11 +143,50 @@ public class Animator {
         return this.traceMap;
     }
 
+    /** The traces to export: the trace list, where a trace the user has left holds the steps taken instead. */
+    public Map<String, Iterable<TAPNNetworkTraceStep>> getTracesToExport() {
+        Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
+        if (traceMap == null) {
+            // Stepping past the end of a shown trace repeats its loop in the action history, so export the trace itself
+            traces.put("T1", trace != null ? trace : actionHistory);
+            return traces;
+        }
+
+        for (var entry : traceMap.entrySet()) {
+            boolean isEdited = entry.getKey().equals(editedTraceName);
+            traces.put(entry.getKey(), isEdited ? actionHistory : entry.getValue());
+        }
+        return traces;
+    }
+
+    /** Keeps the steps taken as the trace the user left, so switching back to it shows them. */
+    private void storeEditedTrace() {
+        if (editedTraceName == null || traceMap == null) return;
+
+        TAPNNetworkTrace edited;
+        // Traces of uncolored stochastic nets also have colored steps
+        if (tab.getLens().isColored() || actionHistory.stream().anyMatch(TAPNNetworkTraceStep::isColoredTransitionStep)) {
+            var coloredTrace = new ColoredTAPNNetworkTrace();
+            actionHistory.forEach(coloredTrace::add);
+            edited = coloredTrace;
+        } else {
+            var timedTrace = new TimedTAPNNetworkTrace(-1);
+            timedTrace.setTraceType(TraceType.NOT_EG);
+            actionHistory.forEach(timedTrace::add);
+            edited = timedTrace;
+        }
+
+        traceMap.put(editedTraceName, edited);
+        editedTraceName = null;
+    }
+
     public void switchTrace(TAPNNetworkTrace trace) {
+        storeEditedTrace();
         setTrace(trace, currentMarkingIndex);
     }
 
     public void setTrace(TAPNNetworkTrace trace) {
+        resetTraceBox();
         setTrace(trace, 0);
     }
 
@@ -273,7 +312,9 @@ public class Animator {
                 marking = currentMarking().delay(delayStep.getDelay());
                 engineMarkingCurrent = false;
             } else {
-                continue;
+                // A transition the user fired in an uncolored net
+                marking = step.performStepFrom(currentMarking());
+                engineMarkingCurrent = false;
             }
 
             historyItems.add(step.toString());
@@ -677,7 +718,13 @@ public class Animator {
     }
 
     private void updateColoredMarking() {
-        if (!tab.getLens().isColored()) return;
+        if (!tab.getLens().isColored()) {
+            // Composing the net stores the initial token counts, which would hide the tokens of the marking
+            for (var template : tab.activeTemplates()) {
+                template.model().places().forEach(TimedPlace::resetNumberOfTokens);
+            }
+            return;
+        }
 
         NetworkMarking marking = tab.network().marking();
         var markingMap = marking.getMarkingMap();
@@ -708,41 +755,10 @@ public class Animator {
     
                 List<TimedToken> tokens = placesToTokensCopy.get(place);
                 
-                place.updateTokens(tokens, tokensToExpression(tokens));
+                place.updateTokens(tokens, NetworkMarking.tokensToExpression(tokens));
                 placeComponent.setUnderlyingPlace(place);
             }
         }
-    }
-
-    private ArcExpression tokensToExpression(List<TimedToken> tokens) {
-        Vector<ArcExpression> numberOfExpressions = new Vector<>();
-        Map<Color, Integer> numberOfMap = new HashMap<>();
-        for (TimedToken token : tokens) {
-            numberOfMap.merge(token.color(), 1, Integer::sum);
-        }
-
-        numberOfMap.entrySet().stream()
-            .sorted((e1, e2) -> e1.getKey().toString().compareTo(e2.getKey().toString()))
-            .forEach(numberOfEntry -> {
-                Color color = numberOfEntry.getKey();
-                Vector<ColorExpression> colorExpressions = new Vector<>();
-                if (color.getColorType().equals(ColorType.COLORTYPE_DOT)) {
-                    colorExpressions.add(new DotConstantExpression());
-                } else if (color.getColorType().isProductColorType()) {
-                    ProductType productType = (ProductType)color.getColorType();
-                    Vector<ColorExpression> subColorExpressions = new Vector<>();
-                    subColorExpressions.addAll(color.getTuple().stream()
-                        .map(UserOperatorExpression::new)
-                        .collect(Collectors.toList()));
-                    colorExpressions.add(new TupleExpression(subColorExpressions, productType));
-                } else {
-                    colorExpressions.add(new UserOperatorExpression(color));
-                }
-
-                numberOfExpressions.add(new NumberOfExpression(numberOfEntry.getValue(), colorExpressions));
-            });
-
-        return new AddExpression(numberOfExpressions);
     }
 
     private boolean containsAllExpression(Expression expr) {
@@ -915,8 +931,6 @@ public class Animator {
                 if (fireTransition == JOptionPane.NO_OPTION) {
                     return;
                 }
-
-                removeSetTrace(false);
             } else {
                 return;
             }
@@ -944,6 +958,11 @@ public class Animator {
                         return; // Cancelled
                     }
                 }
+            }
+
+            // The user already agreed to leave a colored trace, and did not cancel the choice of bindings
+            if (trace != null && trace.isColoredTrace()) {
+                leaveTrace(false);
             }
 
             if (isDelayEnabledOnly && tab.getLens().isTimed()) {
@@ -991,10 +1010,6 @@ public class Animator {
     // TODO: Clean up this method
     private void fireTransition(TimedTransition transition) {
 
-        if(!clearStepsForward()){
-            return;
-        }
-
         Tuple<NetworkMarking, List<TimedToken>> next = null;
         List<TimedToken> tokensToConsume = null;
         try{
@@ -1033,6 +1048,11 @@ public class Animator {
                     }
                 }
             }
+        }
+
+        // Only now is the transition sure to fire: if it is cancelled or fails above, the steps forward and the trace stay
+        if(!clearStepsForward()){
+            return;
         }
 
         addMarking(new TAPNNetworkTimedTransitionStep(transition, next.value2()), next.value1());
@@ -1297,6 +1317,7 @@ public class Animator {
         removeSetTrace(false);
         markings.add(initialMarking);
         tab.network().setMarking(initialMarking);
+        updateColoredMarking();
         tab.getAnimationHistorySidePanel().setLastShown(TraceType.NOT_EG);
     }
 
@@ -1306,12 +1327,15 @@ public class Animator {
         if(keepInitial && initialMarking != null){
             markings.add(initialMarking);
             tab.network().setMarking(initialMarking);
+            updateColoredMarking();
             currentAction = -1;
             updateFireableTransitions();
         }
 
         if(traceMap != null) {
             tab.getAnimationController().resetTraceBox(true);
+            traceMap = null;
+            editedTraceName = null;
         }
 
     }
@@ -1320,6 +1344,8 @@ public class Animator {
         if(tab.getAnimationController().getTraceBox().getModel().getSize() > 0) {
             tab.getAnimationController().resetTraceBox(true);
         }
+        traceMap = null;
+        editedTraceName = null;
     }
 
     private boolean removeSetTrace(boolean askUser){
@@ -1337,6 +1363,32 @@ public class Animator {
         return true;
     }
 
+    /** Leaves the shown trace to continue manually from its steps. Returns false if the user cancels. */
+    private boolean leaveTrace(boolean askUser){
+        boolean wasShowingTrace = trace != null;
+        if(!removeSetTrace(askUser)) return false;
+        if(!wasShowingTrace) return true;
+
+        clearLoopSteps();
+        // The shown trace of a trace list is abandoned: its entry becomes the steps taken, the other traces stay
+        if(traceMap != null){
+            Object selected = tab.getAnimationController().getTraceBox().getSelectedItem();
+            editedTraceName = selected == null ? null : selected.toString();
+        }
+        return true;
+    }
+
+    /** The steps taken do not loop, also when they come from a trace that did. The trace itself keeps its steps. */
+    private void clearLoopSteps(){
+        var history = tab.getAnimationHistorySidePanel().getListModel();
+        for(int i = 0; i < actionHistory.size(); i++){
+            if(actionHistory.get(i).isLoopStep()){
+                actionHistory.set(i, actionHistory.get(i).withoutLoop());
+                history.set(i + 1, actionHistory.get(i).toString());
+            }
+        }
+    }
+
     public TAPNNetworkTrace getTrace(){
         return trace; 
     }
@@ -1344,11 +1396,12 @@ public class Animator {
     private boolean clearStepsForward(){
         boolean answer = true;
         if(!isDisplayingUntimedTrace){
-            answer = removeSetTrace(true);
+            answer = leaveTrace(true);
         }
 
         if(answer){
             tab.getAnimationHistorySidePanel().clearStepsForward(tab.getLens().isColored());
+            removeStoredActions(currentAction + 1);
         } else if (SimulationControl.getInstance().isRunning()) {
             SimulationControl.stopSimulation();
         }
