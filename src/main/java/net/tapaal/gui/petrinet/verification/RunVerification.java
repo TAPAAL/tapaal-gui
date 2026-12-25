@@ -23,6 +23,7 @@ import java.awt.event.HierarchyListener;
 import java.io.File;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 
 import static java.util.Objects.nonNull;
 import static net.tapaal.swinghelpers.GridBagHelper.Anchor.WEST;
@@ -93,13 +94,14 @@ public class RunVerification extends RunVerificationBase {
                         } else if (lens != null && lens.isStochastic() && options.isSimulate()) {
                             TAPAALGUI.getAnimator().setTrace(result.getTrace(), result.getTraceMap());
                         } else {
-                            Map<String, TAPNNetworkTrace> traceMap = new HashMap<>();
+                            // The trace box selects the first trace, so keep the order and show that one
+                            Map<String, TAPNNetworkTrace> traceMap = new LinkedHashMap<>();
                             for (String key : result.getTraceMap().keySet()) {
                                 if (query.toString().contains(key)) {
                                     traceMap.put(key, result.getTraceMap().get(key));
                                 }
                             }
-                            TAPAALGUI.getAnimator().setTrace(result.getTrace(), traceMap);
+                            TAPAALGUI.getAnimator().setTrace(traceMap.isEmpty() ? result.getTrace() : traceMap.values().iterator().next(), traceMap);
                         }
                     } else {
                         if ((

@@ -133,8 +133,8 @@ public class Animator {
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
         setTrace(trace, 0);
-        // Entering simulation mode resets the trace list, so store it afterwards
-        this.traceMap = traceMap;
+        // Entering simulation mode resets the trace list, so store it afterwards. The trace box shows no list of one trace
+        this.traceMap = traceMap.size() > 1 ? traceMap : null;
         editedTraceName = null;
         tab.getAnimationController().updateTraceBox(traceMap);
     }
@@ -147,7 +147,8 @@ public class Animator {
     public Map<String, Iterable<TAPNNetworkTraceStep>> getTracesToExport() {
         Map<String, Iterable<TAPNNetworkTraceStep>> traces = new LinkedHashMap<>();
         if (traceMap == null) {
-            traces.put("T1", actionHistory);
+            // Stepping past the end of a shown trace repeats its loop in the action history, so export the trace itself
+            traces.put("T1", trace != null ? trace : actionHistory);
             return traces;
         }
 
@@ -930,8 +931,6 @@ public class Animator {
                 if (fireTransition == JOptionPane.NO_OPTION) {
                     return;
                 }
-
-                removeSetTrace(false);
             } else {
                 return;
             }
@@ -959,6 +958,11 @@ public class Animator {
                         return; // Cancelled
                     }
                 }
+            }
+
+            // The user already agreed to leave a colored trace, and did not cancel the choice of bindings
+            if (trace != null && trace.isColoredTrace()) {
+                leaveTrace(false);
             }
 
             if (isDelayEnabledOnly && tab.getLens().isTimed()) {
@@ -1358,6 +1362,32 @@ public class Animator {
         return true;
     }
 
+    /** Leaves the shown trace to continue manually from its steps. Returns false if the user cancels. */
+    private boolean leaveTrace(boolean askUser){
+        boolean wasShowingTrace = trace != null;
+        if(!removeSetTrace(askUser)) return false;
+        if(!wasShowingTrace) return true;
+
+        clearLoopSteps();
+        // The shown trace of a trace list is abandoned: its entry becomes the steps taken, the other traces stay
+        if(traceMap != null){
+            Object selected = tab.getAnimationController().getTraceBox().getSelectedItem();
+            editedTraceName = selected == null ? null : selected.toString();
+        }
+        return true;
+    }
+
+    /** The steps taken do not loop, also when they come from a trace that did. The trace itself keeps its steps. */
+    private void clearLoopSteps(){
+        var history = tab.getAnimationHistorySidePanel().getListModel();
+        for(int i = 0; i < actionHistory.size(); i++){
+            if(actionHistory.get(i).isLoopStep()){
+                actionHistory.set(i, actionHistory.get(i).withoutLoop());
+                history.set(i + 1, actionHistory.get(i).toString());
+            }
+        }
+    }
+
     public TAPNNetworkTrace getTrace(){
         return trace; 
     }
@@ -1365,17 +1395,12 @@ public class Animator {
     private boolean clearStepsForward(){
         boolean answer = true;
         if(!isDisplayingUntimedTrace){
-            boolean wasShowingTrace = trace != null;
-            answer = removeSetTrace(true);
-            // The shown trace of a trace list is abandoned: its entry becomes the steps taken, the other traces stay
-            if(answer && wasShowingTrace && traceMap != null){
-                Object selected = tab.getAnimationController().getTraceBox().getSelectedItem();
-                editedTraceName = selected == null ? null : selected.toString();
-            }
+            answer = leaveTrace(true);
         }
 
         if(answer){
             tab.getAnimationHistorySidePanel().clearStepsForward(tab.getLens().isColored());
+            removeStoredActions(currentAction + 1);
         } else if (SimulationControl.getInstance().isRunning()) {
             SimulationControl.stopSimulation();
         }

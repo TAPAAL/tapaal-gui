@@ -196,8 +196,8 @@ public class TraceImportExport {
                 }
             }
 
-            // A trace of the trace list carries its own ending; the steps taken end like the shown trace
-            Object traceSource = trace.getValue() instanceof TAPNNetworkTrace ? trace.getValue() : tab.getAnimator().getTrace();
+            // Only a trace has an ending, the steps taken have none
+            Object traceSource = trace.getValue();
             boolean delaysForever = (traceSource instanceof TimedTAPNNetworkTrace timedTrace && timedTrace.getTraceType() == EG_DELAY_FOREVER)
                 || (traceSource instanceof ColoredTAPNNetworkTrace coloredTrace && coloredTrace.getTraceType() == EG_DELAY_FOREVER);
             if (delaysForever) {
