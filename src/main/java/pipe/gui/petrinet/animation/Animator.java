@@ -163,7 +163,8 @@ public class Animator {
         if (editedTraceName == null || traceMap == null) return;
 
         TAPNNetworkTrace edited;
-        if (tab.getLens().isColored()) {
+        // Traces of uncolored stochastic nets also have colored steps
+        if (tab.getLens().isColored() || actionHistory.stream().anyMatch(TAPNNetworkTraceStep::isColoredTransitionStep)) {
             var coloredTrace = new ColoredTAPNNetworkTrace();
             actionHistory.forEach(coloredTrace::add);
             edited = coloredTrace;
@@ -310,7 +311,9 @@ public class Animator {
                 marking = currentMarking().delay(delayStep.getDelay());
                 engineMarkingCurrent = false;
             } else {
-                continue;
+                // A transition the user fired in an uncolored net
+                marking = step.performStepFrom(currentMarking());
+                engineMarkingCurrent = false;
             }
 
             historyItems.add(step.toString());
@@ -714,7 +717,13 @@ public class Animator {
     }
 
     private void updateColoredMarking() {
-        if (!tab.getLens().isColored()) return;
+        if (!tab.getLens().isColored()) {
+            // Composing the net stores the initial token counts, which would hide the tokens of the marking
+            for (var template : tab.activeTemplates()) {
+                template.model().places().forEach(TimedPlace::resetNumberOfTokens);
+            }
+            return;
+        }
 
         NetworkMarking marking = tab.network().marking();
         var markingMap = marking.getMarkingMap();
