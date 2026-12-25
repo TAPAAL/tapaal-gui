@@ -118,7 +118,10 @@ public class ConstantsParser {
             boolean canBeRemoved = canBeRemovedBitMap.get(key);
 
             // A declaration is only kept if the same name is declared again with the same kind
-            boolean keptAsConstant = obj instanceof Constant && constants.containsKey(key);
+            // (a distribution parameter can be an integer or a real constant)
+            boolean becomesReal = obj instanceof Constant && realConstants.containsKey(key);
+            boolean keptAsConstant = obj instanceof Constant && constants.containsKey(key) ||
+                becomesReal && !network.isConstantUsedAsInteger(key);
             boolean keptAsRealConstant = obj instanceof RealConstant && (realConstants.containsKey(key) || constants.containsKey(key));
             boolean keptAsVariable = obj instanceof Variable && variables.containsKey(key);
             boolean keptAsColorType = obj instanceof ColorType && colorTypes.containsKey(key);
@@ -198,7 +201,7 @@ public class ConstantsParser {
             if (!canBeRemoved) {
                 String message = "Could not ";
                 String title = "Could not ";
-                if (keptAsColorType || keptAsVariable) {
+                if (keptAsColorType || keptAsVariable || becomesReal) {
                     message += "modify ";
                     title += "modify constant";
                 } else {
@@ -225,6 +228,8 @@ public class ConstantsParser {
                     }
                     message += " for the following reasons:  \n\n";
                     message += String.join("\n", reasons);
+                } else if (becomesReal) {
+                    message += " because it is used in a time interval, an invariant or a weight, which must be integers";
                 } else {
                     message += " because it is in use";
                 }
@@ -233,6 +238,14 @@ public class ConstantsParser {
 
                 return false;
             }
+        }
+
+        List<String> invalidUses = network.findInvalidConstantUses(constants);
+        if (!invalidUses.isEmpty()) {
+            JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
+                "Could not change the constants for the following reasons:  \n\n" + String.join("\n", invalidUses),
+                "Could not modify constant", JOptionPane.WARNING_MESSAGE);
+            return false;
         }
 
         for (ColorType[] update : colorTypeUpdates) {

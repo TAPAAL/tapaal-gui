@@ -380,6 +380,164 @@ public class TimedArcPetriNetNetwork {
 		buildConstraints();
 	}
 
+	/**
+	 * Whether the constant is used in a time interval, an invariant or a weight. These only allow integers,
+	 * unlike distribution parameters, which can also be real constants.
+	 */
+	public boolean isConstantUsedAsInteger(String name) {
+		for (TimedArcPetriNet tapn : allTemplates()) {
+			for (TimedPlace place : tapn.places()) {
+				if (isConstant(name, place.invariant().upperBound())) return true;
+				for (ColoredTimeInvariant cti : place.getCtiList()) {
+					if (isConstant(name, cti.upperBound())) return true;
+				}
+			}
+
+			for (TimedTransition transition : tapn.transitions()) {
+				if (transition.getWeight() instanceof ConstantProbability probability && probability.constant().name().equals(name)) return true;
+			}
+
+			for (TimedInputArc arc : tapn.inputArcs()) {
+				if (isConstantInIntervals(name, arc.interval(), arc.getColorTimeIntervals()) || isConstant(name, arc.getWeight())) return true;
+			}
+
+			for (TransportArc arc : tapn.transportArcs()) {
+				if (isConstantInIntervals(name, arc.interval(), arc.getColorTimeIntervals()) || isConstant(name, arc.getWeight())) return true;
+			}
+
+			for (TimedInhibitorArc arc : tapn.inhibitorArcs()) {
+				if (isConstant(name, arc.getWeight())) return true;
+			}
+
+			for (TimedOutputArc arc : tapn.outputArcs()) {
+				if (isConstant(name, arc.getWeight())) return true;
+			}
+		}
+
+		return false;
+	}
+
+	private boolean isConstantInIntervals(String name, TimeInterval interval, List<ColoredTimeInterval> coloredIntervals) {
+		if (isConstant(name, interval.lowerBound()) || isConstant(name, interval.upperBound())) return true;
+		if (coloredIntervals == null) return false;
+		for (ColoredTimeInterval cti : coloredIntervals) {
+			if (isConstant(name, cti.lowerBound()) || isConstant(name, cti.upperBound())) return true;
+		}
+		return false;
+	}
+
+	private boolean isConstant(String name, Bound bound) {
+		return bound instanceof ConstantBound constantBound && constantBound.name().equals(name);
+	}
+
+	private boolean isConstant(String name, Weight weight) {
+		return weight instanceof ConstantWeight constantWeight && constantWeight.constant().name().equals(name);
+	}
+
+	/**
+	 * Checks the values of all the given constants together, without changing the net.
+	 * Uses whose constants all keep their values are skipped, so that a problem that is already
+	 * in the net does not block other edits.
+	 *
+	 * @param newConstants the constants by name, as they would be after an edit
+	 * @return the time intervals and invariants that would be empty and the arc weights that would be 0
+	 */
+	public List<String> findInvalidConstantUses(Map<String, Constant> newConstants) {
+		// A set, since shared places are part of several components
+		Set<String> problems = new LinkedHashSet<>();
+		for (TimedArcPetriNet tapn : allTemplates()) {
+			for (TimedPlace place : tapn.places()) {
+				checkInvariant(place.invariant(), place, newConstants, problems);
+				for (ColoredTimeInvariant cti : place.getCtiList()) {
+					checkInvariant(cti, place, newConstants, problems);
+				}
+			}
+
+			for (TimedInputArc arc : tapn.inputArcs()) {
+				checkIntervals(arc.interval(), arc.getColorTimeIntervals(), "arc " + arc.fromTo(), newConstants, problems);
+				checkWeight(arc.getWeight(), "arc " + arc.fromTo(), newConstants, problems);
+			}
+
+			for (TransportArc arc : tapn.transportArcs()) {
+				checkIntervals(arc.interval(), arc.getColorTimeIntervals(), "transport arc " + arc.fromTo(), newConstants, problems);
+				checkWeight(arc.getWeight(), "transport arc " + arc.fromTo(), newConstants, problems);
+			}
+
+			for (TimedInhibitorArc arc : tapn.inhibitorArcs()) {
+				checkWeight(arc.getWeight(), "inhibitor arc " + arc.fromTo(), newConstants, problems);
+			}
+
+			for (TimedOutputArc arc : tapn.outputArcs()) {
+				checkWeight(arc.getWeight(), "arc from " + arc.source().name() + " to " + arc.destination().name(), newConstants, problems);
+			}
+		}
+
+		return new ArrayList<>(problems);
+	}
+
+	private void checkInvariant(TimeInvariant invariant, TimedPlace place, Map<String, Constant> newConstants, Set<String> problems) {
+		if (invariant.isUpperNonstrict() || !(invariant.upperBound() instanceof ConstantBound bound)) return;
+		Constant constant = newConstants.get(bound.name());
+		if (constant != null && changesValue(bound, newConstants) && Collections.min(constant.values()) < 1) {
+			problems.add("The invariant < " + bound.name() + " of place " + place.name() + " would become < 0");
+		}
+	}
+
+	private void checkIntervals(TimeInterval interval, List<ColoredTimeInterval> coloredIntervals, String arc, Map<String, Constant> newConstants, Set<String> problems) {
+		checkInterval(interval, arc, newConstants, problems);
+		if (coloredIntervals == null) return;
+		for (ColoredTimeInterval cti : coloredIntervals) {
+			checkInterval(cti, arc, newConstants, problems);
+		}
+	}
+
+	private void checkInterval(TimeInterval interval, String arc, Map<String, Constant> newConstants, Set<String> problems) {
+		Bound lower = interval.lowerBound();
+		Bound upper = interval.upperBound();
+		if (upper instanceof Bound.InfBound) return;
+		if (!changesValue(lower, newConstants) && !changesValue(upper, newConstants)) return;
+		if (lower.equals(upper)) return; // The same constant twice, such as [k,k]
+
+		// With several values, every combination has to be valid
+		Integer lowerValue = boundValue(lower, newConstants, true);
+		Integer upperValue = boundValue(upper, newConstants, false);
+		if (lowerValue == null || upperValue == null) return;
+
+		boolean canBeEqual = interval.isLowerBoundNonStrict() && interval.isUpperBoundNonStrict();
+		if (lowerValue > upperValue || (lowerValue.equals(upperValue) && !canBeEqual)) {
+			String open = interval.isLowerBoundNonStrict() ? "[" : "(";
+			String close = interval.isUpperBoundNonStrict() ? "]" : ")";
+			problems.add("The time interval " + open + lower + "," + upper + close + " on " + arc
+				+ " would become " + open + lowerValue + "," + upperValue + close + ", which is empty");
+		}
+	}
+
+	private boolean changesValue(Bound bound, Map<String, Constant> newConstants) {
+		return bound instanceof ConstantBound constantBound && changesValue(constantBound.constant(), newConstants);
+	}
+
+	private boolean changesValue(Constant constant, Map<String, Constant> newConstants) {
+		Constant oldConstant = constants.getConstantByName(constant.name());
+		Constant newConstant = newConstants.get(constant.name());
+		return newConstant != null && (oldConstant == null || !oldConstant.values().equals(newConstant.values()));
+	}
+
+	/** The largest or smallest value the bound would have, or null if its constant is not among the new ones. */
+	private Integer boundValue(Bound bound, Map<String, Constant> newConstants, boolean largest) {
+		if (!(bound instanceof ConstantBound constantBound)) return bound.value();
+		Constant constant = newConstants.get(constantBound.name());
+		if (constant == null) return null;
+		return largest ? Collections.max(constant.values()) : Collections.min(constant.values());
+	}
+
+	private void checkWeight(Weight weight, String arc, Map<String, Constant> newConstants, Set<String> problems) {
+		if (!(weight instanceof ConstantWeight constantWeight)) return;
+		Constant constant = newConstants.get(constantWeight.constant().name());
+		if (constant != null && changesValue(constant, newConstants) && Collections.min(constant.values()) < 1) {
+			problems.add("The weight " + constant.name() + " on " + arc + " would become 0");
+		}
+	}
+
 	private void updateBound(String oldName, Constant newConstant, Bound bound) {
 		if (bound instanceof ConstantBound) {
 			ConstantBound cb = (ConstantBound) bound;
@@ -1150,6 +1308,14 @@ public class TimedArcPetriNetNetwork {
                 arc.getExpression().getVariables(variables);
                 if (variables.contains(variable)) {
                     messages.add("Variable contained on output arc " + arc);
+                }
+            }
+            for (TimedInhibitorArc arc : tapn.inhibitorArcs()) {
+                if (arc.getArcExpression() == null) continue;
+                Set<Variable> variables = new HashSet<>();
+                arc.getArcExpression().getVariables(variables);
+                if (variables.contains(variable)) {
+                    messages.add("Variable contained on inhibitor arc " + arc.fromTo());
                 }
             }
             for (TransportArc arc : tapn.transportArcs()) {
