@@ -1010,10 +1010,6 @@ public class Animator {
     // TODO: Clean up this method
     private void fireTransition(TimedTransition transition) {
 
-        if(!clearStepsForward()){
-            return;
-        }
-
         Tuple<NetworkMarking, List<TimedToken>> next = null;
         List<TimedToken> tokensToConsume = null;
         try{
@@ -1052,6 +1048,11 @@ public class Animator {
                     }
                 }
             }
+        }
+
+        // Only now is the transition sure to fire: if it is cancelled or fails above, the steps forward and the trace stay
+        if(!clearStepsForward()){
+            return;
         }
 
         addMarking(new TAPNNetworkTimedTransitionStep(transition, next.value2()), next.value1());
