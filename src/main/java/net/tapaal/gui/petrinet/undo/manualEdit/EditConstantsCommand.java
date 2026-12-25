@@ -23,12 +23,7 @@ public class EditConstantsCommand implements Command {
 
     @Override
     public void undo() {
-        network.getConstantStore().clear();
-        network.setConstants(oldState.getConstants());
-        network.setRealConstants(oldState.getRealConstants());
-        network.setColorTypes(oldState.getColorTypes());
-        network.setVariables(oldState.getVariables());
-        network.rebindConstantRefs();
+        oldState.restore(network, newState);
         TAPAALGUI.getCurrentTab().updateConstantsList();
         colorTypesListModel.updateName();
         variablesListModel.updateName();
@@ -36,12 +31,7 @@ public class EditConstantsCommand implements Command {
 
     @Override
     public void redo() {
-        network.getConstantStore().clear();
-        network.setConstants(newState.getConstants());
-        network.setRealConstants(newState.getRealConstants());
-        network.setColorTypes(newState.getColorTypes());
-        network.setVariables(newState.getVariables());
-        network.rebindConstantRefs();
+        newState.restore(network, oldState);
         TAPAALGUI.getCurrentTab().updateConstantsList();
         colorTypesListModel.updateName();
         variablesListModel.updateName();

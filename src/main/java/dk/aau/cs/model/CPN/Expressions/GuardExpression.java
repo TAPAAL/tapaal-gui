@@ -29,6 +29,37 @@ public abstract class GuardExpression extends Expression {
     @Override
     public abstract GuardExpression copy();
 
+    /** A copy that shares no parts with this guard. Unlike {@link #copy()}, it is not affected by {@code replace} on this guard. */
+    public GuardExpression deepCopy() {
+        GuardExpression result;
+        if (this instanceof AndExpression and) {
+            var copy = new AndExpression(and.getLeftExpression().deepCopy(), and.getRightExpression().deepCopy());
+            copy.setSimpleProperty(and.isSimpleProperty());
+            result = copy;
+        } else if (this instanceof OrExpression or) {
+            var copy = new OrExpression(or.getLeftExpression().deepCopy(), or.getRightExpression().deepCopy());
+            copy.setSimpleProperty(or.isSimpleProperty());
+            result = copy;
+        } else if (this instanceof NotExpression not) {
+            result = new NotExpression(not.getExpression().deepCopy());
+        } else if (this instanceof LeftRightGuardExpression comparison) {
+            var left = comparison.getLeftExpression().deepCopy();
+            var right = comparison.getRightExpression().deepCopy();
+            if (this instanceof EqualityExpression) result = new EqualityExpression(left, right);
+            else if (this instanceof InequalityExpression) result = new InequalityExpression(left, right);
+            else if (this instanceof LessThanExpression) result = new LessThanExpression(left, right);
+            else if (this instanceof LessThanEqExpression) result = new LessThanEqExpression(left, right);
+            else if (this instanceof GreaterThanExpression) result = new GreaterThanExpression(left, right);
+            else if (this instanceof GreaterThanEqExpression) result = new GreaterThanEqExpression(left, right);
+            else throw new IllegalStateException("Unknown comparison " + getClass());
+        } else {
+            result = copy();
+        }
+
+        result.setColorType(colorType);
+        return result;
+    }
+
     @Override
     public abstract Expression findFirstPlaceHolder();
 

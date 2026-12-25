@@ -154,6 +154,23 @@ public class ProductType extends ColorType {
         return true;
     }
 
+    @Override
+    public ProductType copy() {
+        ProductType copy = new ProductType(name);
+        constituents.forEach(copy::addType);
+        return copy;
+    }
+
+    /** Whether both types consist of types with the same names in the same order. */
+    public boolean hasSameConstituentNames(ProductType other) {
+        if (constituents.size() != other.constituents.size()) return false;
+
+        for (int i = 0; i < constituents.size(); ++i) {
+            if (!constituents.get(i).getName().equals(other.constituents.get(i).getName())) return false;
+        }
+        return true;
+    }
+
     public Color getColor(Vector<Color> colors) {
         Color result = colorCache.get(colors);
         if (result == null) {

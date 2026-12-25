@@ -128,6 +128,8 @@ public class ConstantsParser {
 
             if (keptAsConstant || keptAsRealConstant) continue;
 
+            boolean removesUsedColor = false;
+
             if (keptAsVariable) {
                 // An unused variable can be changed freely; a used one must keep its color type
                 if (canBeRemoved) continue;
@@ -144,8 +146,8 @@ public class ConstantsParser {
                     ProductType pct = (ProductType)ct;
                     ProductType newPct = (ProductType)newCt;
 
-                    boolean isSimiliar = pct.getProductColorTypes().size() == newPct.getProductColorTypes().size() && pct.containsTypes(newPct.getColorTypes());
-                    if (isSimiliar) {
+                    // Tokens, arcs and guards depend on the order of the constituents
+                    if (pct.hasSameConstituentNames(newPct)) {
                         colorTypeUpdates.add(new ColorType[] { pct, newPct });
                         continue;
                     }
@@ -163,12 +165,14 @@ public class ConstantsParser {
                     }
 
                     messages.put(key, colorMessages);
+                    removesUsedColor = true;
+                    canBeRemoved = false;
                 }
                 // Switching between a product type and a simple type is treated as a replacement
             }
 
             // If the object is a ColorType, check if all dependent variables are being removed
-            if (obj instanceof ColorType) {
+            if (obj instanceof ColorType && !removesUsedColor) {
                 ColorType ct = (ColorType)obj;
                 boolean allDependentVariablesBeingRemoved = true;
                 for (Variable v : network.variables()) {
@@ -182,14 +186,11 @@ public class ConstantsParser {
                 
                 if (allDependentVariablesBeingRemoved) {
                     boolean isUsedInPlace = false;
-                    for (TimedArcPetriNet tapn : network.allTemplates()) {
-                        for (TimedPlace place : tapn.places()) {
-                            if (place.getColorType().getName().equals(ct.getName())) {
-                                isUsedInPlace = true;
-                                break;
-                            }
+                    for (TimedPlace place : network.allPlaces()) {
+                        if (place.getColorType().getName().equals(ct.getName())) {
+                            isUsedInPlace = true;
+                            break;
                         }
-                        if (isUsedInPlace) break;
                     }
 
                     if (!isUsedInPlace) {
@@ -350,47 +351,52 @@ public class ConstantsParser {
     }
 
     private static void updateColorTypes(ColorType ct, ColorType newCt) {
-        for (TimedArcPetriNet tapn : network.allTemplates()) {
-            for (TimedPlace place : tapn.places()) {
-                if (place.getColorType().equals(ct)) {
-                    if (place.getTokensAsExpression() != null) {
-                        place.setTokenExpression(place.getTokensAsExpression().getExprConverted(ct, newCt));
-                    }
-
-                    List<TimedToken> oldTokens = new ArrayList<TimedToken>(place.tokens());
-                    place.setColorType(newCt);
-                    for (TimedToken token : oldTokens) {
-                        if (token.getColor() != null && newCt.contains(token.getColor())) {
-                            place.addToken(new TimedToken(place, token.age(), getNewColor(token.getColor(), newCt)));
-                        }
-                    }
+        for (TimedPlace place : network.allPlaces()) {
+            if (place.getColorType().equals(ct)) {
+                if (place.getTokensAsExpression() != null) {
+                    place.setTokenExpression(place.getTokensAsExpression().getExprConverted(ct, newCt));
                 }
 
-                ArcExpression expression = place.getExprWithNewColorType(newCt);
-                if (expression != place.getTokensAsExpression()) {
-                    ColorMultiset cm = expression.eval(network.getContext());
-                    if (cm != null) {
-                        List<TimedToken> tokensToAdd = new ArrayList<TimedToken>(place.tokens());
-                        for (TimedToken token : cm.getTokens(place)) {
-                            tapn.marking().remove(token);
-                        }
-
-                        place.updateTokens(tokensToAdd, expression);
+                List<TimedToken> oldTokens = new ArrayList<TimedToken>(place.tokens());
+                network.marking().removePlaceFromMarking(place);
+                place.setColorType(newCt);
+                for (TimedToken token : oldTokens) {
+                    if (token.getColor() != null && newCt.contains(token.getColor())) {
+                        place.addToken(new TimedToken(place, token.age(), getNewColor(token.getColor(), newCt)));
                     }
                 }
-
-                List<ColoredTimeInvariant> invariantsToAdd = new ArrayList<ColoredTimeInvariant>();
-                for (ColoredTimeInvariant invariant : place.getCtiList()) {
-                    if (ct.contains(invariant.getColor())) {
-                        invariantsToAdd.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), getNewColor(invariant.getColor(), newCt)));
-                    } else {
-                        invariantsToAdd.add(invariant);
-                    }
-                }
-
-                place.setCtiList(invariantsToAdd);
             }
 
+            ArcExpression expression = place.getExprWithNewColorType(newCt);
+            if (expression != place.getTokensAsExpression()) {
+                ColorMultiset cm = expression.eval(network.getContext());
+                if (cm != null) {
+                    List<TimedToken> tokensToAdd = new ArrayList<TimedToken>(place.tokens());
+                    for (TimedToken token : cm.getTokens(place)) {
+                        network.marking().remove(token);
+                    }
+
+                    place.updateTokens(tokensToAdd, expression);
+                }
+            }
+
+            // The colors of the invariants belong to the type of the place. Other types can contain them too,
+            // such as a product type of it or an overlapping integer range.
+            if (!place.getColorType().getName().equals(ct.getName())) continue;
+
+            List<ColoredTimeInvariant> invariantsToAdd = new ArrayList<ColoredTimeInvariant>();
+            for (ColoredTimeInvariant invariant : place.getCtiList()) {
+                if (ct.contains(invariant.getColor())) {
+                    invariantsToAdd.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), getNewColor(invariant.getColor(), newCt)));
+                } else {
+                    invariantsToAdd.add(invariant);
+                }
+            }
+
+            place.setCtiList(invariantsToAdd);
+        }
+
+        for (TimedArcPetriNet tapn : network.allTemplates()) {
             for (TimedInputArc arc : tapn.inputArcs()) {
                 if (arc.getArcExpression() != null) {
                     arc.setExpression(arc.getArcExpression().getExprWithNewColorType(newCt));

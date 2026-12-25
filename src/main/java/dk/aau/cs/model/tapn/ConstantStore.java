@@ -48,11 +48,11 @@ public class ConstantStore {
 			c.setIsUsed(false);
 		}
 
-		for (TimedArcPetriNet tapn : model.allTemplates()) {
-			for (TimedPlace place : tapn.places()) {
-				buildConstraints(place);
-			}
+		for (TimedPlace place : model.allPlaces()) {
+			buildConstraints(place);
+		}
 
+		for (TimedArcPetriNet tapn : model.allTemplates()) {
             for (TimedTransition transition : tapn.transitions()) {
                 buildConstraints(transition);
             }
@@ -75,6 +75,10 @@ public class ConstantStore {
 		}
 
 		for (SharedTransition sharedTransition : model.sharedTransitions()) {
+			if (sharedTransition.getWeight() instanceof ConstantProbability probability) {
+				probability.constant().setIsUsed(true);
+			}
+
 			if (sharedTransition.getDistribution() != null) {
 				for (SMCParameterConstant constant : sharedTransition.getDistribution().getParamRefs().values()) {
 					constant.setIsUsed(true);

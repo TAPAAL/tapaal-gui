@@ -229,6 +229,16 @@ public class TimedArcPetriNetNetwork {
 		return false;
 	}
 
+	/** The places of all components and the shared places, also those not used in any component. Each place occurs once. */
+	public Collection<TimedPlace> allPlaces() {
+		Set<TimedPlace> places = new LinkedHashSet<>();
+		for (TimedArcPetriNet tapn : tapns) {
+			places.addAll(tapn.places());
+		}
+		places.addAll(sharedPlaces);
+		return places;
+	}
+
 	public NetworkMarking marking() {
 		return currentMarking;
 	}
@@ -316,11 +326,15 @@ public class TimedArcPetriNetNetwork {
 	public void updateGuardsAndWeightsWithNewConstant(String oldName, Constant newConstant) {
 		updateDistributionsWithNewConstant(oldName, newConstant);
 
-		for (TimedArcPetriNet tapn : allTemplates()) {
-			for (TimedPlace place : tapn.places()) {
-				updatePlaceInvariant(oldName, newConstant, place);
-			}
+		for (TimedPlace place : allPlaces()) {
+			updatePlaceInvariant(oldName, newConstant, place);
+		}
 
+		for (SharedTransition transition : sharedTransitions) {
+			updateProbability(oldName, newConstant, transition.getWeight());
+		}
+
+		for (TimedArcPetriNet tapn : allTemplates()) {
             for (TimedTransition transition : tapn.transitions()) {
                 updateProbability(oldName, newConstant, transition.getWeight());
             }
@@ -385,16 +399,20 @@ public class TimedArcPetriNetNetwork {
 	 * unlike distribution parameters, which can also be real constants.
 	 */
 	public boolean isConstantUsedAsInteger(String name) {
-		for (TimedArcPetriNet tapn : allTemplates()) {
-			for (TimedPlace place : tapn.places()) {
-				if (isConstant(name, place.invariant().upperBound())) return true;
-				for (ColoredTimeInvariant cti : place.getCtiList()) {
-					if (isConstant(name, cti.upperBound())) return true;
-				}
+		for (TimedPlace place : allPlaces()) {
+			if (isConstant(name, place.invariant().upperBound())) return true;
+			for (ColoredTimeInvariant cti : place.getCtiList()) {
+				if (isConstant(name, cti.upperBound())) return true;
 			}
+		}
 
+		for (SharedTransition transition : sharedTransitions) {
+			if (isConstant(name, transition.getWeight())) return true;
+		}
+
+		for (TimedArcPetriNet tapn : allTemplates()) {
 			for (TimedTransition transition : tapn.transitions()) {
-				if (transition.getWeight() instanceof ConstantProbability probability && probability.constant().name().equals(name)) return true;
+				if (isConstant(name, transition.getWeight())) return true;
 			}
 
 			for (TimedInputArc arc : tapn.inputArcs()) {
@@ -430,6 +448,10 @@ public class TimedArcPetriNetNetwork {
 		return bound instanceof ConstantBound constantBound && constantBound.name().equals(name);
 	}
 
+	private boolean isConstant(String name, Probability probability) {
+		return probability instanceof ConstantProbability constantProbability && constantProbability.constant().name().equals(name);
+	}
+
 	private boolean isConstant(String name, Weight weight) {
 		return weight instanceof ConstantWeight constantWeight && constantWeight.constant().name().equals(name);
 	}
@@ -443,16 +465,15 @@ public class TimedArcPetriNetNetwork {
 	 * @return the time intervals and invariants that would be empty and the arc weights that would be 0
 	 */
 	public List<String> findInvalidConstantUses(Map<String, Constant> newConstants) {
-		// A set, since shared places are part of several components
 		Set<String> problems = new LinkedHashSet<>();
-		for (TimedArcPetriNet tapn : allTemplates()) {
-			for (TimedPlace place : tapn.places()) {
-				checkInvariant(place.invariant(), place, newConstants, problems);
-				for (ColoredTimeInvariant cti : place.getCtiList()) {
-					checkInvariant(cti, place, newConstants, problems);
-				}
+		for (TimedPlace place : allPlaces()) {
+			checkInvariant(place.invariant(), place, newConstants, problems);
+			for (ColoredTimeInvariant cti : place.getCtiList()) {
+				checkInvariant(cti, place, newConstants, problems);
 			}
+		}
 
+		for (TimedArcPetriNet tapn : allTemplates()) {
 			for (TimedInputArc arc : tapn.inputArcs()) {
 				checkIntervals(arc.interval(), arc.getColorTimeIntervals(), "arc " + arc.fromTo(), newConstants, problems);
 				checkWeight(arc.getWeight(), "arc " + arc.fromTo(), newConstants, problems);
@@ -1193,12 +1214,12 @@ public class TimedArcPetriNetNetwork {
     public boolean canColorTypeBeRemoved(ColorType colorType, List<String> messages){
 	    isColorTypeUsedInProduct(colorType, messages);
         isColorTypeUsedInVariable(colorType, messages);
-	    for(TimedArcPetriNet tapn : allTemplates()){
-            for(TimedPlace p : tapn.places()){
-                if(p.getColorType().equals(colorType)){
-                    messages.add("Color type " + p.getColorType().getName() + " is used in place " + p.name() + " \n");
-                }
+        for(TimedPlace p : allPlaces()){
+            if(p.getColorType().equals(colorType)){
+                messages.add("Color type " + p.getColorType().getName() + " is used in place " + p.name() + " \n");
             }
+        }
+	    for(TimedArcPetriNet tapn : allTemplates()){
             for(TimedTransition t : tapn.transitions()){
                 for(Color c : colorType.getColors()){
                     if(t.getGuard() != null && t.getGuard().containsColor(c)){
@@ -1219,20 +1240,20 @@ public class TimedArcPetriNetNetwork {
     }
 
     public boolean canColorBeRemoved(Color color, List<String> messages) {
-        for (TimedArcPetriNet tapn : allTemplates()) {
-            for (TimedPlace p : tapn.places()) {
-                if (p.getTokensAsExpression() != null && 
-                    p.getTokensAsExpression().containsColor(color)) {
-                    messages.add(color.getName() + " is used in a token in place " + p.name() + " \n");
-                }
-                
-                for (ColoredTimeInvariant invariant : p.getCtiList()) {
-                    if (invariant.getColor().equals(color)) {
-                        messages.add(color.getName() + " is used in an invariant in place " + p.name() + " \n");
-                    }
-                }
+        for (TimedPlace p : allPlaces()) {
+            if (p.getTokensAsExpression() != null &&
+                p.getTokensAsExpression().containsColor(color)) {
+                messages.add(color.getName() + " is used in a token in place " + p.name() + " \n");
             }
 
+            for (ColoredTimeInvariant invariant : p.getCtiList()) {
+                if (usesColor(invariant.getColor(), p.getColorType(), color)) {
+                    messages.add(color.getName() + " is used in an invariant in place " + p.name() + " \n");
+                }
+            }
+        }
+
+        for (TimedArcPetriNet tapn : allTemplates()) {
             for (TimedTransition t : tapn.transitions()) {
                 if (t.getGuard() != null && t.getGuard().containsColor(color)) {
                     messages.add(color.getName() + " of color type is used in transition " + t.name() + "\n");
@@ -1269,6 +1290,21 @@ public class TimedArcPetriNetNetwork {
         }
 
         return messages.isEmpty();
+    }
+
+    // The type is given separately, since the elements of a tuple in a loaded invariant have the product type
+    private static boolean usesColor(Color used, ColorType type, Color color) {
+        if (used.getTuple() == null) {
+            return used.getName().equals(color.getName()) && type.getName().equals(color.getColorType().getName());
+        }
+
+        if (!(type instanceof ProductType)) return false;
+
+        List<ColorType> constituents = ((ProductType) type).getConstituents();
+        for (int i = 0; i < Math.min(constituents.size(), used.getTuple().size()); ++i) {
+            if (usesColor(used.getTuple().get(i), constituents.get(i), color)) return true;
+        }
+        return false;
     }
 
     private void isColorTypeUsedInProduct(ColorType colorType, List<String> messages) {
