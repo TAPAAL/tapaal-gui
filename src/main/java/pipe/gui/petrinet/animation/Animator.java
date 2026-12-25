@@ -132,9 +132,10 @@ public class Animator {
     }
 
     public void setTrace(TAPNNetworkTrace trace, Map<String, TAPNNetworkTrace> traceMap) {
+        setTrace(trace, 0);
+        // Entering simulation mode resets the trace list, so store it afterwards
         this.traceMap = traceMap;
         editedTraceName = null;
-        setTrace(trace, 0);
         tab.getAnimationController().updateTraceBox(traceMap);
     }
 
