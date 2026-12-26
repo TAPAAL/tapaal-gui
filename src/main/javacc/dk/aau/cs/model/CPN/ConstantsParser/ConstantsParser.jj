@@ -171,20 +171,21 @@ public class ConstantsParser {
                 // Switching between a product type and a simple type is treated as a replacement
             }
 
-            // If the object is a ColorType, check if all dependent variables are being removed
+            // If the object is a ColorType, check if all dependent variables are being removed or get another type
             if (obj instanceof ColorType && !removesUsedColor) {
                 ColorType ct = (ColorType)obj;
-                boolean allDependentVariablesBeingRemoved = true;
+                boolean isUsedByVariable = false;
                 for (Variable v : network.variables()) {
                     if (v.getColorType().equals(ct)) {
-                        if (variables.containsKey(v.getName())) {
-                            allDependentVariablesBeingRemoved = false;
+                        Variable newVariable = variables.get(v.getName());
+                        if (newVariable != null && newVariable.getColorType().getName().equals(ct.getName())) {
+                            isUsedByVariable = true;
                             break;
                         }
                     }
                 }
-                
-                if (allDependentVariablesBeingRemoved) {
+
+                if (!isUsedByVariable) {
                     boolean isUsedInPlace = false;
                     for (TimedPlace place : network.allPlaces()) {
                         if (place.getColorType().getName().equals(ct.getName())) {
@@ -193,7 +194,7 @@ public class ConstantsParser {
                         }
                     }
 
-                    if (!isUsedInPlace) {
+                    if (!isUsedInPlace && !isUsedInGuard(ct)) {
                         continue;
                     }
                 }
@@ -263,6 +264,18 @@ public class ConstantsParser {
         network.rebindConstantRefs();
 
         return true;
+    }
+
+    private static boolean isUsedInGuard(ColorType ct) {
+        for (TimedArcPetriNet tapn : network.allTemplates()) {
+            for (TimedTransition transition : tapn.transitions()) {
+                if (transition.getGuard() == null) continue;
+                for (Color color : ct.getColors()) {
+                    if (transition.getGuard().containsColor(color)) return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

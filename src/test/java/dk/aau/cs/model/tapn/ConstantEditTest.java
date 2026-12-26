@@ -363,6 +363,25 @@ public class ConstantEditTest {
         assertEquals("D", unused.getColorType().getName());
     }
 
+    @Test
+    public void colorTypeCanBeRemovedWhenItsVariableGetsAnotherType() throws Exception {
+        assertTrue(ConstantsParser.parse(COLORS + "var unused in C;", network, true));
+        Variable unused = network.getVariableByName("unused");
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse("type D is [a, b]; var unused in D;", network, true));
+        NetworkState after = new NetworkState(network);
+        assertNull(network.getColorTypeByName("C"));
+        assertSame(unused, network.getVariableByName("unused"));
+        assertSame(network.getColorTypeByName("D"), unused.getColorType());
+
+        before.restore(network, after);
+        assertSame(network.getColorTypeByName("C"), unused.getColorType());
+        after.restore(network, before);
+        assertNull(network.getColorTypeByName("C"));
+        assertSame(network.getColorTypeByName("D"), unused.getColorType());
+    }
+
     private void checkUndoAndRedo(TimedPlace place) throws Exception {
         ColorType oldType = network.getColorTypeByName("C");
         ArcExpression oldExpression = place.getTokensAsExpression();
