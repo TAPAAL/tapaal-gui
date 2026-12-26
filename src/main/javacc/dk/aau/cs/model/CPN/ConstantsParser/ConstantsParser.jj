@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.function.BiConsumer;
 
 import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColorType;
@@ -57,6 +58,20 @@ public class ConstantsParser {
     }
 
     public static boolean parse(String constantsToParse, TimedArcPetriNetNetwork network, boolean isColored) throws ParseException, TokenMgrError {
+        return parse(constantsToParse, network, isColored, new BiConsumer<String, String>() {
+            public void accept(String title, String message) {
+                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), message, title, JOptionPane.WARNING_MESSAGE);
+            }
+        });
+    }
+
+    /**
+     * Replaces the declarations of the network.
+     *
+     * @param showWarning gets the title and the message if the new declarations are refused
+     * @return false if they are refused, in which case the network is unchanged
+     */
+    public static boolean parse(String constantsToParse, TimedArcPetriNetNetwork network, boolean isColored, BiConsumer<String, String> showWarning) throws ParseException, TokenMgrError {
         ConstantsParser.network = network;
         ConstantsParser.colored = isColored;
         ConstantsParser parser = new ConstantsParser(new StringReader(constantsToParse));
@@ -93,10 +108,9 @@ public class ConstantsParser {
         }
 
         for (ColorType ct : network.colorTypes()) {
-            List<String> messagesList = new ArrayList<String>();
             constantsMap.put(ct.getName(), ct);
-            canBeRemovedBitMap.put(ct.getName(), network.canColorTypeBeRemoved(ct, messagesList));
-            messages.put(ct.getName(), messagesList);
+            // Checked below, against the new declarations
+            canBeRemovedBitMap.put(ct.getName(), true);
         }
 
         for (Variable v : network.variables()) {
@@ -171,33 +185,27 @@ public class ConstantsParser {
                 // Switching between a product type and a simple type is treated as a replacement
             }
 
-            // If the object is a ColorType, check if all dependent variables are being removed or get another type
+            // Whether a color type is still used depends on the new types of its variables. An unused variable
+            // does not count, since it can get any type
             if (obj instanceof ColorType && !removesUsedColor) {
                 ColorType ct = (ColorType)obj;
-                boolean isUsedByVariable = false;
+                List<String> reasons = new ArrayList<String>();
                 for (Variable v : network.variables()) {
-                    if (v.getColorType().equals(ct)) {
-                        Variable newVariable = variables.get(v.getName());
-                        if (newVariable != null && newVariable.getColorType().getName().equals(ct.getName())) {
-                            isUsedByVariable = true;
-                            break;
-                        }
+                    if (canBeRemovedBitMap.get(v.getName())) continue;
+
+                    // Only possible if the type is declared again with other constituents or as another kind:
+                    // a variable cannot have a removed type
+                    Variable newVariable = variables.get(v.getName());
+                    if (v.getColorType().equals(ct) && newVariable != null && newVariable.getColorType().getName().equals(key)) {
+                        reasons.add("Color type " + key + " is used in variable " + v.getName());
                     }
                 }
+                network.findColorTypeUses(ct, reasons);
 
-                if (!isUsedByVariable) {
-                    boolean isUsedInPlace = false;
-                    for (TimedPlace place : network.allPlaces()) {
-                        if (place.getColorType().getName().equals(ct.getName())) {
-                            isUsedInPlace = true;
-                            break;
-                        }
-                    }
+                if (reasons.isEmpty()) continue;
 
-                    if (!isUsedInPlace && !isUsedInGuard(ct)) {
-                        continue;
-                    }
-                }
+                messages.put(key, reasons);
+                canBeRemoved = false;
             }
 
             if (!canBeRemoved) {
@@ -236,7 +244,7 @@ public class ConstantsParser {
                     message += " because it is in use";
                 }
 
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), message, title, JOptionPane.WARNING_MESSAGE);
+                showWarning.accept(title, message);
 
                 return false;
             }
@@ -244,9 +252,8 @@ public class ConstantsParser {
 
         List<String> invalidUses = network.findInvalidConstantUses(constants);
         if (!invalidUses.isEmpty()) {
-            JOptionPane.showMessageDialog(TAPAALGUI.getApp(),
-                "Could not change the constants for the following reasons:  \n\n" + String.join("\n", invalidUses),
-                "Could not modify constant", JOptionPane.WARNING_MESSAGE);
+            showWarning.accept("Could not modify constant",
+                "Could not change the constants for the following reasons:  \n\n" + String.join("\n", invalidUses));
             return false;
         }
 
@@ -264,18 +271,6 @@ public class ConstantsParser {
         network.rebindConstantRefs();
 
         return true;
-    }
-
-    private static boolean isUsedInGuard(ColorType ct) {
-        for (TimedArcPetriNet tapn : network.allTemplates()) {
-            for (TimedTransition transition : tapn.transitions()) {
-                if (transition.getGuard() == null) continue;
-                for (Color color : ct.getColors()) {
-                    if (transition.getGuard().containsColor(color)) return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**

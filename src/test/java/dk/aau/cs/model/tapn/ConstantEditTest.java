@@ -382,6 +382,98 @@ public class ConstantEditTest {
         assertSame(network.getColorTypeByName("D"), unused.getColorType());
     }
 
+    /** Checks that the edit is refused and changes nothing, and returns the message without its first line. */
+    private String refusal(String declarations) throws Exception {
+        List<Object> before = declarations();
+        List<String> warnings = new ArrayList<>();
+        assertFalse(ConstantsParser.parse(declarations, network, true, (title, message) -> warnings.add(message)));
+        assertEquals(before, declarations());
+        assertEquals(1, warnings.size());
+        return warnings.get(0).substring(warnings.get(0).indexOf("\n\n") + 2);
+    }
+
+    private List<Object> declarations() {
+        List<Object> result = new ArrayList<>(network.colorTypes());
+        for (Variable variable : network.variables()) result.add(variable.getName() + " in " + variable.getColorType().getName());
+        for (Constant constant : network.constants()) result.add(constant.toString());
+        return result;
+    }
+
+    private static final String C_REMOVED = "type D is [a, b]; ";
+
+    @Test
+    public void colorTypeInGuardCannotBeRemoved() throws Exception {
+        assertTrue(ConstantsParser.parse(COLORS + "var x in C;", network, true));
+        ColorType type = network.getColorTypeByName("C");
+        transition.setGuard(new EqualityExpression(new UserOperatorExpression(type.getColorByName("red")),
+            new UserOperatorExpression(type.getColorByName("green"))));
+
+        // The variable is not a reason, since it no longer has the type
+        assertEquals("Colors of color type C are used in transition T", refusal(C_REMOVED + "var x in D;"));
+        assertEquals("Colors of color type C are used in transition T", refusal(C_REMOVED));
+    }
+
+    @Test
+    public void colorTypeOfPlaceCannotBeRemoved() throws Exception {
+        assertTrue(ConstantsParser.parse(COLORS + "var x in C;", network, true));
+        place.setColorType(network.getColorTypeByName("C"));
+
+        assertEquals("Color type C is used in place P", refusal(C_REMOVED + "var x in D;"));
+    }
+
+    @Test
+    public void colorTypeOfUsedVariableCannotBecomeProductType() throws Exception {
+        useVariable("x");
+
+        String declarations = C_REMOVED + "type C is <D, D>; var x in C;";
+        assertEquals("Color type C is used in variable x", refusal(declarations));
+    }
+
+    @Test
+    public void colorTypeOfUnusedVariableCanBecomeProductType() throws Exception {
+        assertTrue(ConstantsParser.parse(COLORS + "var x in C;", network, true));
+        Variable x = network.getVariableByName("x");
+        ColorType oldType = x.getColorType();
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse(C_REMOVED + "type C is <D, D>; var x in C;", network, true));
+        NetworkState after = new NetworkState(network);
+        ColorType newType = network.getColorTypeByName("C");
+        assertInstanceOf(ProductType.class, newType);
+        assertSame(newType, x.getColorType());
+
+        before.restore(network, after);
+        assertSame(oldType, x.getColorType());
+        after.restore(network, before);
+        assertSame(newType, x.getColorType());
+    }
+
+    @Test
+    public void productTypeOfUnusedVariableCanBeReordered() throws Exception {
+        assertTrue(ConstantsParser.parse(COLORS + "type P is <C, D>; var p in P;", network, true));
+
+        assertTrue(ConstantsParser.parse(COLORS + "type P is <D, C>; var p in P;", network, true));
+        assertSame(network.getColorTypeByName("P"), network.getVariableByName("p").getColorType());
+    }
+
+    @Test
+    public void usedVariableKeepsItsType() throws Exception {
+        useVariable("x");
+
+        String reasons = refusal(COLORS + "var x in D; var unused in C;");
+        assertTrue(reasons.contains("Variable contained on input arc from P to T"), reasons);
+        assertTrue(reasons.contains("Variable contained in guard of transition T"), reasons);
+    }
+
+    @Test
+    public void refusedConstantValueChangesNothing() throws Exception {
+        assertTrue(ConstantsParser.parse("const int k = 5;", network, true));
+        addInputArc(new TimeInterval(true, new ConstantBound(network.getConstant("k")), new IntBound(10), true), new IntWeight(1));
+
+        assertFalse(refusal("const int k = 11;").isBlank());
+        assertEquals(5, network.getConstant("k").value());
+    }
+
     private void checkUndoAndRedo(TimedPlace place) throws Exception {
         ColorType oldType = network.getColorTypeByName("C");
         ArcExpression oldExpression = place.getTokensAsExpression();

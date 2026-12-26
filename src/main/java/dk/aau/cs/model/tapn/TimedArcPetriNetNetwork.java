@@ -1214,8 +1214,14 @@ public class TimedArcPetriNetNetwork {
     public boolean canColorTypeBeRemoved(ColorType colorType, List<String> messages){
 	    isColorTypeUsedInProduct(colorType, messages);
         isColorTypeUsedInVariable(colorType, messages);
+        findColorTypeUses(colorType, messages);
+        return messages.isEmpty();
+    }
+
+    /** Adds a message for each place of the color type and each guard with one of its colors. */
+    public void findColorTypeUses(ColorType colorType, List<String> messages) {
         for(TimedPlace p : allPlaces()){
-            if(p.getColorType().equals(colorType)){
+            if(p.getColorType().getName().equals(colorType.getName())){
                 messages.add("Color type " + p.getColorType().getName() + " is used in place " + p.name() + " \n");
             }
         }
@@ -1224,11 +1230,11 @@ public class TimedArcPetriNetNetwork {
                 for(Color c : colorType.getColors()){
                     if(t.getGuard() != null && t.getGuard().containsColor(c)){
                         messages.add("Colors of color type " + colorType.getName() + " are used in transition " + t.name() + "\n");
+                        break;
                     }
                 }
             }
         }
-        return messages.isEmpty();
     }
 
     private void isColorTypeUsedInVariable(ColorType colorType, List<String> messages) {
