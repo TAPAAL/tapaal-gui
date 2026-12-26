@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.function.BiConsumer;
 
 import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColorType;
@@ -57,6 +58,20 @@ public class ConstantsParser {
     }
 
     public static boolean parse(String constantsToParse, TimedArcPetriNetNetwork network, boolean isColored) throws ParseException, TokenMgrError {
+        return parse(constantsToParse, network, isColored, new BiConsumer<String, String>() {
+            public void accept(String title, String message) {
+                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), message, title, JOptionPane.WARNING_MESSAGE);
+            }
+        });
+    }
+
+    /**
+     * Replaces the declarations of the network.
+     *
+     * @param showWarning gets the title and the message if the new declarations are refused
+     * @return false if they are refused, in which case the network is unchanged
+     */
+    public static boolean parse(String constantsToParse, TimedArcPetriNetNetwork network, boolean isColored, BiConsumer<String, String> showWarning) throws ParseException, TokenMgrError {
         ConstantsParser.network = network;
         ConstantsParser.colored = isColored;
         ConstantsParser parser = new ConstantsParser(new StringReader(constantsToParse));
@@ -93,126 +108,110 @@ public class ConstantsParser {
         }
 
         for (ColorType ct : network.colorTypes()) {
-            List<String> messagesList = new ArrayList<String>();
             constantsMap.put(ct.getName(), ct);
-            canBeRemovedBitMap.put(ct.getName(), network.canColorTypeBeRemoved(ct, messagesList));
-            messages.put(ct.getName(), messagesList);
+            // Checked below, against the new declarations
+            canBeRemovedBitMap.put(ct.getName(), true);
         }
 
         for (Variable v : network.variables()) {
             List<String> messagesList = new ArrayList<String>();
             constantsMap.put(v.getName(), v);
-            boolean canBeEdited = true;
-            if (variables.containsKey(v.getName())) {
-                ColorType ct = variables.get(v.getName()).getColorType();
-                canBeEdited = ct.equals(v.getColorType());
-            }
-    
-            canBeRemovedBitMap.put(v.getName(), network.canVariableBeRemoved(v, messagesList) && canBeEdited);
+            canBeRemovedBitMap.put(v.getName(), network.canVariableBeRemoved(v, messagesList));
             messages.put(v.getName(), messagesList);
         }
 
+        // Color type updates are only applied once all declarations have been checked,
+        // so that a rejected edit leaves the net unchanged
+        List<ColorType[]> colorTypeUpdates = new ArrayList<ColorType[]>();
+
         // Generate error messages
         for (String key : canBeRemovedBitMap.keySet()) {
-            if (constants.containsKey(key) ||
-                realConstants.containsKey(key) ||
-                variables.containsKey(key) && canBeRemovedBitMap.get(key) ||
-                key.equals("dot")) {
-                continue;
-            } else if (variables.containsKey(key) && !canBeRemovedBitMap.get(key)) {
-                boolean skip = false;
-                for (Variable v : network.variables()) {
-                    if (v.getName().equals(key)) {
-                        skip = v.getColorType().getName().equals(variables.get(key).getColorType().getName());
-                        break;
-                    }
-                }
+            if (key.equals("dot")) continue;
 
-                if (skip) continue;
-            } else if (colorTypes.containsKey(key)) {
-                if (colorTypes.get(key).equals(constantsMap.get(key))) continue;
+            Object obj = constantsMap.get(key);
+            boolean canBeRemoved = canBeRemovedBitMap.get(key);
 
+            // A declaration is only kept if the same name is declared again with the same kind
+            // (a distribution parameter can be an integer or a real constant)
+            boolean becomesReal = obj instanceof Constant && realConstants.containsKey(key);
+            boolean keptAsConstant = obj instanceof Constant && constants.containsKey(key) ||
+                becomesReal && !network.isConstantUsedAsInteger(key);
+            boolean keptAsRealConstant = obj instanceof RealConstant && (realConstants.containsKey(key) || constants.containsKey(key));
+            boolean keptAsVariable = obj instanceof Variable && variables.containsKey(key);
+            boolean keptAsColorType = obj instanceof ColorType && colorTypes.containsKey(key);
+
+            if (keptAsConstant || keptAsRealConstant) continue;
+
+            boolean removesUsedColor = false;
+
+            if (keptAsVariable) {
+                // An unused variable can be changed freely; a used one must keep its color type
+                if (canBeRemoved) continue;
+
+                Variable oldVariable = (Variable)obj;
+                if (oldVariable.getColorType().getName().equals(variables.get(key).getColorType().getName())) continue;
+            } else if (keptAsColorType) {
+                ColorType ct = (ColorType)obj;
                 ColorType newCt = colorTypes.get(key);
-                ColorType ct = (ColorType)constantsMap.get(key);
 
-                if (ct instanceof ProductType) {
+                if (newCt.equals(ct)) continue;
+
+                if (ct instanceof ProductType && newCt instanceof ProductType) {
                     ProductType pct = (ProductType)ct;
                     ProductType newPct = (ProductType)newCt;
 
-                    boolean isSimiliar = pct.getProductColorTypes().size() == newPct.getProductColorTypes().size() && pct.containsTypes(newPct.getColorTypes());
-                    if (isSimiliar) {
-                        updateColorTypes(pct, newPct);
+                    // Tokens, arcs and guards depend on the order of the constituents
+                    if (pct.hasSameConstituentNames(newPct)) {
+                        colorTypeUpdates.add(new ColorType[] { pct, newPct });
                         continue;
                     }
-                } else {
-    
-                    List<Color> removedColors = new ArrayList<Color>();
+                } else if (!(ct instanceof ProductType) && !(newCt instanceof ProductType)) {
+                    List<String> colorMessages = new ArrayList<String>();
                     for (Color color : ct.getColors()) {
                         if (!newCt.contains(color)) {
-                            removedColors.add(color);
+                            network.canColorBeRemoved(color, colorMessages);
                         }
                     }
-                    
-                    int removeableColors = 0;
-                    for (Color c : removedColors) {
-                        List<String> newMessagesList = new ArrayList<String>();
-                        boolean colorCanBeRemoved = network.canColorBeRemoved(c, newMessagesList);
-                        if (colorCanBeRemoved) {
-                            ++removeableColors;
-                        } else {
-                            List<String> messagesList = new ArrayList<String>();
-                            messagesList.addAll(newMessagesList);
-                            messages.put(key, messagesList);
-                        }
-                    }
-                    
-                    if (removeableColors >= removedColors.size()) {
-                        updateColorTypes(ct, newCt);
+
+                    if (colorMessages.isEmpty()) {
+                        colorTypeUpdates.add(new ColorType[] { ct, newCt });
                         continue;
                     }
+
+                    messages.put(key, colorMessages);
+                    removesUsedColor = true;
+                    canBeRemoved = false;
                 }
+                // Switching between a product type and a simple type is treated as a replacement
             }
 
-            Object obj = constantsMap.get(key);
-
-            // If the object is a ColorType, check if all dependent variables are being removed
-            if (obj instanceof ColorType) {
+            // Whether a color type is still used depends on the new types of its variables. An unused variable
+            // does not count, since it can get any type
+            if (obj instanceof ColorType && !removesUsedColor) {
                 ColorType ct = (ColorType)obj;
-                boolean allDependentVariablesBeingRemoved = true;
+                List<String> reasons = new ArrayList<String>();
                 for (Variable v : network.variables()) {
-                    if (v.getColorType().equals(ct)) {
-                        if (variables.containsKey(v.getName())) {
-                            allDependentVariablesBeingRemoved = false;
-                            break;
-                        }
-                    }
-                }
-                
-                if (allDependentVariablesBeingRemoved) {
-                    boolean isUsedInPlace = false;
-                    for (TimedArcPetriNet tapn : network.allTemplates()) {
-                        for (TimedPlace place : tapn.places()) {
-                            if (place.getColorType().getName().equals(ct.getName())) {
-                                isUsedInPlace = true;
-                                break;
-                            }
-                        }
-                        if (isUsedInPlace) break;
-                    }
+                    if (canBeRemovedBitMap.get(v.getName())) continue;
 
-                    if (!isUsedInPlace) {
-                        continue;
+                    // Only possible if the type is declared again with other constituents or as another kind:
+                    // a variable cannot have a removed type
+                    Variable newVariable = variables.get(v.getName());
+                    if (v.getColorType().equals(ct) && newVariable != null && newVariable.getColorType().getName().equals(key)) {
+                        reasons.add("Color type " + key + " is used in variable " + v.getName());
                     }
                 }
+                network.findColorTypeUses(ct, reasons);
+
+                if (reasons.isEmpty()) continue;
+
+                messages.put(key, reasons);
+                canBeRemoved = false;
             }
 
-            if (!canBeRemovedBitMap.get(key)) {
+            if (!canBeRemoved) {
                 String message = "Could not ";
                 String title = "Could not ";
-                if (obj instanceof ColorType && 
-                    colorTypes.containsKey(key) ||
-                    obj instanceof Variable &&
-                    variables.containsKey(key)) {
+                if (keptAsColorType || keptAsVariable || becomesReal) {
                     message += "modify ";
                     title += "modify constant";
                 } else {
@@ -231,16 +230,35 @@ public class ConstantsParser {
                 message += " \"" + key + "\"";
 
                 if (!(obj instanceof SMCParameterConstant)) {
+                    List<String> reasons = new ArrayList<String>();
+                    for (String reason : messages.getOrDefault(key, new ArrayList<String>())) {
+                        if (!reason.isBlank()) {
+                            reasons.add(reason.strip());
+                        }
+                    }
                     message += " for the following reasons:  \n\n";
-                    message += String.join("", messages.get(key));
+                    message += String.join("\n", reasons);
+                } else if (becomesReal) {
+                    message += " because it is used in a time interval, an invariant or a weight, which must be integers";
                 } else {
                     message += " because it is in use";
                 }
 
-                JOptionPane.showMessageDialog(TAPAALGUI.getApp(), message, title, JOptionPane.WARNING_MESSAGE);
+                showWarning.accept(title, message);
 
                 return false;
             }
+        }
+
+        List<String> invalidUses = network.findInvalidConstantUses(constants);
+        if (!invalidUses.isEmpty()) {
+            showWarning.accept("Could not modify constant",
+                "Could not change the constants for the following reasons:  \n\n" + String.join("\n", invalidUses));
+            return false;
+        }
+
+        for (ColorType[] update : colorTypeUpdates) {
+            updateColorTypes(update[0], update[1]);
         }
 
         network.getConstantStore().clear();
@@ -248,10 +266,39 @@ public class ConstantsParser {
         network.setRealConstants(new ArrayList<RealConstant>(realConstants.values()));
         if (isColored) {
             network.setColorTypes(colorTypesList);
-            network.setVariables(variablesList);
+            network.setVariables(keepExistingVariables(variablesList));
         }
+        network.rebindConstantRefs();
 
         return true;
+    }
+
+    /**
+     * Arcs, guards and undo steps refer to the variable objects of the network, so a variable that is
+     * declared again stays the same object and only gets its new color type. Its id becomes its name, as for
+     * new variables: old nets can have other ids, which could clash with these.
+     */
+    private static List<Variable> keepExistingVariables(List<Variable> declared) {
+        List<Variable> result = new ArrayList<Variable>();
+        for (Variable variable : declared) {
+            Variable existing = network.getVariableByName(variable.getName());
+            if (existing == null) {
+                result.add(variable);
+            } else {
+                existing.setColorType(variable.getColorType());
+                existing.setId(variable.getId());
+                result.add(existing);
+            }
+        }
+        return result;
+    }
+
+    private static int parseIntValue(String value) throws ParseException {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new ParseException("Integer value " + value + " is out of range");
+        }
     }
 
     private static void idExists(String id) throws ParseException {
@@ -332,47 +379,52 @@ public class ConstantsParser {
     }
 
     private static void updateColorTypes(ColorType ct, ColorType newCt) {
-        for (TimedArcPetriNet tapn : network.allTemplates()) {
-            for (TimedPlace place : tapn.places()) {
-                if (place.getColorType().equals(ct)) {
-                    if (place.getTokensAsExpression() != null) {
-                        place.setTokenExpression(place.getTokensAsExpression().getExprConverted(ct, newCt));
-                    }
-
-                    List<TimedToken> oldTokens = new ArrayList<TimedToken>(place.tokens());
-                    place.setColorType(newCt);
-                    for (TimedToken token : oldTokens) {
-                        if (token.getColor() != null && newCt.contains(token.getColor())) {
-                            place.addToken(new TimedToken(place, token.age(), getNewColor(token.getColor(), newCt)));
-                        }
-                    }
+        for (TimedPlace place : network.allPlaces()) {
+            if (place.getColorType().equals(ct)) {
+                if (place.getTokensAsExpression() != null) {
+                    place.setTokenExpression(place.getTokensAsExpression().getExprConverted(ct, newCt));
                 }
 
-                ArcExpression expression = place.getExprWithNewColorType(newCt);
-                if (expression != place.getTokensAsExpression()) {
-                    ColorMultiset cm = expression.eval(network.getContext());
-                    if (cm != null) {
-                        List<TimedToken> tokensToAdd = new ArrayList<TimedToken>(place.tokens());
-                        for (TimedToken token : cm.getTokens(place)) {
-                            tapn.marking().remove(token);
-                        }
-
-                        place.updateTokens(tokensToAdd, expression);
+                List<TimedToken> oldTokens = new ArrayList<TimedToken>(place.tokens());
+                network.marking().removePlaceFromMarking(place);
+                place.setColorType(newCt);
+                for (TimedToken token : oldTokens) {
+                    if (token.getColor() != null && newCt.contains(token.getColor())) {
+                        place.addToken(new TimedToken(place, token.age(), getNewColor(token.getColor(), newCt)));
                     }
                 }
-
-                List<ColoredTimeInvariant> invariantsToAdd = new ArrayList<ColoredTimeInvariant>();
-                for (ColoredTimeInvariant invariant : place.getCtiList()) {
-                    if (ct.contains(invariant.getColor())) {
-                        invariantsToAdd.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), getNewColor(invariant.getColor(), newCt)));
-                    } else {
-                        invariantsToAdd.add(invariant);
-                    }
-                }
-
-                place.setCtiList(invariantsToAdd);
             }
 
+            ArcExpression expression = place.getExprWithNewColorType(newCt);
+            if (expression != place.getTokensAsExpression()) {
+                ColorMultiset cm = expression.eval(network.getContext());
+                if (cm != null) {
+                    List<TimedToken> tokensToAdd = new ArrayList<TimedToken>(place.tokens());
+                    for (TimedToken token : cm.getTokens(place)) {
+                        network.marking().remove(token);
+                    }
+
+                    place.updateTokens(tokensToAdd, expression);
+                }
+            }
+
+            // The colors of the invariants belong to the type of the place. Other types can contain them too,
+            // such as a product type of it or an overlapping integer range.
+            if (!place.getColorType().getName().equals(ct.getName())) continue;
+
+            List<ColoredTimeInvariant> invariantsToAdd = new ArrayList<ColoredTimeInvariant>();
+            for (ColoredTimeInvariant invariant : place.getCtiList()) {
+                if (ct.contains(invariant.getColor())) {
+                    invariantsToAdd.add(new ColoredTimeInvariant(invariant.isUpperNonstrict(), invariant.upperBound(), getNewColor(invariant.getColor(), newCt)));
+                } else {
+                    invariantsToAdd.add(invariant);
+                }
+            }
+
+            place.setCtiList(invariantsToAdd);
+        }
+
+        for (TimedArcPetriNet tapn : network.allTemplates()) {
             for (TimedInputArc arc : tapn.inputArcs()) {
                 if (arc.getArcExpression() != null) {
                     arc.setExpression(arc.getArcExpression().getExprWithNewColorType(newCt));
@@ -527,14 +579,14 @@ void intConstant() :
     (
         value = <INTEGER> { 
             idExists(id.image);
-            constants.put(id.image, new Constant(id.image, Integer.parseInt(value.image)));
+            constants.put(id.image, new Constant(id.image, parseIntValue(value.image)));
         }
     |
         <LCURLY> intSet(values) <RCURLY> {
             idExists(id.image);
             LinkedHashSet<Integer> setVals = new LinkedHashSet<Integer>();
             for (String s : values) {
-                setVals.add(Integer.parseInt(s));
+                setVals.add(parseIntValue(s));
             }
             constants.put(id.image, new Constant(id.image, setVals));
         }
@@ -582,8 +634,8 @@ void colorTypes() :
             ct = pct;
         } else if (isIntList.value) {
             ct = new ColorType(id.image);
-            int lowerBound = Integer.parseInt(values.get(0));
-            int upperBound = Integer.parseInt(values.get(1));
+            int lowerBound = parseIntValue(values.get(0));
+            int upperBound = parseIntValue(values.get(1));
             
             if (lowerBound > upperBound) {
                 throw new ParseException("Lower bound must be lower than or equal to upper bound");

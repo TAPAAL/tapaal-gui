@@ -55,11 +55,4 @@ public class Variable {
     public int hashCode() {
         return Objects.hash(id);
     }
-
-    public Variable getExprWithNewColorType(ColorType ct) {
-        if (colorType.getName().equals(ct.getName())) {
-            return new Variable(name, id, ct);
-        }
-        return this;
-    }
 }
