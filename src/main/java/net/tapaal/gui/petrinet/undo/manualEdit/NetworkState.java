@@ -25,7 +25,9 @@ public class NetworkState {
     private final List<Constant> constants;
     private final List<RealConstant> realConstants;
     private final List<ColorType> colorTypes;
-    private final List<Variable> variables;
+    // With their ids and color types, since an edit changes these in place
+    private record VariableState(Variable variable, String id, ColorType colorType) {}
+    private final List<VariableState> variables;
 
     // The parts of the net that a change of a color type updates
     private record PlaceState(ColorType colorType, List<TimedToken> tokens, ArcExpression tokenExpression, List<ColoredTimeInvariant> invariants) {}
@@ -38,7 +40,7 @@ public class NetworkState {
         this.constants = network.constants().stream().collect(Collectors.toList());
         this.realConstants = network.realConstants().stream().collect(Collectors.toList());
         this.colorTypes = network.colorTypes().stream().collect(Collectors.toList());
-        this.variables = network.variables().stream().collect(Collectors.toList());
+        this.variables = network.variables().stream().map(v -> new VariableState(v, v.getId(), v.getColorType())).collect(Collectors.toList());
 
         for (TimedPlace place : network.allPlaces()) {
             places.put(place, new PlaceState(place.getColorType(), new ArrayList<>(place.tokens()),
@@ -66,7 +68,11 @@ public class NetworkState {
         network.setRealConstants(realConstants);
         // Copies, since the network changes its lists when a declaration is added or removed
         network.setColorTypes(new ArrayList<>(colorTypes));
-        network.setVariables(new ArrayList<>(variables));
+        variables.forEach(state -> {
+            state.variable().setId(state.id());
+            state.variable().setColorType(state.colorType());
+        });
+        network.setVariables(variables.stream().map(VariableState::variable).collect(Collectors.toCollection(ArrayList::new)));
 
         if (!colorTypes.equals(current.colorTypes)) {
             places.forEach((place, state) -> {

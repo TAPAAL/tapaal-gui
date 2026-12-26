@@ -258,11 +258,31 @@ public class ConstantsParser {
         network.setRealConstants(new ArrayList<RealConstant>(realConstants.values()));
         if (isColored) {
             network.setColorTypes(colorTypesList);
-            network.setVariables(variablesList);
+            network.setVariables(keepExistingVariables(variablesList));
         }
         network.rebindConstantRefs();
 
         return true;
+    }
+
+    /**
+     * Arcs, guards and undo steps refer to the variable objects of the network, so a variable that is
+     * declared again stays the same object and only gets its new color type. Its id becomes its name, as for
+     * new variables: old nets can have other ids, which could clash with these.
+     */
+    private static List<Variable> keepExistingVariables(List<Variable> declared) {
+        List<Variable> result = new ArrayList<Variable>();
+        for (Variable variable : declared) {
+            Variable existing = network.getVariableByName(variable.getName());
+            if (existing == null) {
+                result.add(variable);
+            } else {
+                existing.setColorType(variable.getColorType());
+                existing.setId(variable.getId());
+                result.add(existing);
+            }
+        }
+        return result;
     }
 
     private static int parseIntValue(String value) throws ParseException {

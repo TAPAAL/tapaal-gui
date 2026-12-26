@@ -280,6 +280,89 @@ public class ConstantEditTest {
         assertEquals(count, place.numberOfTokens());
     }
 
+    private static final String WITH_VARIABLES = COLORS + "var x in C; var unused in C;";
+
+    /** Declares x with the given id, and uses it on an input arc and in a guard. */
+    private Variable useVariable(String id) throws Exception {
+        assertTrue(ConstantsParser.parse(WITH_VARIABLES, network, true));
+        Variable x = network.getVariableByName("x");
+        x.setId(id);
+        Vector<ColorExpression> color = new Vector<>();
+        color.add(new VariableExpression(x));
+        net.add(new TimedInputArc(place, transition, TimeInterval.ZERO_INF, new NumberOfExpression(1, color)));
+        transition.setGuard(new EqualityExpression(new VariableExpression(x), new VariableExpression(x)));
+        return x;
+    }
+
+    /** The arc and the guard must use the variable object of the network, so that they follow when it is renamed. */
+    private void checkVariableIsShared(Variable x) {
+        assertSame(x, network.getVariableByName("x"));
+        assertSame(network.getColorTypeByName("C"), x.getColorType());
+        Set<Variable> onArc = new HashSet<>();
+        net.inputArcs().iterator().next().getArcExpression().getVariables(onArc);
+        assertSame(x, onArc.iterator().next());
+        Set<Variable> inGuard = new HashSet<>();
+        transition.getGuard().getVariables(inGuard);
+        assertSame(x, inGuard.iterator().next());
+        assertFalse(network.canVariableBeRemoved(x, new ArrayList<>()));
+    }
+
+    @Test
+    public void editKeepsVariablesOfArcsAndGuards() throws Exception {
+        Variable x = useVariable("x");
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse("const int k = 1; " + WITH_VARIABLES, network, true));
+        checkVariableIsShared(x);
+
+        // With a color type that changes, the expressions on arcs are replaced
+        assertTrue(ConstantsParser.parse("type C is [red, green, blue]; type D is [a, b]; var x in C;", network, true));
+        NetworkState after = new NetworkState(network);
+        checkVariableIsShared(x);
+
+        before.restore(network, after);
+        checkVariableIsShared(x);
+        assertNotNull(network.getVariableByName("unused"));
+        after.restore(network, before);
+        checkVariableIsShared(x);
+        assertNull(network.getVariableByName("unused"));
+    }
+
+    @Test
+    public void editKeepsVariablesWithOtherIds() throws Exception {
+        // Older versions wrote the id "Varx" for a variable x
+        Variable x = useVariable("Varx");
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse(WITH_VARIABLES, network, true));
+        NetworkState after = new NetworkState(network);
+        checkVariableIsShared(x);
+        assertEquals("x", x.getId());
+
+        before.restore(network, after);
+        checkVariableIsShared(x);
+        assertEquals("Varx", x.getId());
+        after.restore(network, before);
+        checkVariableIsShared(x);
+        assertEquals("x", x.getId());
+    }
+
+    @Test
+    public void colorTypeOfUnusedVariableIsRestoredByUndo() throws Exception {
+        assertTrue(ConstantsParser.parse(WITH_VARIABLES, network, true));
+        Variable unused = network.getVariableByName("unused");
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse(COLORS + "var x in C; var unused in D;", network, true));
+        NetworkState after = new NetworkState(network);
+        assertEquals("D", unused.getColorType().getName());
+
+        before.restore(network, after);
+        assertEquals("C", unused.getColorType().getName());
+        after.restore(network, before);
+        assertEquals("D", unused.getColorType().getName());
+    }
+
     private void checkUndoAndRedo(TimedPlace place) throws Exception {
         ColorType oldType = network.getColorTypeByName("C");
         ArcExpression oldExpression = place.getTokensAsExpression();
