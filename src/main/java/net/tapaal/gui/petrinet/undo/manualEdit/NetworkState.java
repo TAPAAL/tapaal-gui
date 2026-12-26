@@ -73,6 +73,8 @@ public class NetworkState {
                 network.marking().removePlaceFromMarking(place);
                 place.setColorType(state.colorType());
                 place.setCtiList(new ArrayList<>(state.invariants()));
+                // The stored count is that of the marking being replaced
+                place.resetNumberOfTokens();
                 place.updateTokens(state.tokens(), state.tokenExpression());
             });
             inputArcs.forEach(TimedInputArc::setExpression);

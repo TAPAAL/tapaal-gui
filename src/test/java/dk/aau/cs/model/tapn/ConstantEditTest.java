@@ -251,6 +251,35 @@ public class ConstantEditTest {
         checkUndoAndRedo(shared);
     }
 
+    @Test
+    public void tokenCountFollowsUndoAndRedo() throws Exception {
+        useType(place, "type C is [red, green, blue];", "C");
+        ColorType colorType = network.getColorTypeByName("C");
+        Vector<ColorExpression> all = new Vector<>();
+        all.add(new AllExpression(colorType));
+        List<TimedToken> tokens = new ArrayList<>();
+        colorType.getColors().forEach(color -> tokens.add(new TimedToken(place, color)));
+        place.updateTokens(tokens, new AddExpression(new Vector<>(List.of(new NumberOfExpression(1, all)))));
+        checkTokenCount(3);
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse("type C is [red, green];", network, true));
+        NetworkState after = new NetworkState(network);
+        checkTokenCount(2);
+
+        before.restore(network, after);
+        checkTokenCount(3);
+        after.restore(network, before);
+        checkTokenCount(2);
+        before.restore(network, after);
+        checkTokenCount(3);
+    }
+
+    private void checkTokenCount(int count) {
+        assertEquals(count, place.tokens().size());
+        assertEquals(count, place.numberOfTokens());
+    }
+
     private void checkUndoAndRedo(TimedPlace place) throws Exception {
         ColorType oldType = network.getColorTypeByName("C");
         ArcExpression oldExpression = place.getTokensAsExpression();
