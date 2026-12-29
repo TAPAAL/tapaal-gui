@@ -129,7 +129,8 @@ public class VerifyTAPNTraceParser {
                 String tag = childElement.getTagName();
                 if (tag.equals("transition")) {
                     PetriNetStep step;
-                    if (traceInOriginalNet) {
+                    // Traces of uncolored stochastic nets are also exported with bindings and markings
+                    if (traceInOriginalNet || childElement.getElementsByTagName("bindings").getLength() > 0) {
                         step = parseColoredTransitionStep(childElement);
                     } else {
                         step = parseTransitionStep(childElement);
