@@ -33,9 +33,11 @@ import dk.aau.cs.model.tapn.TimedPlace;
 import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.CPN.ColorMultiset;
+import dk.aau.cs.model.CPN.Expressions.ColorExpression;
 import dk.aau.cs.model.CPN.Expressions.Expression;
 import dk.aau.cs.model.CPN.Expressions.ExpressionContext;
 import dk.aau.cs.model.CPN.Expressions.GuardExpression;
+import dk.aau.cs.model.CPN.Expressions.TupleExpression;
 import dk.aau.cs.model.CPN.Expressions.UserOperatorExpression;
 import dk.aau.cs.model.CPN.ExpressionSupport.ExprStringPosition;
 import dk.aau.cs.model.CPN.ProductType;
@@ -344,6 +346,9 @@ public class ConstantsParser {
         }
 
         for (ColorType ct : colorTypes.values()) {
+            // Tuples have no name, and a large product type has too many to compute
+            if (ct instanceof ProductType) continue;
+
             for (Color c : ct.getColors()) {
                 if (c.getName().equals(id)) {
                     throw new ParseException("The name \"" + id + "\" is already used as a color in type \"" + ct.getName() + "\"");
@@ -407,25 +412,30 @@ public class ConstantsParser {
     private static void updateMarking(TimedPlace place, ColorType oldCt) {
         ArcExpression expression = place.getTokensAsExpression();
         if (expression != null) {
-            // Also the types that did not change: colors of an old type object would add
-            // duplicates to the colors of the new product type
-            for (ColorType newCt : colorTypes.values()) {
-                expression = expression.getExprConverted(newCt, newCt);
+            // The marking can only use the type of the place and its constituents. Other types are left out, since the
+            // conversion can compute all colors of a type, which are too many for a large product type.
+            // Constituents that did not change are included: colors of an old type object would add duplicates to
+            // the colors of the new product type.
+            ColorType newCt = place.getColorType();
+            expression = expression.getExprConverted(newCt, newCt);
+            if (newCt instanceof ProductType) {
+                for (ColorType constituent : ((ProductType)newCt).getConstituents()) {
+                    expression = expression.getExprConverted(constituent, constituent);
+                }
             }
             expression = expression.getExprConverted(ColorType.COLORTYPE_DOT, ColorType.COLORTYPE_DOT);
             place.setTokenExpression(expression);
 
-            // Tuples get the first product type with their constituents, and several types can have the same ones,
-            // so the type of the place comes first
-            Map<String, ColorType> types = new LinkedHashMap<String, ColorType>();
-            types.put(place.getColorType().getName(), place.getColorType());
-            types.putAll(network.getContext().colorTypes);
-            ColorMultiset marking = expression.eval(new ExpressionContext(new HashMap<String, Color>(), types));
+            // Tuples look up their product type by its constituents, and several types can have the same ones,
+            // so the type of the place is the only one they can find
+            Map<String, ColorType> placeType = new HashMap<String, ColorType>();
+            placeType.put(newCt.getName(), newCt);
+            ExpressionContext context = new ExpressionContext(new HashMap<String, Color>(), placeType);
+            ColorMultiset marking = tuplesHaveProductType(expression, context) ? expression.eval(context) : null;
             if (marking != null) {
                 List<TimedToken> newTokens = new ArrayList<TimedToken>();
                 for (TimedToken token : marking.getTokens(place)) {
-                    // The expression can be of another type, if the type of the place was changed in the dialog
-                    if (token.getColor().getColorType() == place.getColorType() && !oldCt.contains(token.getColor())) {
+                    if (token.getColor().getColorType() == newCt && !oldCt.contains(token.getColor())) {
                         newTokens.add(token);
                     }
                 }
@@ -436,6 +446,25 @@ public class ConstantsParser {
         // Count the tokens in the marking. The stored number can be from before the edit, and getTokens stores
         // a wrong one for product types.
         place.resetNumberOfTokens();
+    }
+
+    // A change of a product type in the dialog removes the tokens of its places, but leaves their marking
+    // expressions, so these can have tuples that do not fit the type
+    private static boolean tuplesHaveProductType(Expression expression, ExpressionContext context) {
+        if (expression instanceof TupleExpression) {
+            Vector<ColorType> types = new Vector<ColorType>();
+            for (ColorExpression element : ((TupleExpression)expression).getColors()) {
+                List<Color> colors = element.eval(context);
+                if (colors.isEmpty()) return false;
+                types.add(colors.get(0).getColorType());
+            }
+            return context.findProductColorType(types) != null;
+        }
+
+        for (ExprStringPosition child : expression.getChildren()) {
+            if (!tuplesHaveProductType(child.getObject(), context)) return false;
+        }
+        return true;
     }
 
     private static void updateColorTypes(ColorType ct, ColorType newCt) {

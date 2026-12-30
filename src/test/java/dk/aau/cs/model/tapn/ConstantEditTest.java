@@ -862,6 +862,55 @@ public class ConstantEditTest {
     }
 
     @Test
+    public void markingThatDoesNotFitItsTypeIsNotEvaluated() throws Exception {
+        // As after changing P from <C, D> to <C, E> in the dialog
+        String types = "type C is [red, green]; type D is [a, b]; type E is [c, d]; type P is <C, E>;";
+        for (boolean removeR : new boolean[] {true, false}) {
+            setUp();
+            useType(place, types + " type R is <C, D>;", "P");
+            ProductType r = (ProductType) network.getColorTypeByName("R");
+            place.updateTokens(List.of(), marking(new TupleExpression(new Vector<>(List.of(new AllExpression(r.getConstituents().get(0)),
+                new UserOperatorExpression(r.getConstituents().get(1).getColorByName("a")))), place.getColorType())));
+            TimedPlace other = new LocalTimedPlace("Q", TimeInvariant.LESS_THAN_INFINITY, removeR ? network.getColorTypeByName("C") : r);
+            net.add(other);
+            mark(other, marking(new AllExpression(other.getColorType())));
+
+            assertTrue(ConstantsParser.parse(types.replace("green]", "green, blue]") + (removeR ? "" : " type R is <C, D>;"), network, true));
+            assertEquals(List.of(), tokenColors());
+            checkMarking(other, removeR ? 3 : 6);
+        }
+    }
+
+    // 50 million tuples, which do not fit in the memory of the tests. The name of the variable is compared with the colors.
+    private static final String LARGE = "type A is [1, 5000]; type B is [1, 5000]; type L is <A, B, C>; var x in C;";
+
+    @Test
+    public void newColorDoesNotComputeTheColorsOfOtherTypes() throws Exception {
+        String declarations = "type C is [red, green]; " + LARGE;
+        useType(place, declarations, "C");
+        markAllColors();
+
+        assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+        assertEquals(List.of("blue", "green", "red"), tokenColors());
+    }
+
+    @Test
+    public void newColorDoesNotComputeAllColorsForATuple() throws Exception {
+        String declarations = "type C is [red, green]; " + LARGE;
+        assertTrue(ConstantsParser.parse(declarations, network, true));
+        ProductType type = (ProductType) network.getColorTypeByName("L");
+        place.setColorType(type);
+        Vector<ColorExpression> elements = new Vector<>();
+        for (int i = 0; i < 2; i++) elements.add(new UserOperatorExpression(type.getConstituents().get(i).getFirstColor()));
+        elements.add(new AllExpression(type.getConstituents().get(2)));
+        mark(place, marking(new TupleExpression(elements, type)));
+
+        assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+        assertEquals(List.of("(1, 1, blue)", "(1, 1, green)", "(1, 1, red)"), tokenColors());
+        assertEquals(3, place.numberOfTokens());
+    }
+
+    @Test
     public void severalTypesCanChangeTogether() throws Exception {
         useType(place, "type C is [red, green]; type D is [a, b]; type P is <C, D>;", "P");
         markAllColors();
