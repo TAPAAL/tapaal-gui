@@ -53,7 +53,13 @@ class EngineStatisticsParserTest {
             () -> new VerifyPNOutputParser(1, 0, query()).parseOutput(output).value2());
         assertEquals(SIZE, untimed.transitionsCount());
         assertEquals(SIZE, untimed.placeBoundCount());
-        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> new VerifyDTAPNOutputParser(1, 0, query()).parseOutput(output));
-        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> new VerifyTAPNOutputParser(1, 0, query()).parseOutput(output));
+        Stats discrete = assertTimeoutPreemptively(Duration.ofSeconds(20),
+            () -> new VerifyDTAPNOutputParser(1, 0, query()).parseOutput(output).value2());
+        assertEquals(SIZE, discrete.transitionsCount());
+        assertEquals(SIZE, discrete.placeBoundCount());
+        // this parser does not read the place bounds
+        Stats continuous = assertTimeoutPreemptively(Duration.ofSeconds(20),
+            () -> new VerifyTAPNOutputParser(1, 0, query()).parseOutput(output).value2());
+        assertEquals(SIZE, continuous.transitionsCount());
     }
 }
