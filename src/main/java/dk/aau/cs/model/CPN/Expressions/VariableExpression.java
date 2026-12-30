@@ -167,6 +167,7 @@ public class VariableExpression extends ColorExpression {
 
     @Override
     public ColorExpression getExprWithNewColorType(ColorType ct) {
-        return new VariableExpression(variable.getExprWithNewColorType(ct));
+        // Keep the variable: it is the object declared in the network, whose own color type is updated there
+        return variable.getColorType().getName().equals(ct.getName()) ? new VariableExpression(variable, ct) : this;
     }
 }
