@@ -28,12 +28,13 @@ public class VerifyDTAPNOutputParser {
 	private static final Pattern exploredPattern = Pattern.compile("\\s*explored markings:\\s*(\\d+)\\s*");
 	private static final Pattern storedPattern = Pattern.compile("\\s*stored markings:\\s*(\\d+)\\s*");
 	private static final Pattern maxUsedTokensPattern = Pattern.compile("\\s*Max number of tokens found in any reachable marking:\\s*(>)?(\\d+)\\s*");
-    private static final Pattern transitionStatsPattern = Pattern.compile("<([^:\\s]+)[;:](\\d+)>");
-    private static final Pattern placeBoundPattern = Pattern.compile("<([^;:\\s]+)[;:](\\d+)>");
-    private static final Pattern placeBoundPatternUnknown = Pattern.compile("<([^;:\\s]+)[;:]\\?>");
-    private static final Pattern smcTransitionStatsPattern = Pattern.compile("<([^:\\s]+)[;:]([\\d]+(\\.[\\d]+)?)>");
-    private static final Pattern smcPlaceBoundPattern = Pattern.compile("<([^:\\s]+)[;:]([\\d]+(\\.[\\d]+)?)>");
-    private static final Pattern smcPlaceBoundPatternUnknown = Pattern.compile("<([^;:\\s]+)[;:]\\?>");
+    // Names exclude < and >: else each < is searched to the end of the line, and the statistics of a large unfolded net take hours
+    private static final Pattern transitionStatsPattern = Pattern.compile("<([^<>:\\s]+)[;:](\\d+)>");
+    private static final Pattern placeBoundPattern = Pattern.compile("<([^<>;:\\s]+)[;:](\\d+)>");
+    private static final Pattern placeBoundPatternUnknown = Pattern.compile("<([^<>;:\\s]+)[;:]\\?>");
+    private static final Pattern smcTransitionStatsPattern = Pattern.compile("<([^<>:\\s]+)[;:]([\\d]+(\\.[\\d]+)?)>");
+    private static final Pattern smcPlaceBoundPattern = Pattern.compile("<([^<>:\\s]+)[;:]([\\d]+(\\.[\\d]+)?)>");
+    private static final Pattern smcPlaceBoundPatternUnknown = Pattern.compile("<([^<>;:\\s]+)[;:]\\?>");
 
     private static final Pattern smcEstimationPattern = Pattern.compile("\\s*P = ([^±]+) ± (.+)\\s*");
     private static final Pattern smcExecutedRunsPattern = Pattern.compile("\\s*runs executed:\\s*(\\d+)\\s*");
