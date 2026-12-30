@@ -2,6 +2,7 @@ package dk.aau.cs.model.tapn;
 
 import dk.aau.cs.model.CPN.Color;
 import dk.aau.cs.model.CPN.ColorType;
+import dk.aau.cs.model.CPN.ColoredTimeInterval;
 import dk.aau.cs.model.CPN.ColoredTimeInvariant;
 import dk.aau.cs.model.CPN.ProductType;
 import dk.aau.cs.model.CPN.Variable;
@@ -609,5 +610,270 @@ public class ConstantEditTest {
             assertTrue(network.canColorBeRemoved(c.getColorByName("2"), new ArrayList<>()));
             assertTrue(network.canColorBeRemoved(d.getColorByName("3"), new ArrayList<>()));
         }
+    }
+
+    private List<String> tokenColors() {
+        List<String> colors = new ArrayList<>();
+        for (TimedToken token : place.tokens()) {
+            colors.add(token.getColor().toString());
+        }
+        Collections.sort(colors);
+        return colors;
+    }
+
+    private void markAllColors() {
+        ArcExpression all = new NumberOfExpression(1, new Vector<>(List.of(new AllExpression(place.getColorType()))));
+        ArcExpression marking = new AddExpression(new Vector<>(List.of(all)));
+        place.updateTokens(marking.eval(network.getContext()).getTokens(place), marking);
+    }
+
+    @Test
+    public void newColorGetsATokenInAMarkingWithAllColors() throws Exception {
+        useType(place, "type C is [red, green];", "C");
+        markAllColors();
+        TimedToken red = place.tokens().stream().filter(t -> t.getColor().getName().equals("red")).findFirst().orElseThrow();
+        network.marking().remove(red);
+        place.addToken(new TimedToken(place, java.math.BigDecimal.TEN, red.getColor()));
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse("type C is [red, green, blue];", network, true));
+        assertEquals(List.of("blue", "green", "red"), tokenColors());
+        assertEquals(3, place.numberOfTokens());
+        assertEquals(1, place.tokens().stream().filter(t -> t.age().compareTo(java.math.BigDecimal.TEN) == 0).count());
+
+        NetworkState after = new NetworkState(network);
+        before.restore(network, after);
+        assertEquals(List.of("green", "red"), tokenColors());
+        assertEquals(2, place.numberOfTokens());
+        after.restore(network, before);
+        assertEquals(List.of("blue", "green", "red"), tokenColors());
+        assertEquals(3, place.numberOfTokens());
+    }
+
+    @Test
+    public void tokenCountFollowsARemovedColor() throws Exception {
+        useType(place, "type C is [red, green, blue];", "C");
+        markAllColors();
+        place.setNumberOfTokens(3); // as in a loaded net
+
+        assertTrue(ConstantsParser.parse("type C is [red, green];", network, true));
+        assertEquals(List.of("green", "red"), tokenColors());
+        assertEquals(2, place.numberOfTokens());
+    }
+
+    @Test
+    public void newColorGetsTokensInAProductType() throws Exception {
+        useType(place, "type C is [red, green]; type D is [a, b]; type P is <C, D>;", "P");
+        markAllColors();
+
+        assertTrue(ConstantsParser.parse("type C is [red, green, blue]; type D is [a, b]; type P is <C, D>;", network, true));
+        assertEquals(6, place.tokens().size());
+        assertEquals(6, new HashSet<>(tokenColors()).size());
+        assertEquals(6, place.numberOfTokens());
+    }
+
+    @Test
+    public void newColorGetsNoTokenInAnotherMarking() throws Exception {
+        useType(place, "type C is [red, green];", "C");
+        ArcExpression marking = new AddExpression(new Vector<>(List.of(
+            new NumberOfExpression(2, new Vector<>(List.of(new UserOperatorExpression(place.getColorType().getFirstColor())))))));
+        place.updateTokens(marking.eval(network.getContext()).getTokens(place), marking);
+
+        assertTrue(ConstantsParser.parse("type C is [red, green, blue];", network, true));
+        assertEquals(List.of("red", "red"), tokenColors());
+    }
+
+    @Test
+    public void colorInTimeIntervalCannotBeRemoved() throws Exception {
+        useType(place, "type C is [red, green, blue];", "C");
+        ColorType c = place.getColorType();
+        ArcExpression red = new NumberOfExpression(1, new Vector<>(List.of(new UserOperatorExpression(c.getFirstColor()))));
+
+        TimedInputArc input = new TimedInputArc(place, transition, TimeInterval.ZERO_INF, new IntWeight(1), red);
+        input.setColorTimeIntervals(new ArrayList<>(List.of(ColoredTimeInterval.ZERO_INF_DYN_COLOR(c.getColorByName("blue")))));
+        net.add(input);
+        assertNotNull(refusal("type C is [red, green];"));
+        assertTrue(ConstantsParser.parse("type C is [red, blue];", network, true));
+    }
+
+    @Test
+    public void colorInTimeIntervalOfTransportArcCannotBeRemoved() throws Exception {
+        useType(place, "type C is [red, green, blue];", "C");
+        ColorType c = place.getColorType();
+        ArcExpression red = new NumberOfExpression(1, new Vector<>(List.of(new UserOperatorExpression(c.getFirstColor()))));
+        TimedPlace target = new LocalTimedPlace("Q", TimeInvariant.LESS_THAN_INFINITY, c);
+        net.add(target);
+
+        TransportArc arc = new TransportArc(place, transition, target, TimeInterval.ZERO_INF, new IntWeight(1), red, red);
+        arc.setColorTimeIntervals(new ArrayList<>(List.of(ColoredTimeInterval.ZERO_INF_DYN_COLOR(c.getColorByName("blue")))));
+        net.add(arc);
+        List<String> messages = new ArrayList<>();
+        assertFalse(network.canColorBeRemoved(c.getColorByName("blue"), messages));
+        assertEquals(1, messages.size());
+        assertTrue(network.canColorBeRemoved(c.getColorByName("green"), new ArrayList<>()));
+    }
+
+    private static ArcExpression marking(ColorExpression expression) {
+        return new AddExpression(new Vector<>(List.of(new NumberOfExpression(1, new Vector<>(List.of(expression))))));
+    }
+
+    private void mark(TimedPlace place, ArcExpression marking) {
+        place.updateTokens(marking.eval(network.getContext()).getTokens(place), marking);
+    }
+
+    /** One place has all colors of a product type, the other one the tuples (first.all, a). */
+    private void checkNewColorInTuple(String first, String product, boolean typed, boolean tupleFirst) throws Exception {
+        setUp();
+        String declarations = "type " + first + " is [red, green]; type D is [a, b]; type " + product + " is <" + first + ", D>;";
+        assertTrue(ConstantsParser.parse(declarations, network, true));
+        ProductType type = (ProductType) network.getColorTypeByName(product);
+        TimedPlace other = new LocalTimedPlace("Q", TimeInvariant.LESS_THAN_INFINITY, type);
+        net.add(other);
+        place.setColorType(type);
+        TimedPlace tuples = tupleFirst ? place : other;
+        TimedPlace all = tupleFirst ? other : place;
+
+        Vector<ColorExpression> elements = new Vector<>(List.of(new AllExpression(type.getConstituents().get(0)),
+            new UserOperatorExpression(type.getConstituents().get(1).getColorByName("a"))));
+        mark(tuples, marking(typed ? new TupleExpression(elements, type) : new TupleExpression(elements)));
+        mark(all, marking(new AllExpression(type)));
+
+        NetworkState before = new NetworkState(network);
+        assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+        checkMarking(tuples, 3);
+        checkMarking(all, 6);
+
+        NetworkState after = new NetworkState(network);
+        before.restore(network, after);
+        checkMarking(tuples, 2);
+        checkMarking(all, 4);
+        after.restore(network, before);
+        checkMarking(tuples, 3);
+        checkMarking(all, 6);
+    }
+
+    private void checkMarking(TimedPlace place, int count) {
+        assertEquals(count, place.tokens().size());
+        assertEquals(count, place.numberOfTokens());
+        assertEquals(count, place.tokens().stream().map(t -> t.getColor().toString()).distinct().count());
+        place.tokens().forEach(t -> assertSame(place.getColorType(), t.getColor().getColorType()));
+        assertEquals(count, place.getTokensAsExpression().eval(network.getContext()).size());
+    }
+
+    @Test
+    public void newColorGetsATokenInTuples() throws Exception {
+        // The types are updated in the order of a hash map, so also with other names
+        for (String[] names : new String[][] {{"C", "P"}, {"P", "C"}, {"Z", "B"}, {"B", "Z"}, {"Col", "Prod"}, {"Prod", "Col"}}) {
+            for (boolean typed : new boolean[] {true, false}) {
+                checkNewColorInTuple(names[0], names[1], typed, true);
+                checkNewColorInTuple(names[0], names[1], typed, false);
+            }
+        }
+    }
+
+    @Test
+    public void newColorInTupleGetsTheProductTypeOfThePlace() throws Exception {
+        String declarations = "type C is [red, green]; type D is [a, b]; type P is <C, D>; type R is <C, D>;";
+        for (String name : List.of("P", "R")) {
+            setUp();
+            useType(place, declarations, name);
+            ProductType type = (ProductType) place.getColorType();
+            mark(place, marking(new TupleExpression(new Vector<>(List.of(new AllExpression(type.getConstituents().get(0)),
+                new UserOperatorExpression(type.getConstituents().get(1).getColorByName("a")))), type)));
+
+            assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+            assertEquals(List.of("(blue, a)", "(green, a)", "(red, a)"), tokenColors());
+            assertTrue(place.tokens().stream().anyMatch(t -> t.getColor().toString().equals("(blue, a)") && t.getColor().getColorType() == place.getColorType()));
+        }
+    }
+
+    @Test
+    public void newColorInSumOfProductColors() throws Exception {
+        // P and R have the same constituents
+        String declarations = "type C is [red, green]; type D is [a, b]; type P is <C, D>; type R is <C, D>;";
+        for (String name : List.of("P", "R")) {
+            setUp();
+            useType(place, declarations, name);
+            ProductType type = (ProductType) place.getColorType();
+            ArcExpression all = new NumberOfExpression(1, new Vector<>(List.of(new AllExpression(type))));
+            ArcExpression tuples = new NumberOfExpression(1, new Vector<>(List.of(new TupleExpression(new Vector<>(List.of(
+                new AllExpression(type.getConstituents().get(0)),
+                new UserOperatorExpression(type.getConstituents().get(1).getColorByName("a")))), type))));
+            place.updateTokens(List.of(), new AddExpression(new Vector<>(List.of(all, tuples))));
+
+            assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+            assertEquals(List.of("(blue, a)", "(blue, a)", "(blue, b)"), tokenColors());
+            place.tokens().forEach(t -> assertSame(place.getColorType(), t.getColor().getColorType()));
+        }
+    }
+
+    @Test
+    public void newColorInProductTypeWithDot() throws Exception {
+        String declarations = "type C is [red, green]; type P is <C, dot>;";
+        for (boolean tupleFirst : new boolean[] {true, false}) {
+            for (boolean constant : new boolean[] {true, false}) {
+                setUp();
+                useType(place, declarations, "P");
+                ProductType type = (ProductType) place.getColorType();
+                TimedPlace other = new LocalTimedPlace("Q", TimeInvariant.LESS_THAN_INFINITY, type);
+                net.add(other);
+                TimedPlace tuples = tupleFirst ? place : other;
+                TimedPlace all = tupleFirst ? other : place;
+                ColorExpression dot = constant ? new DotConstantExpression() : new UserOperatorExpression(new ColorType("dot") {{ addColor("dot"); }}.getFirstColor());
+                mark(tuples, marking(new TupleExpression(new Vector<>(List.of(new AllExpression(type.getConstituents().get(0)), dot)), type)));
+                all.updateTokens(tuples.tokens().stream().map(t -> new TimedToken(all, t.getColor())).toList(), marking(new AllExpression(type)));
+
+                assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+                checkMarking(tuples, 3);
+                checkMarking(all, 3);
+            }
+        }
+    }
+
+    @Test
+    public void newColorInProductTypeWithSeveralDots() throws Exception {
+        // The variable is checked against the colors of P, which are computed then
+        String declarations = "type C is [red, green]; type P is <dot, C, dot>; var x in C;";
+        useType(place, declarations, "P");
+        ProductType type = (ProductType) place.getColorType();
+        TimedPlace other = new LocalTimedPlace("Q", TimeInvariant.LESS_THAN_INFINITY, type);
+        net.add(other);
+        mark(place, marking(new TupleExpression(new Vector<>(List.of(new DotConstantExpression(),
+            new AllExpression(type.getConstituents().get(1)), new DotConstantExpression())), type)));
+        mark(other, marking(new AllExpression(type)));
+
+        assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+        checkMarking(place, 3);
+        checkMarking(other, 3);
+    }
+
+    @Test
+    public void newColorWithAMarkingOfAnotherProductType() throws Exception {
+        // Reordering P in the dialog removes the tokens of its places, but leaves the marking expression
+        String declarations = "type C is [red, green]; type D is [a, b]; type P is <D, C>; type R is <C, D>;";
+        useType(place, declarations, "P");
+        ProductType r = (ProductType) network.getColorTypeByName("R");
+        place.updateTokens(List.of(), marking(new TupleExpression(new Vector<>(List.of(new AllExpression(r.getConstituents().get(0)),
+            new UserOperatorExpression(r.getConstituents().get(1).getColorByName("a")))), place.getColorType())));
+
+        assertTrue(ConstantsParser.parse(declarations.replace("green]", "green, blue]"), network, true));
+        assertEquals(List.of(), tokenColors());
+        assertEquals(0, place.numberOfTokens());
+    }
+
+    @Test
+    public void severalTypesCanChangeTogether() throws Exception {
+        useType(place, "type C is [red, green]; type D is [a, b]; type P is <C, D>;", "P");
+        markAllColors();
+        SharedPlace shared = new SharedPlace("S");
+        network.add(shared);
+        shared.setColorType(network.getColorTypeByName("C"));
+        mark(shared, new AddExpression(new Vector<>(List.of(
+            new NumberOfExpression(2, new Vector<>(List.of(new AllExpression(shared.getColorType()))))))));
+
+        assertTrue(ConstantsParser.parse("type C is [blue, green, x]; type D is [b, a, c]; type P is <C, D>;", network, true));
+        checkMarking(place, 9);
+        assertEquals(6, shared.tokens().size());
+        assertEquals(6, shared.numberOfTokens());
     }
 }

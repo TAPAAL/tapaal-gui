@@ -1271,6 +1271,8 @@ public class TimedArcPetriNetNetwork {
                     messages.add(color.getName() + " is used on transport arc from " + arc.source().name() + " to " + arc.transition() + "\n");
                 }
 
+                addIntervalsUsingColor(arc.getColorTimeIntervals(), arc.source(), arc.transition(), color, messages);
+
                 if (arc.getOutputExpression().containsColor(color)) {
                     messages.add(color.getName() + " is used on transport arc from " + arc.transition()+ " to " + arc.destination().name() + "\n");
                 }
@@ -1280,6 +1282,8 @@ public class TimedArcPetriNetNetwork {
                 if (arc.getArcExpression().containsColor(color)) {
                     messages.add(color.getName() + " is used on arc from " + arc.source().name() + " to " + arc.destination().name() + "\n");
                 }
+
+                addIntervalsUsingColor(arc.getColorTimeIntervals(), arc.source(), arc.destination(), color, messages);
             }
 
             for (TimedInhibitorArc arc : tapn.inhibitorArcs()) {
@@ -1296,6 +1300,14 @@ public class TimedArcPetriNetNetwork {
         }
 
         return messages.isEmpty();
+    }
+
+    private static void addIntervalsUsingColor(List<ColoredTimeInterval> intervals, TimedPlace source, TimedTransition transition, Color color, List<String> messages) {
+        for (ColoredTimeInterval interval : intervals) {
+            if (usesColor(interval.getColor(), source.getColorType(), color)) {
+                messages.add(color.getName() + " is used in a time interval on the arc from " + source.name() + " to " + transition.name() + "\n");
+            }
+        }
     }
 
     // The type is given separately, since the elements of a tuple in a loaded invariant have the product type

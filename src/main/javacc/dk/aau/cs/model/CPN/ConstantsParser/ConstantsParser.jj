@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.function.BiConsumer;
@@ -33,6 +34,7 @@ import dk.aau.cs.model.CPN.Expressions.ArcExpression;
 import dk.aau.cs.model.tapn.TimedToken;
 import dk.aau.cs.model.CPN.ColorMultiset;
 import dk.aau.cs.model.CPN.Expressions.Expression;
+import dk.aau.cs.model.CPN.Expressions.ExpressionContext;
 import dk.aau.cs.model.CPN.Expressions.GuardExpression;
 import dk.aau.cs.model.CPN.Expressions.UserOperatorExpression;
 import dk.aau.cs.model.CPN.ExpressionSupport.ExprStringPosition;
@@ -91,6 +93,14 @@ public class ConstantsParser {
         ColorType dot = new ColorType("dot");
         dot.addColor("dot");    
         colorTypesList.add(0, dot);
+
+        // Expressions with dot evaluate to the color of this type. With another type object, the same tuple
+        // would be in the product type twice.
+        for (ColorType ct : colorTypesList) {
+            if (ct instanceof ProductType) {
+                ((ProductType)ct).replaceColorType(ColorType.COLORTYPE_DOT, dot);
+            }
+        }
 
         Map<String, Object> constantsMap = new HashMap<String, Object>();
         Map<String, Boolean> canBeRemovedBitMap = new HashMap<String, Boolean>();
@@ -257,6 +267,11 @@ public class ConstantsParser {
             return false;
         }
 
+        Map<TimedPlace, ColorType> oldTypes = new IdentityHashMap<TimedPlace, ColorType>();
+        for (TimedPlace place : network.allPlaces()) {
+            oldTypes.put(place, place.getColorType());
+        }
+
         for (ColorType[] update : colorTypeUpdates) {
             updateColorTypes(update[0], update[1]);
         }
@@ -267,6 +282,12 @@ public class ConstantsParser {
         if (isColored) {
             network.setColorTypes(colorTypesList);
             network.setVariables(keepExistingVariables(variablesList));
+        }
+
+        for (TimedPlace place : network.allPlaces()) {
+            if (place.getColorType() != oldTypes.get(place)) {
+                updateMarking(place, oldTypes.get(place));
+            }
         }
         network.rebindConstantRefs();
 
@@ -378,13 +399,48 @@ public class ConstantsParser {
         }
     }
 
+    /**
+     * Changes the marking expression of a place to the new color types. An expression such as C.all also covers the
+     * colors that were added to the type, so the place gets tokens for them. The other tokens are kept, since they
+     * can have ages.
+     */
+    private static void updateMarking(TimedPlace place, ColorType oldCt) {
+        ArcExpression expression = place.getTokensAsExpression();
+        if (expression != null) {
+            // Also the types that did not change: colors of an old type object would add
+            // duplicates to the colors of the new product type
+            for (ColorType newCt : colorTypes.values()) {
+                expression = expression.getExprConverted(newCt, newCt);
+            }
+            expression = expression.getExprConverted(ColorType.COLORTYPE_DOT, ColorType.COLORTYPE_DOT);
+            place.setTokenExpression(expression);
+
+            // Tuples get the first product type with their constituents, and several types can have the same ones,
+            // so the type of the place comes first
+            Map<String, ColorType> types = new LinkedHashMap<String, ColorType>();
+            types.put(place.getColorType().getName(), place.getColorType());
+            types.putAll(network.getContext().colorTypes);
+            ColorMultiset marking = expression.eval(new ExpressionContext(new HashMap<String, Color>(), types));
+            if (marking != null) {
+                List<TimedToken> newTokens = new ArrayList<TimedToken>();
+                for (TimedToken token : marking.getTokens(place)) {
+                    // The expression can be of another type, if the type of the place was changed in the dialog
+                    if (token.getColor().getColorType() == place.getColorType() && !oldCt.contains(token.getColor())) {
+                        newTokens.add(token);
+                    }
+                }
+                place.addTokens(newTokens);
+            }
+        }
+
+        // Count the tokens in the marking. The stored number can be from before the edit, and getTokens stores
+        // a wrong one for product types.
+        place.resetNumberOfTokens();
+    }
+
     private static void updateColorTypes(ColorType ct, ColorType newCt) {
         for (TimedPlace place : network.allPlaces()) {
             if (place.getColorType().equals(ct)) {
-                if (place.getTokensAsExpression() != null) {
-                    place.setTokenExpression(place.getTokensAsExpression().getExprConverted(ct, newCt));
-                }
-
                 List<TimedToken> oldTokens = new ArrayList<TimedToken>(place.tokens());
                 network.marking().removePlaceFromMarking(place);
                 place.setColorType(newCt);
@@ -392,19 +448,6 @@ public class ConstantsParser {
                     if (token.getColor() != null && newCt.contains(token.getColor())) {
                         place.addToken(new TimedToken(place, token.age(), getNewColor(token.getColor(), newCt)));
                     }
-                }
-            }
-
-            ArcExpression expression = place.getExprWithNewColorType(newCt);
-            if (expression != place.getTokensAsExpression()) {
-                ColorMultiset cm = expression.eval(network.getContext());
-                if (cm != null) {
-                    List<TimedToken> tokensToAdd = new ArrayList<TimedToken>(place.tokens());
-                    for (TimedToken token : cm.getTokens(place)) {
-                        network.marking().remove(token);
-                    }
-
-                    place.updateTokens(tokensToAdd, expression);
                 }
             }
 

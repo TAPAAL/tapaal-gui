@@ -198,10 +198,9 @@ public class ProductType extends ColorType {
 
     public void replaceColorType(ColorType newColorType, ColorType oldColorType){
         boolean changed = false;
-        for (ColorType ct : constituents){
-            if (ct.equals(oldColorType)) {
-                int index = constituents.indexOf(ct);
-                constituents.set(index, newColorType);
+        for (int i = 0; i < constituents.size(); i++) {
+            if (constituents.get(i).equals(oldColorType)) {
+                constituents.set(i, newColorType);
                 changed = true;
             }
         }
